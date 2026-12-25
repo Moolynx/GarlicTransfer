@@ -11,6 +11,7 @@ public final class LinkDownload: @unchecked Sendable {
     private let keys: LinkKeySource
     private let news: LinkReporter
     private let stop = LinkStop()
+    private let times = LinkTimes()
     private var command: LinkChannel?
     private var data: LinkChannel?
 
@@ -31,7 +32,10 @@ public final class LinkDownload: @unchecked Sendable {
 
     /// Runs everything of this download. Stopping the task ends all waiting at once.
     public func whileOpen<T: Sendable>(_ work: () async throws -> T) async throws -> T {
-        defer { close() }
+        defer {
+            news(.detail("Seconds: \(times.text)."))
+            close()
+        }
         return try await withTaskCancellationHandler(operation: work) { stop.stop() }
     }
 
@@ -58,9 +62,13 @@ public final class LinkDownload: @unchecked Sendable {
             throw LinkError.declined("Your PS5 is not listening. If it still shows Data Transfer, restart it, then connect again. You do not have to pair again.")
         }
         self.command = command
+        times.mark("connected")
         try await agree(over: command)
+        times.mark("agreed")
         news(.step("Your PS5 agreed. Opening its saves"))
-        data = try await caller.open(port: ports.data, patience: switching)
+        // The PS5 opens this door when it is ready. A refused try costs nothing.
+        data = try await caller.open(port: ports.data, patience: switching, pause: 0.3)
+        times.mark("opened")
     }
 
     private var finder: LinkFinder {
@@ -123,6 +131,7 @@ public final class LinkDownload: @unchecked Sendable {
             return answer.body
         }
         guard list.starts(with: Data("SQLite format 3\0".utf8)) else { throw LinkError.unexpected("the list of saves") }
+        times.mark("listed")
         news(.detail("List of saves: \(list.count) bytes."))
         return list
     }

@@ -147,7 +147,7 @@ extension GarlicSaves {
     /// for the same job, for example after the app was closed.
     public func follow(_ job: Job, bytes: Int64 = 0, to file: URL, news: @escaping @Sendable (JobNews) async -> Void) async throws {
         let end = Date().addingTimeInterval(Self.patience(for: bytes))
-        try await wait(for: job, until: { _ in end }, news: news)
+        try await wait(for: job, look: look, most: look * 5, until: { _ in end }, news: news)
         await news(.arriving(0, 0))
         let request = request("api/v1/jobs/\(job.job_id)/result", job: job)
         try await patiently(until: end, news) { [self] in
@@ -166,7 +166,10 @@ extension GarlicSaves {
     }
 
     /// Looks at a job until it is done.
-    private func wait(for job: Job, until end: (JobStatus) -> Date, news: @escaping @Sendable (JobNews) async -> Void) async throws {
+    /// - Parameters:
+    ///   - look: how often to ask.
+    ///   - most: how often at least, while nothing moves in a long queue.
+    private func wait(for job: Job, look: TimeInterval, most: TimeInterval, until end: (JobStatus) -> Date, news: @escaping @Sendable (JobNews) async -> Void) async throws {
         guard Self.isJob(job.job_id) else { throw GarlicError.told("This receipt is damaged.") }
         let request = request("api/v1/jobs/\(job.job_id)", job: job)
         var limit = Date().addingTimeInterval(60), last: JobNews?, lines = 0, wait = look
@@ -182,7 +185,7 @@ extension GarlicSaves {
             default: throw GarlicError.told("GarlicSaves sent an answer this app does not understand.")
             }
             // Nothing moves in a long queue, so there is no need to ask so often.
-            wait = now == last && status.status == "queued" ? min(wait * 2, look * 5) : look
+            wait = now == last && status.status == "queued" ? min(wait * 2, most) : look
             last = now
             limit = end(status)
             guard Date().addingTimeInterval(wait) < limit else { throw GarlicError.tooLate }
@@ -239,7 +242,9 @@ extension GarlicSaves {
             throw error
         }
         await news("GarlicSaves works on the session keys")
-        try await wait(for: job, until: { status in
+        // Every connection of the PS5 waits for this, so it is asked for more often than other work.
+        let often = min(look, keyLook)
+        try await wait(for: job, look: often, most: often * 8, until: { status in
             // The PS5 waits longer than one would think. In a long queue that is worth a try.
             started.addingTimeInterval(patience * ((status.place ?? 0) >= 50 ? 2 : (status.place ?? 0) >= 25 ? 1.5 : 1))
         }, news: { step in

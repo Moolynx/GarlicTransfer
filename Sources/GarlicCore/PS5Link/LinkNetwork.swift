@@ -13,13 +13,16 @@ public struct LinkRoute: Sendable, Equatable {
     /// This device's own address on the cable or Wi-Fi, for a PS5 that wants IPv6.
     public let linkLocal: Data?
     public let scope: UInt32
+    /// The address the internet knows this device by, for a PS5 that does not get through to the other one.
+    public let global: Data?
 
-    public init(interface: String, local: UInt32, mask: UInt32, linkLocal: Data? = nil, scope: UInt32 = 0) {
+    public init(interface: String, local: UInt32, mask: UInt32, linkLocal: Data? = nil, scope: UInt32 = 0, global: Data? = nil) {
         self.interface = interface
         self.local = local
         self.mask = mask
         self.linkLocal = linkLocal
         self.scope = scope
+        self.global = global
     }
 
     public func reaches(_ address: UInt32) -> Bool {
@@ -33,7 +36,7 @@ public enum LinkNetwork {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return [] }
         defer { freeifaddrs(first) }
-        var addresses: [(name: String, local: UInt32, mask: UInt32)] = [], six: [String: Data] = [:]
+        var addresses: [(name: String, local: UInt32, mask: UInt32)] = [], six: [String: Data] = [:], global: [String: Data] = [:]
         var next: UnsafeMutablePointer<ifaddrs>? = first
         while let item = next?.pointee {
             next = item.ifa_next
@@ -42,15 +45,15 @@ public enum LinkNetwork {
             if address.pointee.sa_family == sa_family_t(AF_INET), let mask = item.ifa_netmask {
                 let local = number(address)
                 if isHome(local) { addresses.append((name, local, number(mask))) }
-            } else if address.pointee.sa_family == sa_family_t(AF_INET6), six[name] == nil {
+            } else if address.pointee.sa_family == sa_family_t(AF_INET6) {
                 let bytes = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p -> Data in
                     var ip = p.pointee.sin6_addr
                     return plain(withUnsafeBytes(of: &ip) { Data($0) })
                 }
-                if isLinkLocal(bytes) { six[name] = bytes }
+                if isLinkLocal(bytes) { six[name] = six[name] ?? bytes } else if isGlobal(bytes) { global[name] = global[name] ?? bytes }
             }
         }
-        return addresses.map { LinkRoute(interface: $0.name, local: $0.local, mask: $0.mask, linkLocal: six[$0.name], scope: UInt32(if_nametoindex($0.name))) }
+        return addresses.map { LinkRoute(interface: $0.name, local: $0.local, mask: $0.mask, linkLocal: six[$0.name], scope: UInt32(if_nametoindex($0.name)), global: global[$0.name]) }
             .sorted { ($0.interface == "en0" ? "" : $0.interface) < ($1.interface == "en0" ? "" : $1.interface) }
     }
 
@@ -79,6 +82,9 @@ public enum LinkNetwork {
     static func isLinkLocal(_ ip: Data) -> Bool {
         ip.count == 16 && ip[ip.startIndex] == 0xFE && ip[ip.startIndex + 1] & 0xC0 == 0x80
     }
+
+    /// 2000 to 3FFF. Everything else only counts at home.
+    static func isGlobal(_ ip: Data) -> Bool { ip.count == 16 && ip[ip.startIndex] & 0xE0 == 0x20 }
 
     /// Apple writes the interface number into these addresses. The PS5 does not know about that.
     static func plain(_ ip: Data) -> Data {

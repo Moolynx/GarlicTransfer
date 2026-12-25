@@ -61,23 +61,25 @@ public struct LinkUpload: Sendable {
 }
 
 /// What goes across, once everything about it is checked.
-private struct LinkCargo: Sendable {
+struct LinkCargo: Sendable {
     let upload: LinkUpload
     let sums: [[UInt32]]
-    /// Where a PS5 that wants IPv6 knocks, and the address it does that from.
-    let door: LinkSocket?
+    /// Where a PS5 that wants IPv6 can knock, and the address it does that from.
+    let doors: [LinkSocket]
     let six: Data?
+    let global: Data?
     let guest: LinkAddress?
 }
 
 /// What has happened so far, shared by the connections of one upload.
-private final class LinkSendState: @unchecked Sendable {
+final class LinkSendState: @unchecked Sendable {
     private let lock = NSLock()
     private var approved = false, began = false, everythingSent = false
     private var dataEnded = false, commandEnded = false
     private var filesSent = 0, waitingForKeys = 0
     private var lastSign: TimeInterval?, warned = false
     private var cargo: LinkCargo?, seen = false
+    private var offered: TimeInterval?, missed = 0, way = 0, reached = false
 
     /// The saves are checked. From now on the PS5 may have them.
     func load(_ value: LinkCargo) { locked { cargo = value } }
@@ -85,6 +87,24 @@ private final class LinkSendState: @unchecked Sendable {
     /// The PS5 found this device in its search.
     func see() { locked { seen = true } }
     var isSeen: Bool { locked { seen } }
+
+    /// Some PS5s never find the first address they are given. Then they get another one
+    /// the next time they ask, until they come. After that it stays the same.
+    /// - Returns: which of the `count` ways this PS5 should be told.
+    func offer(of count: Int) -> Int {
+        locked {
+            guard !reached else { return min(way, count - 1) }
+            // Two questions in a row are normal. An answer that led nowhere is not.
+            if let offered, LinkWait.now - offered > patience { missed += 1 }
+            offered = LinkWait.now
+            way = missed < 2 ? 0 : (missed - 1) % count
+            return way
+        }
+    }
+    /// How long a PS5 has to come before an address counts as useless.
+    var patience: TimeInterval = 8
+    /// The PS5 came for the saves.
+    func arrive() { locked { reached = true } }
 
     private func locked<T>(_ work: () -> T) -> T {
         lock.lock()
@@ -145,8 +165,10 @@ public final class LinkSource: @unchecked Sendable {
     private let keys: LinkKeySource
     private let news: LinkReporter
     private let progress: LinkProgress
-    private let stop = LinkStop()
+    private let porch: LinkPorch
+    private let stop: LinkStop
     private let state = LinkSendState()
+    private let times = LinkTimes()
     private let counter = LinkCounter()
 
     /// How long the person has to pick this device on the PS5.
@@ -156,8 +178,16 @@ public final class LinkSource: @unchecked Sendable {
     /// After the last file, the PS5 may still need a moment to say goodbye.
     var farewell: TimeInterval = 20
 
-    /// - Parameter upload: prepares the saves. The PS5 can already find this device in the meantime.
-    public init(console: LinkConsole, route: LinkRoute, user: Data, upload: @escaping @Sendable () async throws -> LinkUpload, name: String, ports: LinkPorts = LinkPorts(), keys: @escaping LinkKeySource, news: @escaping LinkReporter, progress: @escaping LinkProgress) {
+    /// How long a PS5 has to come before it gets another address.
+    var addressPatience: TimeInterval {
+        get { state.patience }
+        set { state.patience = newValue }
+    }
+
+    /// - Parameters:
+    ///   - upload: prepares the saves. The PS5 can already find this device in the meantime.
+    ///   - porch: the doors, when they are open already. They are closed at the end.
+    public init(console: LinkConsole, route: LinkRoute, user: Data, upload: @escaping @Sendable () async throws -> LinkUpload, name: String, ports: LinkPorts = LinkPorts(), porch: LinkPorch? = nil, keys: @escaping LinkKeySource, news: @escaping LinkReporter, progress: @escaping LinkProgress) {
         self.console = console
         self.route = route
         self.user = user
@@ -167,6 +197,8 @@ public final class LinkSource: @unchecked Sendable {
         self.keys = keys
         self.news = news
         self.progress = progress
+        self.porch = porch ?? LinkPorch(console: console, route: route, name: name, ports: ports)
+        stop = self.porch.stop
     }
 
     private enum Finish { case answering, commandOver, delivered, cleanEnd, roughEnd }
@@ -177,36 +209,65 @@ public final class LinkSource: @unchecked Sendable {
     }
 
     private func serve() async throws {
-        defer { stop.stop() }
-        let started = LinkWait.now
-        let box = try LinkSocket.mailbox(on: 0, port: ports.search, stop: stop)
-        defer { box.close() }
-        let commandDoor = try LinkSocket.listener(on: .v4(route.local), port: ports.command, stop: stop)
-        defer { commandDoor.close() }
-        let dataDoor = try LinkSocket.listener(on: .v4(route.local), port: ports.data, stop: stop)
-        defer { dataDoor.close() }
-        defer { state.loaded?.door?.close() }
-        news(.detail("Your PS5 can find this iPad now, on \(route.interface)."))
-        try await counter.reporting(to: progress) { [self] in try await answer(box, commandDoor, dataDoor, started) }
+        do {
+            try porch.open()
+            guard let commandDoor = porch.commandDoor, let dataDoor = porch.dataDoor else { throw LinkError.broken("the ports are closed") }
+            news(.detail(String(format: "Your PS5 can find this iPad on \(route.interface), for %.1f s already.", porch.age)))
+            porch.attend({ [self] what, when in met(what, when) }, detail: { [news] in news(.detail($0)) })
+            try await counter.reporting(to: progress) { [self] in try await answer(commandDoor, dataDoor) }
+        } catch {
+            await end()
+            throw error
+        }
+        await end()
+    }
+
+    private func end() async {
+        await porch.shut()
+        state.loaded?.doors.forEach { $0.close() }
+        news(.detail("Seconds: \(times.text)."))
+    }
+
+    /// The PS5 found this device, or it even chose it.
+    private func met(_ what: LinkPorch.News, _ when: String) {
+        let first = !state.isSeen
+        state.see()
+        switch what {
+        case .seen:
+            times.mark("seen")
+            if first { news(.step("Your PS5 sees this iPad. Choose \(name) there")) }
+        case .chosen:
+            times.mark("chosen")
+            if !state.isApproved { news(.step("Your PS5 chose this iPad. Connecting")) }
+        }
     }
 
     /// Checks the saves and asks the PS5 how it wants to come, both at once.
-    private func load(_ started: TimeInterval) async throws {
+    private func load() async throws {
         async let visitor = visit()
         let upload = try await upload()
         news(.detail("Checking \(upload.files.count) files, \(upload.size) bytes."))
         let sums = try await stop.run { [stop] in try upload.check(stop: stop) }
         counter.total = upload.size
         let guest = await visitor
-        var door: LinkSocket?
-        if guest != nil, let mine = route.linkLocal {
-            do { door = try LinkSocket.listener(on: .v6(mine, route.scope), port: ports.data, stop: stop) } catch {
-                news(.detail("No IPv6 here: \(error.localizedDescription) IPv4 only."))
+        var doors: [LinkSocket] = [], six: Data?, global: Data?
+        if guest != nil {
+            for (address, scope) in [(route.linkLocal, route.scope), (route.global, 0)] {
+                guard let address else { continue }
+                do {
+                    doors.append(try LinkSocket.listener(on: .v6(address, scope), port: ports.data, stop: stop))
+                    if scope == 0 { global = address } else { six = address }
+                } catch { news(.detail("One IPv6 address cannot be used: \(error.localizedDescription)")) }
             }
         }
-        try Task.checkCancellation()
-        state.load(LinkCargo(upload: upload, sums: sums, door: door, six: door == nil ? nil : route.linkLocal, guest: guest))
-        news(.detail("Ready after \(seconds(since: started)) s, \(door == nil ? "IPv4" : "IPv4 and IPv6")."))
+        do { try Task.checkCancellation() } catch {
+            doors.forEach { $0.close() }
+            throw error
+        }
+        state.load(LinkCargo(upload: upload, sums: sums, doors: doors, six: six, global: global, guest: guest))
+        times.mark("ready")
+        news(.detail("Ready. The PS5 can come over IPv4\(six == nil ? "" : ", IPv6")\(global == nil ? "" : ", global IPv6")."))
+        porch.hurry()
         if !state.isSeen { news(.step("Waiting for your PS5")) }
     }
 
@@ -216,8 +277,6 @@ public final class LinkSource: @unchecked Sendable {
         finder.port = ports.search
         return try? await finder.prepare(console, from: route, stop: stop)
     }
-
-    private func seconds(since start: TimeInterval) -> String { String(format: "%.1f", LinkWait.now - start) }
 
     /// The PS5 may be quicker than this device. Then it waits, as it would for the power button.
     private func cargo() async throws -> LinkCargo {
@@ -231,24 +290,14 @@ public final class LinkSource: @unchecked Sendable {
         }
     }
 
-    private func answer(_ box: LinkSocket, _ commandDoor: LinkSocket, _ dataDoor: LinkSocket, _ started: TimeInterval) async throws {
+    private func answer(_ commandDoor: LinkSocket, _ dataDoor: LinkSocket) async throws {
         try await withThrowingTaskGroup(of: Finish.self) { group in
             defer {
                 stop.stop()
                 group.cancelAll()
             }
             group.addTask { [self] in
-                try await LinkAnswer.serve(box, console: console, name: name, local: route.local, commandPort: ports.command, stop: stop) { [self] count, question in
-                    // Enough to see how often a PS5 looks around, without filling the log.
-                    if count <= 12 { news(.detail("Your PS5 looked around after \(seconds(since: started)) s: \(question).")) }
-                    guard count == 1 else { return }
-                    state.see()
-                    news(.step("Your PS5 sees this iPad. Choose \(name) there"))
-                }
-                return .answering
-            }
-            group.addTask { [self] in
-                try await load(started)
+                try await load()
                 return .answering
             }
             group.addTask { [self] in try await watch() }
@@ -303,7 +352,7 @@ public final class LinkSource: @unchecked Sendable {
         state.keys(wanted: true)
         defer { state.keys(wanted: false) }
         let made = try await LinkKeyWait.keys(for: socket, caller: Data(theirs.prefix(16)), listener: Data(mine.prefix(16)), within: 3600, from: keys)
-        news(.detail("\(label): session keys after \(Int(LinkWait.now - asked)) s."))
+        news(.detail(String(format: "\(label): session keys after %.1f s.", LinkWait.now - asked)))
         let channel = LinkChannel(socket: socket, keys: made, calling: false)
         try await stop.run {
             var wait = LinkWait(60)
@@ -319,6 +368,9 @@ public final class LinkSource: @unchecked Sendable {
             defer { socket.close() }
             guard from == .v4(console.address) else { continue }
             state.sign()
+            times.mark("connected")
+            porch.talk(true)
+            defer { porch.talk(false) }
             do {
                 let channel = try await welcome(socket, first: true, "Commands")
                 try await converse(channel)
@@ -356,9 +408,9 @@ public final class LinkSource: @unchecked Sendable {
                     try await Task.sleep(nanoseconds: UInt64(powerPause * 1_000_000_000))
                 }
                 let cargo = try await cargo()
-                // Only the newer models read an IPv6 address.
-                let card = approval.introduction(local: route.local, linkLocal: approval.hardware == 3 ? cargo.six : nil)
+                let card = approval.introduction(local: route.local, six: address(for: approval, cargo))
                 state.approve()
+                times.mark("agreed")
                 try await reply(channel, header.answer(LinkResult.fine, bodySize: card.count), card)
                 news(.step("Your PS5 is connected. It gets the saves next"))
             case LinkCommand.echo:
@@ -385,6 +437,17 @@ public final class LinkSource: @unchecked Sendable {
         }
     }
 
+    /// Where this PS5 is told to fetch the saves. Only the newer models read an IPv6
+    /// address, and nearly all of them reach the first one. Nil stands for IPv4.
+    private func address(for approval: LinkApproval, _ cargo: LinkCargo) -> Data? {
+        guard approval.hardware == 3, let six = cargo.six else { return nil }
+        let global: [(Data?, String)] = cargo.global.map { [($0, "its global IPv6 address")] } ?? [], four: [(Data?, String)] = [(nil, "IPv4")]
+        let ways = [(six, "IPv6")] + (approval.asksForSix ? global + four : four + global)
+        let (address, name) = ways[state.offer(of: ways.count)]
+        news(.detail("This PS5 \(approval.asksForSix ? "asks" : "does not ask") for IPv6. It is told to come over \(name)."))
+        return address
+    }
+
     private func reply(_ channel: LinkChannel, _ header: LinkHeader, _ body: Data = Data()) async throws {
         try await stop.run {
             var wait = LinkWait(60)
@@ -395,12 +458,16 @@ public final class LinkSource: @unchecked Sendable {
     private func saves(at door: LinkSocket) async throws -> Finish {
         var lost = 0
         while true {
-            // The second door opens a little later.
-            let doors = [door, state.loaded?.door].compactMap { $0 }, patience: TimeInterval = state.loaded == nil ? 0.5 : 3600
+            // The other doors open a little later.
+            let doors = [door] + (state.loaded?.doors ?? []), patience: TimeInterval = state.loaded == nil ? 0.5 : 3600
             guard let (socket, from) = try await stop.run({ try LinkSocket.accept(doors, LinkWait(patience)) }) else { continue }
             defer { socket.close() }
-            guard from == .v4(console.address) || isGuest(from, state.loaded?.guest) else { continue }
+            guard from == .v4(console.address) || isGuest(from) else { continue }
             state.sign()
+            state.arrive()
+            times.mark("came for the saves")
+            porch.talk(true)
+            defer { porch.talk(false) }
             do {
                 let channel = try await welcome(socket, first: false, "Saves")
                 if try await stop.run({ [self] in try hand(over: channel) }) { return .delivered }
@@ -417,9 +484,11 @@ public final class LinkSource: @unchecked Sendable {
         }
     }
 
-    private func isGuest(_ from: LinkAddress, _ guest: LinkAddress?) -> Bool {
-        guard case .v6(let address, _) = from, case .v6(let expected, _)? = guest else { return false }
-        return address == expected
+    /// Over IPv6 the PS5 either has the address it told, or one of the same home network.
+    private func isGuest(_ from: LinkAddress) -> Bool {
+        guard case .v6(let address, _) = from, let cargo = state.loaded else { return false }
+        if case .v6(let expected, _)? = cargo.guest, address == expected { return true }
+        return LinkNetwork.isGlobal(address) && cargo.global.map { $0.prefix(8) == address.prefix(8) } == true
     }
 
     /// One connection for data. The PS5 asks for the list, some values, then the saves.
@@ -486,6 +555,7 @@ public final class LinkSource: @unchecked Sendable {
         // Kind 2 wants the files, kind 3 only their names and sizes.
         let wantsFiles = kind == 2, mine = entry == upload.entry && (wantsFiles || kind == 3)
         if mine, wantsFiles {
+            times.mark("first save")
             guard state.begin() else { throw LinkError.declined("Your PS5 asked for the saves twice. Check them on the PS5 before you try again.") }
             news(.underway)
         }
@@ -509,6 +579,7 @@ public final class LinkSource: @unchecked Sendable {
         try channel.send(upload.end, &wait)
         if wantsFiles {
             state.allSent()
+            times.mark("all sent")
             news(.detail("All \(upload.files.count) files sent. Waiting for the PS5 to confirm."))
         }
     }

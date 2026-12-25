@@ -15,7 +15,7 @@ final class PS5LinkTests: XCTestCase {
 
     func testIntroductionHasTheLayoutThePS5Reads() throws {
         let approval = try LinkApproval(user: Fake.user, console: Fake.console, hardware: 3)
-        let four = approval.introduction(local: 0x0A09_0807, linkLocal: nil)
+        let four = approval.introduction(local: 0x0A09_0807, six: nil)
         XCTAssertEqual(four.count, 72)
         XCTAssertEqual(four.slice(0, 8).hexText, "0200000000010100")
         XCTAssertEqual(four.slice(8, 8).hexText, "0300000082020000")
@@ -23,7 +23,7 @@ final class PS5LinkTests: XCTestCase {
         XCTAssertEqual(four.slice(32, 4).hexText, "07006013")
         XCTAssertEqual(four.slice(40, 8).hexText, "0100000007006013")
         XCTAssertEqual(four.slice(48, 16).hexText, "00000000000000000000ffff0a090807")
-        let six = approval.introduction(local: 0x0A09_0807, linkLocal: Data(hexText: "fe80000000000000021122fffe334455")!)
+        let six = approval.introduction(local: 0x0A09_0807, six: Data(hexText: "fe80000000000000021122fffe334455")!)
         XCTAssertEqual(six.slice(16, 4).hexText, "00000100")
         XCTAssertEqual(six.slice(40, 16).hexText, "07006013000000000100000007006013")
         XCTAssertEqual(six.slice(56, 16).hexText, "fe80000000000000021122fffe334455")
@@ -221,6 +221,7 @@ final class PS5LinkTests: XCTestCase {
         let files: [String: Data]
         let seen: Counted
         let urls: [URL]
+        let ready: @Sendable () async throws -> LinkUpload
     }
 
     private func setup(sizes: [Int] = [4_700_000, 300], user: Data = Fake.user, preparing: TimeInterval = 0, known: Bool = false) throws -> Setup {
@@ -247,7 +248,7 @@ final class PS5LinkTests: XCTestCase {
         source.farewell = 1
         // When something goes wrong, the test says so instead of waiting for a quarter of an hour.
         source.patience = 60
-        return Setup(source: source, console: FakeReceiver(ports), heard: heard, files: contents, seen: seen, urls: files.map(\.url))
+        return Setup(source: source, console: FakeReceiver(ports), heard: heard, files: contents, seen: seen, urls: files.map(\.url), ready: ready)
     }
 
     func testAPS5FetchesEverything() async throws {
@@ -503,6 +504,102 @@ final class PS5LinkTests: XCTestCase {
             _ = try command.ask(0x91, console.approval, &wait)
         }
         do { _ = try await work.value; XCTFail("another PS5") } catch LinkError.declined {}
+    }
+
+    // MARK: Being found
+
+    /// A PS5 that searches from this port, but whose call never gets through.
+    private func deaf() throws -> LinkSocket { try LinkSocket.mailbox(on: Fake.home, port: 0, stop: LinkStop()) }
+
+    private func porch(_ guesses: ClosedRange<UInt16>) throws -> (LinkPorch, LinkPorts) {
+        var ports = LinkPorts()
+        ports.command = try freePort()
+        ports.data = try freePort()
+        ports.search = try freePort(datagram: true)
+        let porch = LinkPorch(console: Fake.console, route: Fake.route, name: "GarlicTransfer", ports: ports)
+        porch.beat = 0.05
+        porch.quiet = 0.3
+        porch.guesses = guesses
+        return (porch, ports)
+    }
+
+    func testSpeaksUpWhenThePS5sCallGetsLost() async throws {
+        let ps5 = try deaf(), (porch, _) = try porch(ps5.port - 200...ps5.port + 200)
+        defer { ps5.close() }
+        try porch.open()
+        let early = try await porch.stop.run { try ps5.message(LinkWait(0.2)) }
+        XCTAssertNil(early, "the PS5's own search comes first")
+        let words = try await porch.stop.run { try ps5.message(LinkWait(3)) }
+        XCTAssertTrue(try XCTUnwrap(words).text.contains("host-name:GarlicTransfer\n"))
+        XCTAssertEqual(words?.port, porch.ports.search)
+        await porch.shut()
+    }
+
+    func testRepeatsItselfWhereThePS5ListensAndRestsWhileItIsConnected() async throws {
+        let ps5 = try deaf(), (porch, ports) = try porch(1...1), heard = Heard()
+        defer { ps5.close() }
+        try porch.open()
+        ps5.post(Data("SRCH * HTTP/1.1\n".utf8), to: .v4(Fake.home), port: ports.search)
+        for _ in 0..<5 {
+            let words = try await porch.stop.run { try ps5.message(LinkWait(2)) }
+            XCTAssertNotNil(words)
+        }
+        porch.talk(true)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        while try await porch.stop.run({ try ps5.message(LinkWait(0.02)) }) != nil {}
+        let silence = try await porch.stop.run { try ps5.message(LinkWait(0.4)) }
+        XCTAssertNil(silence)
+        porch.talk(false)
+        let again = try await porch.stop.run { try ps5.message(LinkWait(2)) }
+        XCTAssertNotNil(again)
+        // Whoever comes later hears of it, too.
+        porch.attend({ news, _ in heard.reporter(.detail("\(news)")) })
+        XCTAssertEqual(heard.all, [.detail("seen")])
+        await porch.shut()
+    }
+
+    func testAPorchThatWasOpenBeforeIsTakenOver() async throws {
+        let setup = try setup(preparing: 0.5, known: true), console = setup.console
+        let porch = LinkPorch(console: Fake.console, route: Fake.route, name: "GarlicTransfer", ports: console.ports)
+        try porch.open()
+        try await console.stop.run { XCTAssertNotNil(try console.search("SRCH")); XCTAssertNotNil(try console.search("LAUNCH4")) }
+        // The PS5 comes before anybody pressed the button. It has to wait.
+        let early = Task { try await console.stop.run { try console.call(console.ports.command) } }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let source = LinkSource(console: Fake.console, route: Fake.route, user: Fake.user, upload: setup.ready, name: "GarlicTransfer", ports: console.ports, porch: porch, keys: Fake.source, news: setup.heard.reporter) { _, _ in }
+        source.powerPause = 0.05
+        source.farewell = 1
+        let work = Task { try await source.run() }, command = try await early.value
+        try await console.stop.run {
+            try console.approve(command)
+            let data = try console.call(console.ports.data)
+            XCTAssertEqual(try console.fetch(44, over: data).files, setup.files)
+            var wait = LinkWait(5)
+            let end = try data.ask(0xB3, Data(), &wait)
+            XCTAssertEqual(try data.answer(to: 0xB3, end, limit: 0, &wait).result, 0)
+        }
+        try await work.value
+        XCTAssertTrue(setup.heard.heard("Your PS5 chose this iPad"))
+        XCTAssertTrue(setup.heard.all.contains { if case .detail(let words) = $0 { return words.hasPrefix("Seconds: ") && words.contains("agreed") && words.contains("all sent") } else { return false } })
+        // The ports are free again at once.
+        try LinkSocket.listener(on: .v4(Fake.home), port: console.ports.data, stop: LinkStop()).close()
+    }
+
+    /// Some PS5s never come over the first address they are given.
+    func testAPS5ThatDoesNotComeGetsAnotherAddress() throws {
+        let state = LinkSendState()
+        state.patience = 0.01
+        func ask() -> Int { usleep(20_000); return state.offer(of: 3) }
+        XCTAssertEqual([ask(), ask(), ask(), ask(), ask(), ask()], [0, 0, 1, 2, 0, 1])
+        state.arrive()
+        XCTAssertEqual([ask(), ask()], [1, 1], "it came, so this is the one")
+        let quick = LinkSendState()
+        XCTAssertEqual((0..<5).map { _ in quick.offer(of: 3) }, [0, 0, 0, 0, 0], "asking twice in a row is normal")
+    }
+
+    func testKnowsAddressesOfTheInternet() {
+        XCTAssertTrue(LinkNetwork.isGlobal(Data(hexText: "20010db8000000000000000000000001")!))
+        for other in ["fe80000000000000021122fffe334455", "fd120000000000000000000000000001", "00000000000000000000000000000001"] { XCTAssertFalse(LinkNetwork.isGlobal(Data(hexText: other)!)) }
     }
 
     // MARK: Finding

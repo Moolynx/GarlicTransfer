@@ -164,7 +164,7 @@ struct LinkCaller: Sendable {
     /// - Parameter patience: how long the PS5 may take to start listening.
     func open(port: UInt16, patience: TimeInterval, greetings: Int = .max, pause: TimeInterval = 1) async throws -> LinkChannel {
         let started = LinkWait(patience)
-        var problem: LinkError = .refused, tries = 0
+        var problem: LinkError = .refused, tries = 0, said = 0
         repeat {
             for address in addresses {
                 try Task.checkCancellation()
@@ -175,7 +175,8 @@ struct LinkCaller: Sendable {
                         return try await greet(socket, address, port)
                     } catch let failure as GreetingFailed {
                         problem = failure.reason
-                        news(.detail("Port \(port) over \(address) ended at the greeting: \(problem.localizedDescription)"))
+                        said += 1
+                        if said <= 5 { news(.detail("Port \(port) over \(address) ended at the greeting: \(problem.localizedDescription)")) }
                     }
                     if tries >= greetings { throw problem }
                 } catch LinkError.refused {

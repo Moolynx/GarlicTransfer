@@ -38,10 +38,12 @@ struct LinkApproval {
     var user: Data { bytes.slice(0, Self.userSize) }
     var hostID: String { bytes.slice(32, 6).hexText }
     var hardware: UInt32 { bytes.number(at: 44) ?? 0 }
+    /// The newer models say here that they want to fetch over IPv6.
+    var asksForSix: Bool { bytes.slice(52, 4) == Data([1, 0, 0, 0]) }
 
     /// How this device introduces itself in return, as the PS5 to fetch from.
-    /// - Parameter linkLocal: given when this PS5 fetches over IPv6. It reads that from other places.
-    func introduction(local: UInt32, linkLocal: Data?) -> Data {
+    /// - Parameter six: given when this PS5 fetches over IPv6. It reads that from other places.
+    func introduction(local: UInt32, six: Data?) -> Data {
         var card = Data(count: 72)
         card.place(Data(hexText: LinkSource.hostID)!, at: 0)
         card[6] = 1
@@ -49,11 +51,11 @@ struct LinkApproval {
         card.place(Data(little: UInt16(1)), at: 18)
         card.place(bytes.slice(56, 17), at: 20)
         card.place(bytes.slice(76, 4), at: 32)
-        if let linkLocal {
+        if let six {
             card.place(bytes.slice(76, 4), at: 40)
             card.place(Data(little: UInt32(1)), at: 48)
             card.place(bytes.slice(84, 4), at: 52)
-            card.place(linkLocal, at: 56)
+            card.place(six, at: 56)
         } else {
             card.place(Data(little: UInt16(1)), at: 16)
             card.place(Data(little: UInt32(1)), at: 40)
@@ -77,25 +79,6 @@ enum LinkAnswer {
             return nil
         }
     }
-
-    /// Answers one PS5 until everything is stopped.
-    /// - Parameter asked: called for every answer, with how many there were and what the PS5 wanted to know.
-    static func serve(_ box: LinkSocket, console: LinkConsole, name: String, local: UInt32, commandPort: UInt16, stop: LinkStop, asked: @escaping @Sendable (Int, String) -> Void) async throws {
-        var count = 0
-        while true {
-            let question = try await stop.run { () -> String? in
-                guard let question = try box.message(LinkWait(1)), question.from == console.address,
-                      let answer = answer(to: question.text, name: name, firmware: console.firmware, local: local, commandPort: commandPort),
-                      box.post(answer, to: .v4(question.from), port: question.port) else { return nil }
-                return "\(question.text.prefix { $0 != " " }) from port \(question.port)"
-            }
-            if let question {
-                count += 1
-                asked(count, question)
-            }
-            try Task.checkCancellation()
-        }
-    }
 }
 
 /// Pairs once with a PS5: it picks this device in its Data Transfer menu, and the
@@ -105,53 +88,45 @@ public struct LinkPairing: Sendable {
     /// Time to find the menu on the PS5, and again for the keys to arrive.
     public var patience: TimeInterval = 600
     public var ports = LinkPorts()
-    private let stop = LinkStop()
 
     public init() {}
 
     public func pair(with console: LinkConsole, from route: LinkRoute, keys: @escaping LinkKeySource, news: @escaping LinkReporter) async throws -> Data {
-        try await withTaskCancellationHandler {
-            let box = try LinkSocket.mailbox(on: 0, port: ports.search, stop: stop)
-            defer { box.close() }
-            let door = try LinkSocket.listener(on: .v4(route.local), port: ports.command, stop: stop)
-            defer { door.close() }
-            news(.step("On your PS5, open Settings, System, System Software, Data Transfer. Then choose \(Self.name)."))
-            return try await withThrowingTaskGroup(of: Data?.self) { group in
-                defer {
-                    stop.stop()
-                    group.cancelAll()
-                }
-                group.addTask {
-                    try await LinkAnswer.serve(box, console: console, name: Self.name, local: route.local, commandPort: ports.command, stop: stop) { count, _ in
-                        if count == 1 { news(.step("Your PS5 sees this iPad. Choose \(Self.name) there.")) }
-                    }
-                    return nil
-                }
-                group.addTask { try await wait(at: door, for: console, keys: keys, news: news) }
-                while let approval = try await group.next() {
-                    if let approval { return approval }
-                }
-                throw CancellationError()
+        let porch = LinkPorch(console: console, route: route, name: Self.name, ports: ports, data: false)
+        return try await withTaskCancellationHandler {
+            do {
+                try porch.open()
+                guard let door = porch.commandDoor else { throw CancellationError() }
+                news(.step("On your PS5, open Settings, System, System Software, Data Transfer. Then choose \(Self.name)."))
+                porch.attend({ what, _ in if what == .seen { news(.step("Your PS5 sees this iPad. Choose \(Self.name) there.")) } }, detail: { news(.detail($0)) })
+                porch.hurry()
+                let user = try await wait(at: door, on: porch, for: console, keys: keys, news: news)
+                await porch.shut()
+                return user
+            } catch {
+                await porch.shut()
+                throw error
             }
-        } onCancel: { stop.stop() }
+        } onCancel: { porch.stop.stop() }
     }
 
-    private func wait(at door: LinkSocket, for console: LinkConsole, keys: @escaping LinkKeySource, news: @escaping LinkReporter) async throws -> Data {
+    private func wait(at door: LinkSocket, on porch: LinkPorch, for console: LinkConsole, keys: @escaping LinkKeySource, news: @escaping LinkReporter) async throws -> Data {
         let wait = LinkWait(patience)
         while true {
-            guard let (socket, from) = try await stop.run({ try LinkSocket.accept([door], wait) }) else {
+            guard let (socket, from) = try await porch.stop.run({ try LinkSocket.accept([door], wait) }) else {
                 throw LinkError.timedOut("Your PS5 did not ask for a data transfer. Check its Data Transfer screen, and that this iPad may use the Local Network.")
             }
             defer { socket.close() }
             guard from == .v4(console.address) else { continue }
-            return try await approval(over: socket, console: console, keys: keys, news: news)
+            porch.talk(true)
+            return try await approval(over: socket, console: console, stop: porch.stop, keys: keys, news: news)
         }
     }
 
     /// The PS5 sends its whole request at once and hangs up after about a minute.
     /// So the request is taken first, still encrypted, and the keys may take their time.
     /// This idea is from GarlicTransfer pull request 113 by Rival99900.
-    private func approval(over socket: LinkSocket, console: LinkConsole, keys: LinkKeySource, news: LinkReporter) async throws -> Data {
+    private func approval(over socket: LinkSocket, console: LinkConsole, stop: LinkStop, keys: LinkKeySource, news: LinkReporter) async throws -> Data {
         let mine = LinkChannel.greeting()
         let (theirs, letters) = try await stop.run { () -> (Data, [(header: Data, rest: Data)]) in
             var wait = LinkWait(60)

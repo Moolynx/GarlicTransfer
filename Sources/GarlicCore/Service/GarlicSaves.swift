@@ -31,6 +31,8 @@ public final class GarlicSaves: @unchecked Sendable {
     var pause: TimeInterval = 1
     /// How often a running job is looked at.
     var look: TimeInterval = 2
+    /// The same for session keys, which only take a moment.
+    var keyLook: TimeInterval = 0.5
     /// Pieces of a large save that are sent at the same time.
     public var lanes = 3
 
