@@ -57,7 +57,7 @@ struct BackupsWindow: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { backup in
-            Text("Your save becomes what it was on \(model.when(backup.date, inside: true)). If it has edits now, they get a backup first. Nothing on your PS5 changes.")
+            Text("Your save becomes the backup from \(model.when(backup.date, inside: true)). If it has edits now, they get a backup first. Nothing on your PS5 changes.")
         }
     }
 }
