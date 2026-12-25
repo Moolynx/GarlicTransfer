@@ -42,8 +42,12 @@ extension Model {
                 signInCode = code
                 let next = try await visitor.signIn(with: code)
                 signInCode = nil
-                try SavedSignIn.keep(next)
                 use(next)
+                // It counts right now either way. Only after the next start it would be gone.
+                do { try SavedSignIn.keep(next) } catch {
+                    signInProblem = "You are signed in, but only until you close the app. " + error.localizedDescription
+                    log("GarlicSaves", error.localizedDescription)
+                }
                 log("GarlicSaves", "Signed in")
                 signingIn = false
                 await checkAccount(force: true)

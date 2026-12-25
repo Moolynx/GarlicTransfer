@@ -24,6 +24,7 @@ public struct ZipArchive: Sendable {
     private let table: Int
     public let entries: [Entry]
     public var files: [Entry] { entries.filter { !$0.isFolder } }
+    public var isCompressed: Bool { files.contains { $0.method != 0 } }
 
     public init(_ file: URL) throws {
         guard (22...Self.largest).contains(try Disk.size(of: file)) else { throw Self.damaged }
@@ -231,6 +232,17 @@ public struct ZipArchive: Sendable {
             let count = Data(little: UInt16(members.count))
             try file.write(contentsOf: table + Data(little: UInt32(0x0605_4B50)) + Data(count: 4) + count + count + Data(little: UInt32(table.count)) + Data(little: UInt32(place)) + Data(count: 2))
         }
+    }
+}
+
+extension ZipArchive {
+    /// The same files in an archive without any compression.
+    /// - Parameter staging: a folder that does not exist yet.
+    public static func loosen(_ archive: URL, staging: URL, to plain: URL) throws {
+        let zip = try ZipArchive(archive)
+        try zip.unpack(to: staging)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try pack(zip.files.map { Item($0.name, staging.appendingPathComponent($0.name)) }, to: plain)
     }
 }
 

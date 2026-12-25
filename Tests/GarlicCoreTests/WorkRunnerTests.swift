@@ -192,6 +192,38 @@ final class WorkRunnerTests: FolderCase {
         XCTAssertEqual(host.line[other]?.state, .waiting)
     }
 
+    /// Smaller archives are quicker, but if one does not work, the same save goes the old way.
+    @MainActor func testACompressedSaveThatIsRefusedGoesUncompressed() async throws {
+        let text = Data(String(repeating: "gold=2500;", count: 4000).utf8), staging = place("make")
+        let small = place("small.zip")
+        try SaveFolder.unpack(zip(MadeUp.save(name: "sdimg_one", image: 60_000, data: text)), to: staging).pack(to: small)
+        XCTAssertTrue(try ZipArchive(small).isCompressed)
+        func sizes() -> [Int] { FakeGarlic.requests.filter { $0.request.url!.path == "/api/v1/jobs" }.map(\.body.count) }
+
+        let host = Host(folder), id = try host.add(.encrypt, "save.zip", Data(contentsOf: small), account: MadeUp.account)
+        let jobs = Jobs([try bytes([("sdimg_one", MadeUp.image(60_000))])])
+        jobs.refuse = [0: .json(#"{"error":"cannot open this archive"}"#, 400)]
+        try await run(host, .encrypt, jobs)
+        XCTAssertEqual(host.line[id]?.state, .done)
+        XCTAssertEqual(sizes().count, 2)
+        XCTAssertLessThan(sizes()[0], 10_000)
+        XCTAssertGreaterThan(sizes()[1], text.count)
+
+        // GarlicSaves took it, but could not work with it. Trying again takes the plain one.
+        let other = try host.add(.encrypt, "save.zip", Data(contentsOf: small), account: MadeUp.account), broken = Jobs([Data(), try bytes([("sdimg_one", MadeUp.image(60_000))])])
+        broken.fails = [0]
+        _ = await fails(host, .encrypt, broken)
+        XCTAssertEqual(host.line[other]?.state, .failed)
+        var line = host.line
+        line.sendAgain(other)
+        host.line = line
+        let again = Jobs([try bytes([("sdimg_one", MadeUp.image(60_000))])])
+        try await run(host, .encrypt, again)
+        XCTAssertEqual(host.line[other]?.state, .done)
+        XCTAssertEqual(sizes().count, 1)
+        XCTAssertGreaterThan(sizes()[0], text.count)
+    }
+
     @MainActor func testNothingIsSentTwice() async throws {
         let host = Host(folder), id = try host.add(.decrypt, "sdimg_one", MadeUp.image())
         let jobs = Jobs([])

@@ -102,6 +102,22 @@ final class GarlicSavesTests: FolderCase {
         XCTAssertNil(FakeGarlic.requests[0].request.value(forHTTPHeaderField: "X-Worker-Key"))
     }
 
+    /// The person is on the website while the app waits, so iPadOS may cut its connections.
+    func testSigningInSurvivesAPause() async throws {
+        let garlic = FakeGarlic.client(nil) { _, _, before in
+            switch before {
+            case 0: return .cut
+            case 1: return .json("<html>busy</html>", 502)
+            case 2: return .json(#"{"status":"authorization_pending"}"#)
+            default: return .json(#"{"status":"authorized","worker_key":"k","installation_id":"i"}"#)
+            }
+        }
+        let signIn = try await garlic.signIn(with: SignInCode(code: "A", page: GarlicSaves.home, device: "d", every: 0.01, ends: Date().addingTimeInterval(20)))
+        XCTAssertEqual(signIn.key, "k")
+        XCTAssertTrue(GarlicSaves.isPassing(NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNABORTED))))
+        XCTAssertFalse(GarlicSaves.isPassing(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))))
+    }
+
     func testRefusedAndOldCodes() async throws {
         let code = SignInCode(code: "A", page: GarlicSaves.home, device: "d", every: 0.01, ends: Date().addingTimeInterval(5))
         for (status, part) in [(403, "did not let"), (404, "no longer valid"), (410, "no longer valid")] {

@@ -22,6 +22,10 @@ The app has its own version numbers. Each version says which [GarlicTransfer](ht
 - Edited saves are compressed on their way to GarlicSaves, so big ones get there sooner.
 - Two identical saves only need the room of one.
 
+### Fixed
+
+- Signing in to GarlicSaves did not always finish after you approved it on the website. The page now opens inside the app and closes by itself.
+
 ### Changed
 
 - The steps for sending saves back say which user to sign in with, where to delete the old saves, and when to just wait.

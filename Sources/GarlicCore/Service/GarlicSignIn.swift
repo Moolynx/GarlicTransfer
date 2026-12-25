@@ -99,8 +99,16 @@ extension GarlicSaves {
         while Date().addingTimeInterval(wait) < code.ends {
             try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             let answer: Answer
-            do { answer = try await ask(request, patience: 15) } catch let error where Self.isPassing(error) { continue }
+            do { answer = try await ask(request, patience: 15) } catch {
+                // The person is on the website now, and iPadOS may cut the connection of an app
+                // that is not in front. As long as the code counts, it is worth asking again.
+                try Task.checkCancellation()
+                wait = code.every
+                continue
+            }
             switch answer.status {
+            case 200 where (try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any])?["worker_key"] == nil && String(decoding: answer.body, as: UTF8.self).contains("pending"):
+                wait = code.every
             case 200:
                 struct Reply: Decodable {
                     let worker_key: String
@@ -134,7 +142,12 @@ extension GarlicSaves {
 
     /// Something that may work a moment later.
     static func isPassing(_ error: Error) -> Bool {
-        guard let error = error as? URLError else { return error as? GarlicError == .tooLate }
+        guard let error = error as? URLError else {
+            // An app that was asleep finds its connections cut. Sometimes the system says so in its own words.
+            let system = error as NSError
+            if system.domain == NSPOSIXErrorDomain { return [ECONNABORTED, ECONNRESET, ENOTCONN, ETIMEDOUT, EPIPE, ENETDOWN, ENETUNREACH, EHOSTUNREACH].contains(Int32(system.code)) }
+            return error as? GarlicError == .tooLate
+        }
         return [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff].contains(error.code)
     }
 

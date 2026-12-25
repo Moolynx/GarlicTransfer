@@ -40,6 +40,8 @@ public struct WorkItem: Codable, Identifiable, Equatable, Sendable {
     public var image: SaveFolder.Image?
     /// Must not share a job, because one was refused.
     public var alone = false
+    /// Goes to GarlicSaves without compression, because the smaller archive did not work.
+    public var loose: Bool?
     /// Why it failed, in the words of GarlicSaves.
     public var trouble: String?
 
@@ -195,7 +197,13 @@ public struct WorkLine: Codable, Equatable, Sendable {
     public func canSendAgain(_ item: WorkItem, active: Bool) -> Bool { item.state == .failed || item.state == .lost || (item.state == .sending && !active) }
 
     /// A shared job that went wrong is not tried again as it was. One of the saves may be the reason.
-    public mutating func sendAgain(_ id: UUID) { putBack(id, alone: companions(of: id).count > 1) }
+    public mutating func sendAgain(_ id: UUID) {
+        guard let item = self[id] else { return }
+        let all = companions(of: id)
+        putBack(id, alone: all.count > 1)
+        // Perhaps GarlicSaves could not open the smaller archive, so this time it is a plain one.
+        if item.operation == .encrypt, item.state == .failed { change(all) { $0.loose = true } }
+    }
 
     /// Results stay until somebody deletes them, and so does everything other saves are made from.
     public func canRemove(_ item: WorkItem) -> Bool { companions(of: item).allSatisfy { !$0.isDone && made(from: [$0.id]).isEmpty } }

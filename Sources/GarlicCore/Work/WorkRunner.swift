@@ -164,6 +164,9 @@ public struct WorkLimits: Sendable {
                 host.note("GarlicSaves refused the save as it is. Sending it as a ZIP.")
                 try await aside { try ZipArchive.pack([ZipArchive.Item(file.lastPathComponent, file)], to: zip) }
                 job = try await submit(id, item, zip)
+            } catch let error where parcel.others.isEmpty && item.operation == .encrypt && Self.isRefusal(error) && (try? ZipArchive(parcel.file).isCompressed) == true {
+                host.note("GarlicSaves refused the compressed save. Sending it without compression.")
+                job = try await submit(id, item, try await loosen(parcel.file, staging))
             }
         } catch {
             // As long as GarlicSaves has no job, the saves go back in line.
@@ -191,13 +194,14 @@ public struct WorkLimits: Sendable {
         let file = input(item)
         let mates = host.line.pending(operation).filter { $0.state == .waiting && !$0.alone && $0.id != item.id && !skipped.contains($0.id) }
         guard operation != .encrypt else {
-            let own = [item] + mates.filter { $0.game == nil && $0.account.lowercased() == item.account.lowercased() }
-            if !item.alone, item.game == nil, own.count > 1 {
+            let own = [item] + mates.filter { $0.loose != true && $0.game == nil && $0.account.lowercased() == item.account.lowercased() }
+            if !item.alone, item.loose != true, item.game == nil, own.count > 1 {
                 let zip = staging.appendingPathComponent("saves.zip"), archives = own.map { (id: $0.id, file: input($0)) }
                 let images = try await aside { try SaveFolder.packTogether(archives, staging: staging, to: zip) }
                 if images.count > 1 { return Parcel(file: zip, others: images.keys.filter { $0 != item.id }, images: images) }
             }
             try await aside { try SaveFolder.checkRoom(in: file) }
+            if item.loose == true, try ZipArchive(file).isCompressed { return Parcel(file: try await loosen(file, staging)) }
             return Parcel(file: file)
         }
         guard !item.alone, let group = group(item) else { return Parcel(file: file) }
@@ -211,6 +215,15 @@ public struct WorkLimits: Sendable {
         let zip = staging.appendingPathComponent("saves.zip"), items = candidates.filter { ids.contains($0.0.id) }.map { ZipArchive.Item($0.0.name, $0.1) }
         try await aside { try ZipArchive.pack(items, to: zip) }
         return Parcel(file: zip, others: ids.filter { $0 != item.id })
+    }
+
+    private func loosen(_ archive: URL, _ staging: URL) async throws -> URL {
+        let plain = staging.appendingPathComponent("plain/save.zip")
+        try await aside {
+            try Disk.makeFolder(plain.deletingLastPathComponent())
+            try ZipArchive.loosen(archive, staging: staging.appendingPathComponent("loose"), to: plain)
+        }
+        return plain
     }
 
     private func group(_ item: WorkItem) -> String? { operation == .resign ? item.account.lowercased() : host.group(of: item) }

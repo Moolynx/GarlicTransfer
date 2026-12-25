@@ -180,9 +180,11 @@ private struct OutsideMark: View {
 @MainActor private struct GarlicSavesPage: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
     @ObservedObject var model: Model
     let look: PadLook
+    @StateObject private var approval = ApprovalPage()
+    /// The code was asked for in Privacy Mode. Without it nobody can tell whether the page is right.
+    @State private var showsCode = false
     private static let dashboard = URL(string: "https://garlicsaves.com/dashboard")!
 
     private var state: LocalizedStringKey {
@@ -227,9 +229,12 @@ private struct OutsideMark: View {
 
     @ViewBuilder private var waiting: some View {
         if let code = model.signInCode {
-            Text("Open the page and approve this iPad. It should show the same code.").font(.callout)
-            Text(verbatim: privacyMode ? "Hidden in Privacy Mode" : code.code)
-                .font(.system(.title2, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+            Text("Open the page and approve this iPad. It should show the same code. The page closes by itself when you are done.").font(.callout)
+            if privacyMode && !showsCode {
+                PillButton(title: "Show the Code", look: look) { showsCode = true }
+            } else {
+                Text(verbatim: code.code).font(.system(.title2, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+            }
         }
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
@@ -237,7 +242,7 @@ private struct OutsideMark: View {
         }
         ButtonRow {
             if let code = model.signInCode {
-                PillButton(title: "Open the Approval Page", look: look, style: .filled) { openURL(code.page) }
+                PillButton(title: "Open the Approval Page", look: look, style: .filled) { approval.open(code.page) }
             }
             PillButton(title: "Cancel", look: look) { model.cancelSignIn() }
         }
@@ -270,6 +275,13 @@ private struct OutsideMark: View {
             }
         }
         .buttonStyle(.plain)
+        // Approved, refused or cancelled: nobody needs the page any more.
+        .onChange(of: model.signInCode) { _, code in
+            guard code == nil else { return }
+            approval.close()
+            showsCode = false
+        }
+        .onDisappear { approval.close() }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await model.checkAccount(force: true)

@@ -34,6 +34,8 @@ public final class LinkPorch: @unchecked Sendable {
     /// How long the PS5's own search gets before this device speaks up.
     var quiet: TimeInterval = 3
     var beat: TimeInterval = 1
+    /// How long a call tells where the PS5 listens. After that it may have gone back and begun anew.
+    var fresh: TimeInterval = 15
     /// The ports a system hands out by itself. The PS5 searches from one of them.
     var guesses: ClosedRange<UInt16> = 49152...65535
 
@@ -164,7 +166,7 @@ public final class LinkPorch: @unchecked Sendable {
         locked {
             guard talking == 0 else { return .rest }
             // One tiny message a second, for as long as the PS5 was looking a moment ago.
-            if let listening, LinkWait.now - listening.since < 60 { return .call(listening.port) }
+            if let listening, LinkWait.now - listening.since < fresh { return .call(listening.port) }
             guard LinkWait.now - opened >= quiet else { return .rest }
             // Guessing the port takes about 3 MB, so it happens now and then, and not for ever.
             let every = eager ? (rounds < 60 ? 2 : 5) : 6
@@ -199,7 +201,7 @@ public final class LinkPorch: @unchecked Sendable {
             // Not all at once, or the Wi-Fi drops most of them.
             if port % 64 == 0 {
                 try stop.check()
-                if locked({ listening.map { LinkWait.now - $0.since < 60 } ?? false || talking > 0 }) { return }
+                if locked({ listening.map { LinkWait.now - $0.since < fresh } ?? false || talking > 0 }) { return }
                 usleep(2_000)
             }
             if !box.post(message, to: .v4(console.address), port: port) {
