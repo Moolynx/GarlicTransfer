@@ -11,6 +11,8 @@ public actor SaveShelves {
         case downloads = "Downloads"
         case decrypted = "Decrypted"
         case encrypted = "Encrypted"
+        /// Kept by SaveBackups.
+        case backups = "Backups"
     }
 
     private struct Place: Codable {
@@ -126,9 +128,10 @@ public actor SaveShelves {
         try put(id, SaveFolder.unpack(archive, to: fresh).url, on: .decrypted, in: folders, as: name)
     }
 
-    /// Undoes everything that was changed in a decrypted save. The folder is only
-    /// exchanged when the untouched one is complete.
-    public func restore(_ id: UUID, from archive: URL) throws {
+    /// Undoes everything that was changed in a decrypted save, or brings back a backup of
+    /// it. The folder is only exchanged when the other one is complete.
+    /// - Parameter untouched: false for a backup, so that its edits are still seen as edits.
+    public func restore(_ id: UUID, from archive: URL, untouched: Bool = true) throws {
         let folder = try folder(of: id), fresh = try stage(), old = try stage()
         defer {
             try? files.removeItem(at: fresh)
@@ -140,7 +143,7 @@ public actor SaveShelves {
             try? files.moveItem(at: old, to: folder)
             throw error
         }
-        places[id]?.date = Date()
+        places[id]?.date = untouched ? Date() : .distantPast
         try write()
     }
 

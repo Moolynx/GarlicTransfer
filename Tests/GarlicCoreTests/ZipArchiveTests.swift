@@ -18,6 +18,23 @@ final class ZipArchiveTests: FolderCase {
     }
 
     /// Made with Python, which compresses, and with folders of their own.
+    func testMakesOnlySmallerWhatGetsSmaller() throws {
+        var noise = Data(count: 900_000), value: UInt32 = 7
+        for index in noise.indices { value = value &* 1_664_525 &+ 1_013_904_223; noise[index] = UInt8(truncatingIfNeeded: value >> 16) }
+        let text = Data(String(repeating: "health=100;gold=2500;", count: 60_000).utf8), files = [("empty", Data()), ("noise.bin", noise), ("text.xml", text), ("tiny", Data("a".utf8))]
+        let items = try files.map { file -> ZipArchive.Item in
+            try file.1.write(to: place(file.0))
+            return ZipArchive.Item(file.0, place(file.0))
+        }
+        try ZipArchive.pack(items, to: place("small.zip"), smaller: true)
+        try ZipArchive.pack(items, to: place("same.zip"), smaller: true)
+        XCTAssertLessThan(try Disk.size(of: place("small.zip")), noise.count + text.count / 20)
+        XCTAssertEqual(try Data(contentsOf: place("small.zip")), try Data(contentsOf: place("same.zip")), "the same files make the same archive")
+        let zip = try ZipArchive(place("small.zip"))
+        XCTAssertEqual(zip.files.map(\.size), files.map(\.1.count))
+        for (entry, file) in Swift.zip(zip.files, files) { XCTAssertEqual(try zip.data(entry, atMost: 4 << 20), file.1) }
+    }
+
     func testReadsCompressedArchivesFromOtherPrograms() throws {
         let url = place("python.zip")
         try Self.compressed.write(to: url)

@@ -62,7 +62,7 @@ extension Model {
         launch { [self] in
             status = "Getting your saves ready"
             workProgress.begin(.init(operation), subject: "", total: ids.count)
-            var ready = 0, trouble: (any Error)?
+            var ready = 0, atOnce = Set<UUID>(), trouble: (any Error)?
             for id in ids {
                 try Task.checkCancellation()
                 do {
@@ -72,6 +72,11 @@ extension Model {
                     try add([save])
                     if !old.isEmpty { try forget(Set(old.map(\.id))) }
                     ready += 1
+                    // It was done before, so there is nothing to wait for.
+                    if save.item.isDone {
+                        await shelve(save.item)
+                        atOnce.insert(save.item.id)
+                    }
                 } catch is CancellationError { throw CancellationError() } catch {
                     trouble = trouble ?? error
                     log(operation.topic, error.localizedDescription)
@@ -84,8 +89,15 @@ extension Model {
                     problem = PlainProblem(title: left == 1 ? "One save was left out" : "\(left) saves were left out", advice: trouble.localizedDescription, canRetry: false, technical: trouble.localizedDescription)
                 }
             }
-            status = ready == 1 ? "1 save is in line." : "\(ready) saves are in line."
-            if ready > 0, going, signedIn { try await run(operation) }
+            defer {
+                if !atOnce.isEmpty {
+                    finishedWork = FinishedWork(operation: operation, saves: atOnce.union(finishedWork?.operation == operation ? finishedWork?.saves ?? [] : []))
+                    refreshLibrary()
+                }
+            }
+            let left = ready - atOnce.count
+            status = left == 0 ? "Ready" : left == 1 ? "1 save is in line." : "\(left) saves are in line."
+            if left > 0, going, signedIn { try await run(operation) }
         }
     }
 
@@ -99,6 +111,17 @@ extension Model {
         let files = Dictionary(undecrypted.filter { ids.contains($0.id) }.map { ($0.id, $0) }) { first, _ in first }
         each(undecrypted.map(\.id).filter { files[$0] != nil }, .decrypt, start: start) { [self] id in
             guard let file = files[id] else { throw CancellationError() }
+            if let before = decryptedBefore(file), let archive = result(of: before) {
+                var item = WorkItem(.decrypt, slot: file.name, input: "result/save.zip", source: id)
+                item.state = .done
+                item.output = item.input
+                item.finished = Date()
+                item.owner = before.owner
+                let copy = try staging().appendingPathComponent("save.zip")
+                try await aside(.userInitiated) { try FileManager.default.copyItem(at: archive, to: copy) }
+                log("Decrypt", "\(file.name) did not change since the last time, so it does not go to GarlicSaves again.")
+                return NewSave(item: item, file: copy)
+            }
             return NewSave(item: WorkItem(.decrypt, slot: file.name, input: file.name, source: id), file: try await copy(file))
         }
     }
@@ -116,6 +139,8 @@ extension Model {
                 try save.pack(to: plain)
                 try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
             }
+            // The edits are still in their folder, so a missing backup is no reason to stop.
+            do { try await keepBackup(of: id, region == nil ? zip : plain) } catch is CancellationError { throw CancellationError() } catch { log("Backup", "No backup was made. " + error.localizedDescription) }
             return NewSave(item: WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game), file: zip)
         }
     }
@@ -258,6 +283,13 @@ extension Model {
         }
     }
 
+    /// The Files app opens folders through this link. Apple does not promise that it always will.
+    func openInFiles(_ folder: URL) async -> Bool {
+        let path = folder.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder.path
+        guard let link = URL(string: "shareddocuments://" + path) else { return false }
+        return await UIApplication.shared.open(link)
+    }
+
     func showInFiles(_ ids: Set<UUID>) {
         Task {
             do {
@@ -265,9 +297,7 @@ extension Model {
                 for id in ids { folders.append(try await shelves.folder(of: id)) }
                 guard let first = folders.first else { return }
                 let folder = folders.count == 1 ? first : first.deletingLastPathComponent()
-                // The Files app opens folders through this link. Apple does not promise that it always will.
-                let path = folder.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder.path
-                if let link = URL(string: "shareddocuments://" + path), await UIApplication.shared.open(link) { return }
+                if await openInFiles(folder) { return }
                 fileNotice = FileNotice(title: "Open the Files app", message: "Decrypted saves are in On My iPad, GarlicTransfer, Decrypted.")
             } catch { fileNotice = FileNotice(title: "Folder unavailable", message: error.localizedDescription) }
         }

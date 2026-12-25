@@ -167,6 +167,14 @@ struct StoragePage:View {
                 key.padding(.vertical,12)
                 if !old.saves.isEmpty {freeUp(old).padding(.bottom,14)}
                 ForEach(library.storage) {game in row(game).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}}
+                if !model.backups.isEmpty {
+                    HStack {
+                        Text("Backups").font(.callout.weight(.semibold))
+                        Text("In the Files app, the last \(SaveBackups.most) of each save").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength:12)
+                        Text(verbatim:model.size(model.backups.reduce(Int64(0)){$0+$1.bytes})).font(.subheadline).monospacedDigit()
+                    }.frame(minHeight:58).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
+                }
                 if library.storage.isEmpty && !library.measuring {ContentUnavailableView("No saves yet",systemImage:"internaldrive").frame(maxWidth:.infinity).padding(.top,40)}
                 Button(action:updateFiles) {
                     Text(LocalizedStringKey(model.shelving ? "Updating…" : "Copy Missing Saves to the Files App")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight:56)
@@ -179,7 +187,7 @@ struct StoragePage:View {
         .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
         .overlay {if let question {DeleteQuestionWindow(question:question,look:look) {self.question=nil}}}
         .sheet(isPresented:$looking) {OldCopiesWindow(model:model,look:look,ids:old.saves) {looking=false}}
-        .task {await model.forgetRemovedFolders();model.refreshLibrary();model.measureStorage()}
+        .task {await model.lookForBackups();await model.forgetRemovedFolders();model.refreshLibrary();model.measureStorage()}
         .onChange(of:model.downloads.count) {_,_ in model.measureStorage()}
     }
 }

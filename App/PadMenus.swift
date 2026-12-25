@@ -176,6 +176,10 @@ struct SaveMenu:View {
                 if let copy=entry.editable,entry.edited != nil {
                     MenuLine("Undo All Edits",symbol:"arrow.uturn.backward") {model.ask(.undo,for:copy)}.disabled(model.busy || model.shelving)
                 }
+                if let copy=entry.editable {
+                    let count=model.backups(of:copy.id).count
+                    MenuLine("Backups",count==0 ? Text("None yet") : count==1 ? Text("1 backup to go back to") : Text("\(count) backups to go back to"),symbol:"clock.arrow.circlepath") {actions.backups(entry)}
+                }
                 if let source=entry.result ?? entry.original {
                     MenuLine("Re-sign",symbol:"person") {actions.library.resign([source.id])}.disabled(model.busy)
                 }

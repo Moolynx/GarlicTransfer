@@ -42,6 +42,8 @@ struct WorkPage: View {
     @ObservedObject var work: WorkProgressStore
     let look: PadLook
     let hide: () -> Void
+    /// Something the window around it wants to say first.
+    var note: Text?
     @State private var asking = false
 
     private enum Stage { case waiting, running(WorkStep), done, failed(String) }
@@ -119,6 +121,7 @@ struct WorkPage: View {
         VStack(spacing: 0) {
             ScrollViewReader { scroll in ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let note { note.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 2).padding(.bottom, 16) }
                     if let display = work.display {
                         VStack(alignment: .leading, spacing: 10) {
                             ProgressView(value: min(1, max(0, display.overall))).tint(look.accent)
@@ -131,7 +134,7 @@ struct WorkPage: View {
                     TransferDetails(model: model, look: look, work: true) {
                         Task { try? await Task.sleep(nanoseconds: 100_000_000); withAnimation { scroll.scrollTo("end", anchor: .bottom) } }
                     }
-                    if model.busy { Text("Your PS5 isn't needed for this. You can hide this window and go on.").font(.footnote).foregroundStyle(.secondary) }
+                    if model.busy, note == nil { Text("Your PS5 isn't needed for this. You can hide this window and go on.").font(.footnote).foregroundStyle(.secondary) }
                     Color.clear.frame(height: 1).id("end")
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.bottom, 12)
             } }

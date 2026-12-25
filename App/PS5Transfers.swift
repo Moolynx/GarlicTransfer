@@ -172,13 +172,47 @@ enum PS5Transfers {
 
     // MARK: Sending saves
 
-    /// - Parameter prepare: packs and checks the saves. The PS5 can find this iPad while it runs.
-    static func sendSaves(_ prepare: @escaping @Sendable () async throws -> UploadPackage, to console: NearbyPS5, at known: Place? = nil, approval: Data, api: any SessionKeyMaker,
+    /// Doors that are open for a PS5 before there is anything to fetch.
+    struct Porch: Sendable {
+        let place: Place
+        let doors: LinkPorch
+        /// This iPad still has the same address, so the PS5 does not have to be asked once more.
+        /// On its Data Transfer screen it might not even answer.
+        var stands: Bool { (try? LinkNetwork.route(to: place.console.address)) == place.route }
+    }
+    static func openPorch(for console: NearbyPS5) async throws -> Porch {
+        let place = try await meet(console), doors = LinkPorch(console: place.console, route: place.route, name: uploadName, ports: place.ports)
+        do {
+            try Task.checkCancellation()
+            try doors.open()
+        } catch {
+            await doors.shut()
+            throw error
+        }
+        return Porch(place: place, doors: doors)
+    }
+
+    /// - Parameters:
+    ///   - prepare: packs and checks the saves. The PS5 can find this iPad while it runs.
+    ///   - porch: the doors, when they are open already.
+    static func sendSaves(_ prepare: @escaping @Sendable () async throws -> UploadPackage, to console: NearbyPS5, at known: Place? = nil, through porch: Porch? = nil, approval: Data, api: any SessionKeyMaker,
                           report: @escaping Report, progress: @escaping TransferProgress) async throws {
         let place: Place
-        if let known { place = known } else { place = try await meet(console) }
+        do {
+            if let known { place = known } else if let porch, porch.stands { place = porch.place } else { place = try await meet(console) }
+        } catch {
+            await porch?.doors.shut()
+            throw error
+        }
+        // The network may have changed since they were opened.
+        var doors = porch?.doors
+        if let porch, porch.place.route != place.route || porch.place.console.address != place.console.address {
+            await porch.doors.shut()
+            doors = nil
+        }
+        let open = doors
         try await following(report, progress) { tell in
-            try await LinkSource(console: place.console, route: place.route, user: approval, upload: { try await prepare().upload }, name: uploadName, ports: place.ports, keys: keys(api, tell),
+            try await LinkSource(console: place.console, route: place.route, user: approval, upload: { try await prepare().upload }, name: uploadName, ports: place.ports, porch: open, keys: keys(api, tell),
                                  news: { tell(.news($0)) }, progress: { tell(.moved($0, $1)) }).run()
         }
     }
@@ -193,7 +227,7 @@ enum PS5Transfers {
     }
 
     /// The PS5 must still be the one that was paired, also when its address went to another one.
-    private static func meet(_ console: NearbyPS5) async throws -> Place {
+    static func meet(_ console: NearbyPS5) async throws -> Place {
         guard let address = LinkNetwork.parse(console.address) else { throw GarlicError.told("Your PS5 was not found on the network.") }
         let route = try LinkNetwork.route(to: address)
         guard let found = try await LinkFinder().find(only: address).first else { throw GarlicError.told("Your PS5 does not answer. Check that it is on and on the same network.") }

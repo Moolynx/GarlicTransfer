@@ -74,6 +74,21 @@ public enum Disk {
         }
     }
 
+    /// Lets a file share its room on the storage with another one that has the same
+    /// contents. Both stay files of their own, and either can go without the other.
+    public static func share(_ file: URL, with twin: URL, size: UInt64, sha256: String) throws {
+        // The older one may have been damaged since. Then the new one stays as it is.
+        try check(twin, size: size, sha256: sha256)
+        let clone = file.deletingLastPathComponent().appendingPathComponent("clone-" + UUID().uuidString)
+        try FileManager.default.copyItem(at: twin, to: clone)
+        try? FileManager.default.setAttributes(unlockedOnce, ofItemAtPath: clone.path)
+        // Whoever reads the file right now goes on with the old one.
+        guard rename(clone.path, file.path) == 0 else {
+            try? FileManager.default.removeItem(at: clone)
+            throw GarlicError.told("A file could not be exchanged.")
+        }
+    }
+
     /// The checksum that ZIP files use. Give the last one to go on with it.
     static func crc(_ bytes: Data, after last: UInt32 = 0) -> UInt32 {
         bytes.withUnsafeBytes { UInt32(truncatingIfNeeded: crc32(uLong(last), $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count))) }

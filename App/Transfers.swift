@@ -153,6 +153,8 @@ struct TransferBarText {
 
     private func transfer(_ kind: TransferKind, _ work: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }
+        // Pairing needs the same ports, and a PS5 that hands out saves looks for nobody.
+        if kind != .send { closePorch() }
         transferring = true
         transferKind = kind
         transferProblem = nil
@@ -196,6 +198,7 @@ struct TransferBarText {
             transferKind = nil
             transferTask = nil
             updateScreenLock()
+            tendPorch()
             if transferProblem != nil {
                 notify("The PS5 transfer stopped", "Open GarlicTransfer to see what happened.")
                 callWindow()
@@ -242,6 +245,7 @@ struct TransferBarText {
         guard canManageConsoles, signedIn, let console = selectedConsole else { return }
         transfer(.pair) { [self] in
             tell("Getting ready to pair")
+            await closingPorch?.value
             try await checkGarlicSaves { self.tell("[GarlicSaves] " + $0) }
             let report: PS5Transfers.Report = { [weak self] message in await self?.tell(message) }
             let approval = try await PS5Transfers.pair(console, api: garlic, report: report)
@@ -272,7 +276,10 @@ struct TransferBarText {
                 getPhase = !sessionDownloads.isEmpty ? .arrived : transferStopped || finishGetting == nil ? .start : .ended
             }
             try Disk.makeFolder(downloadsFolder)
+            // Both take a moment, so they happen at the same time.
+            async let place = PS5Transfers.meet(console)
             try await checkGarlicSaves { self.tell("[GarlicSaves] " + $0) }
+            let found = try await place
             let host = console.host, hardware = transferHardware
             let report: PS5Transfers.Report = { [weak self] message in await self?.gettingMessage(message) }
             let progress: TransferProgress = { [weak self] done, _ in await self?.gotBytes(done) }
@@ -282,7 +289,7 @@ struct TransferBarText {
             }
             let arrived: @Sendable ([PS5File]) async -> Void = { [weak self] files in await self?.gameArrived(files) }
             let finish: @Sendable () async throws -> Bool = { [weak self] in await self?.finishAnswer() ?? true }
-            try await PS5Transfers.getSaves(from: console, approval: approval, hardware: hardware, into: downloadsFolder, memory: ps5Folder, api: garlic, report: report, progress: progress, choose: choose, arrived: arrived, finish: finish)
+            try await PS5Transfers.getSaves(from: console, at: found, approval: approval, hardware: hardware, into: downloadsFolder, memory: ps5Folder, api: garlic, report: report, progress: progress, choose: choose, arrived: arrived, finish: finish)
             if !sessionDownloads.isEmpty { notify("Your saves arrived", "Open GarlicTransfer to pick what to decrypt.") }
         }
     }
@@ -354,7 +361,13 @@ struct TransferBarText {
             getGames[index].state = .done
             if index + 1 < getGames.count { getGames[index + 1].state = .copying }
         }
-        for file in files { await shelve(file) }
+        // The PS5 does not have to wait for this.
+        Task {
+            for file in files {
+                await shareRoom(file)
+                await shelve(file)
+            }
+        }
     }
 
     /// When a game was last copied from this user of the PS5.
@@ -375,9 +388,50 @@ struct TransferBarText {
         return try? await aside(.userInitiated) { try PS5List(PS5Memory.load(host, in: folder).list).users.filter { $0.account == account.lowercased() }.count }
     }
 
+    /// Opens the doors for the PS5 while the upload window is open, so that it has found
+    /// this iPad long before the saves are ready. Nothing goes through before an upload begins.
+    /// - Parameter again: the doors that are open may not work any more.
+    func tendPorch(again: Bool = false) {
+        guard !transferring else { return }
+        let console = selectedConsole, wanted = wantsPorch && sendPhase != .sent && (foreground || busy) && signedIn && knowsPS5 && console?.isPaired == true
+        if porch != nil, !wanted || again { closePorch() }
+        guard wanted, porch == nil, let console else { return }
+        porchNews = nil
+        let before = closingPorch
+        porch = Task { [weak self] in
+            await before?.value
+            while !Task.isCancelled {
+                if let porch = try? await PS5Transfers.openPorch(for: console) {
+                    porch.doors.attend({ news, _ in Task { @MainActor in self?.porchNews = news } })
+                    return porch
+                }
+                // The PS5 may still be off.
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            }
+            return nil
+        }
+    }
+
+    private func closePorch() {
+        guard porch != nil else { return }
+        let old = porch, before = closingPorch
+        porch = nil
+        porchNews = nil
+        old?.cancel()
+        closingPorch = Task {
+            await before?.value
+            await old?.value?.doors.shut()
+        }
+    }
+
     func startUpload(_ set: SendSet, title: String) {
         guard canTransfer, knowsPS5, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
         dismissTransfer()
+        // From now on the doors belong to the upload.
+        let porch = porch, before = closingPorch
+        self.porch = nil
+        // If they are still being opened, the upload does that itself.
+        porch?.cancel()
         let record = set.record
         sendConnected = false
         sendPhase = .preparing
@@ -400,7 +454,9 @@ struct TransferBarText {
                 guard let self else { throw CancellationError() }
                 return try await packUpload(set, title: title)
             }
-            try await PS5Transfers.sendSaves(prepare, to: console, approval: approval, api: garlic, report: report, progress: progress)
+            await before?.value
+            let open = await porch?.value
+            try await PS5Transfers.sendSaves(prepare, to: console, through: open, approval: approval, api: garlic, report: report, progress: progress)
             sendPhase = .sent
             library.recordUpload(record)
             // The next step it offers is done.

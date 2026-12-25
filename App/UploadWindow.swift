@@ -297,6 +297,7 @@ import GarlicCore
                 WindowNote(text: Text("There is no copy of your own saves of this game here. Get them from your PS5 first, so you can go back."), look: look)
             }
             if !preparing {
+                if model.porchNews == .chosen, reason(set, key) == nil { WindowNote(text: Text("Your PS5 is waiting for these saves. Press Upload to PS5."), look: look) }
                 if let reason = reason(set, key), !set.tooBig { Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
@@ -351,6 +352,12 @@ import GarlicCore
 
     // MARK: On the way
 
+    /// The PS5 finds this iPad while the saves are still being made ready.
+    private var early: Text {
+        if model.porchNews == .chosen { return Text("Your PS5 chose this iPad already. It goes on when your saves are ready. If it gives up before that, choose this iPad there once more.") }
+        return Text("Your PS5 can find this iPad already. Choose it there when this window says that your saves are ready.")
+    }
+
     private func step(_ number: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 16) {
             Text(number, format: .number).font(.footnote.weight(.medium)).frame(width: 28, height: 28).background(Circle().fill(look.soft))
@@ -366,10 +373,15 @@ import GarlicCore
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) { ProgressView().controlSize(.small); Text("Checking your saves").font(.callout) }
+                early.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text("Nothing is sent until every save is ready.").font(.footnote).foregroundStyle(.secondary)
             }.padding(.horizontal, 26).padding(.vertical, 14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             TransferFooter(model: model, look: look) { dismiss() }
         }
+    }
+    private var owner: String {
+        let user = model.sendSubject?.user ?? ""
+        return privacyMode || user.isEmpty ? "their owner" : user
     }
     /// Everything is checked. Now somebody has to go to the PS5.
     private var steps: some View {
@@ -377,9 +389,10 @@ import GarlicCore
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Your saves are checked and waiting on this iPad.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
-                    step(1, "Delete this game's saves on the PS5", "Otherwise it may keep the old ones. Your untouched copies are safe on this iPad.")
-                    step(2, "Open Data Transfer", "Settings, System, System Software, Data Transfer")
-                    step(3, "Choose \(PS5Transfers.uploadName)", "The saves go across and this window shows how far they are.")
+                    step(1, "Sign in on the PS5 as \(owner)", "The saves belong to this user. For anybody else the PS5 does not take them.")
+                    step(2, "Delete this game's saves on the PS5", "Settings, Saved Data and Game/App Settings, Saved Data (PS5), Upload or Delete from Console Storage. If they stay, the PS5 says that there is nothing to transfer. Your untouched copies are safe on this iPad.")
+                    step(3, "Open Data Transfer", "Settings, System, System Software, Data Transfer")
+                    step(4, "Choose \(PS5Transfers.uploadName)", "When the PS5 asks for the power button of the other PS5, just wait. This iPad presses it for you. If it asks what to transfer, leave only Saved Data ticked.")
                     line
                     HStack(spacing: 12) {
                         ProgressView().controlSize(.small)
@@ -450,7 +463,7 @@ import GarlicCore
             switch page {
             case .review: review
             case .game: GameChoice(model: model, look: look) { id in chosenGame = id; choosingGame = false }
-            case .getting: WorkPage(model: model, work: model.workProgress, look: look, hide: { dismiss() })
+            case .getting: WorkPage(model: model, work: model.workProgress, look: look, hide: { dismiss() }, note: early)
             case .checking: checkingSaves
             case .steps: steps
             case .sending: sending
@@ -463,7 +476,12 @@ import GarlicCore
         .task { await model.refreshNumbers() }
         .task(id: accountKey(plan)) { await checkAccount(accountKey(plan)) }
         .task(id: model.busy) { await afterEncrypting() }
-        .onDisappear { if preparing, model.busy { hidWhilePreparing() } }
+        .onAppear { model.wantsPorch = true }
+        .onChange(of: model.selectedConsole?.host) { _, _ in model.tendPorch() }
+        .onDisappear {
+            let goesOn = preparing && model.busy
+            if goesOn { hidWhilePreparing() } else { model.wantsPorch = false }
+        }
         .modifier(WindowSize(wide: false))
     }
 }

@@ -31,7 +31,7 @@ private enum AppWindow: Identifiable {
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
     case resignFiles, encryptedFiles
-    case facts(SaveEntry)
+    case facts(SaveEntry), backups(SaveEntry)
     case pickFiles, pickToResign(String), pickEncrypted(String)
     case replace(UUID, SaveFile)
 
@@ -45,6 +45,7 @@ private enum AppWindow: Identifiable {
         case .resignFiles: return "resign"
         case .encryptedFiles: return "encrypted"
         case .facts(let entry): return "facts" + entry.id.uuidString
+        case .backups(let entry): return "backups" + entry.id.uuidString
         case .pickFiles: return "pick"
         case .pickToResign: return "pick to resign"
         case .pickEncrypted: return "pick encrypted"
@@ -252,7 +253,7 @@ private enum AppWindow: Identifiable {
                    }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) }, pickEncrypted: { open(.encryptedFiles) },
                    sendGame: { send($0, nil) }, sendVersion: { send($0) }, encryptOnly: { encryptOnly($0) },
-                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, ask: { question = $0 },
+                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 },
                    advance: { steps in carryOut(decrypt: steps.decrypt, encrypt: steps.encrypt) })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
@@ -288,6 +289,8 @@ private enum AppWindow: Identifiable {
         case .encryptedFiles:
             ImportAccountWindow(model: model, look: look, title: "Add an Encrypted Save", unchanged: true) { if let target = try? model.targetAccount() { open(.pickEncrypted(target)) } }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
+        case .backups(let entry):
+            if let copy = entry.editable { BackupsWindow(model: model, copy: copy.id, title: entry.title, look: look) { self.window = nil } }
         case .pickFiles: picker { model.importPicked($0) }
         case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
         case .pickEncrypted(let target):
@@ -327,6 +330,8 @@ private enum AppWindow: Identifiable {
             .onChange(of: covered) { _, covered in if !covered, nextWindow != nil { openWaiting() } }
             .onChange(of: model.transferKind) { _, kind in if let kind { lastKind = kind } }
             .onChange(of: model.transferCalls) { _, _ in called() }
+            // The upload window does not come back by itself any more, so the PS5 has nobody to look for.
+            .onChange(of: comeBack) { _, back in if !back, window?.id != AppWindow.send.id { model.wantsPorch = false } }
             .onChange(of: page) { _, page in
                 switch page {
                 case .settings, .console, .storage: Task { await model.checkAccount() }

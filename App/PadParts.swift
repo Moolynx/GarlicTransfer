@@ -38,6 +38,7 @@ struct PadActions {
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
     let details:(SaveEntry)->Void
+    let backups:(SaveEntry)->Void
     /// Ask before deleting.
     let ask:(DeleteQuestion)->Void
     /// The next step of every save that has one. Nothing goes to the PS5 yet.

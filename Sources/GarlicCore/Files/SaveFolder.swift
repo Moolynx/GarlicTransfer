@@ -115,14 +115,14 @@ public struct SaveFolder: Sendable, Equatable {
 
     /// The save as the archive GarlicSaves wants, with nothing above it.
     public func pack(to archive: URL) throws {
-        try ZipArchive.pack(Self.parts(of: url).map { ZipArchive.Item($0.path, $0.file) }, to: archive)
+        try ZipArchive.pack(Self.parts(of: url).map { ZipArchive.Item($0.path, $0.file) }, to: archive, smaller: true)
     }
 
     /// Several saves in one archive, each in a folder of its own.
     public static func pack(_ saves: [(name: String, folder: URL)], to archive: URL) throws {
         var items: [ZipArchive.Item] = []
         for save in saves { items += try parts(of: one(in: save.folder).url).map { ZipArchive.Item(save.name + "/" + $0.path, $0.file) } }
-        try ZipArchive.pack(items, to: archive)
+        try ZipArchive.pack(items, to: archive, smaller: true)
     }
 
     /// The encrypted file that comes back for a save.
@@ -158,7 +158,7 @@ public struct SaveFolder: Sendable, Equatable {
             items += parts.map { ZipArchive.Item(name + "/" + $0.path, $0.file) }
         }
         guard images.count > 1 else { return [:] }
-        try ZipArchive.pack(items, to: archive)
+        try ZipArchive.pack(items, to: archive, smaller: true)
         return images
     }
 }

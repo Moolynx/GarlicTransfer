@@ -14,6 +14,11 @@ enum LastPS5 {
 
 extension NearbyPS5 {
     var isPaired: Bool { Pairings.exists(host) }
+    /// "12400000" is system version 12.40.
+    var version: String? {
+        guard firmware.utf8.count == 8, firmware.allSatisfy(\.isNumber), let main = Int(firmware.prefix(2)) else { return nil }
+        return "system version \(main).\(firmware.dropFirst(2).prefix(2))"
+    }
 }
 
 /// Finding a PS5 and keeping an eye on it.
@@ -107,7 +112,8 @@ extension Model {
         nextSearch = selectedConsole == nil ? .distantPast : Date().addingTimeInterval(15)
         searchLoop = Task { [weak self] in
             while !Task.isCancelled {
-                if let self, canManageConsoles, Date() >= nextSearch {
+                // On its Data Transfer screen a PS5 may not answer, and there it is while somebody uploads.
+                if let self, canManageConsoles, !wantsPorch, Date() >= nextSearch {
                     if let selectedConsole, selectedConsole.isPaired { await knock(selectedConsole) } else { search(.quiet) }
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

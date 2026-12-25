@@ -182,6 +182,6 @@ public enum SharedSaves {
         guard AccountID.belongsToSomebody(account) else{throw GarlicError.told("Choose the account this save is for.")}
         let sfo=slot.folder.appendingPathComponent("sce_sys/param.sfo")
         try ParamSFO(at:sfo).owned(by:account).bytes.write(to:sfo,options:.atomic)
-        try ZipArchive.pack(SaveFolder.parts(of:slot.folder).map{ZipArchive.Item($0.path,$0.file)},to:destination)
+        try ZipArchive.pack(SaveFolder.parts(of:slot.folder).map{ZipArchive.Item($0.path,$0.file)},to:destination,smaller:true)
     }
 }

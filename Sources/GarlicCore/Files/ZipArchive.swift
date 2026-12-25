@@ -184,19 +184,21 @@ public struct ZipArchive: Sendable {
         let name: Data
         let size: UInt32
         let place: UInt32
+        let method: UInt16
+        var packed: UInt32
         var checksum: UInt32 = 0
 
-        /// Version 2.0, names in UTF-8, not compressed, 1 January 1980.
+        /// Version 2.0, names in UTF-8, 1 January 1980. Without a real date, the same files always make the same archive.
         private var facts: Data {
-            Data([20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0]) + Data(little: checksum) + Data(little: size) + Data(little: size) + Data(little: UInt16(name.count)) + Data(count: 2)
+            Data([20, 0, 0, 8]) + Data(little: method) + Data([0, 0, 0x21, 0]) + Data(little: checksum) + Data(little: packed) + Data(little: size) + Data(little: UInt16(name.count)) + Data(count: 2)
         }
         var header: Data { Data(little: UInt32(0x0403_4B50)) + facts + name }
         var line: Data { Data(little: UInt32(0x0201_4B50)) + Data([20, 0]) + facts + Data(count: 10) + Data(little: place) + name }
     }
 
-    /// Packs files without compressing them. Saves are encrypted or go over the
-    /// home network's upload anyway, and GarlicSaves opens such a ZIP faster.
-    public static func pack(_ items: [Item], to archive: URL, atMost limit: Int = Int(UInt32.max) - 1) throws {
+    /// - Parameter smaller: compresses whatever gets smaller by it, which takes a moment and
+    ///   makes the way to GarlicSaves shorter. Encrypted saves never get smaller.
+    public static func pack(_ items: [Item], to archive: URL, smaller: Bool = false, atMost limit: Int = Int(UInt32.max) - 1) throws {
         // Larger archives would need a newer kind of ZIP, which GarlicSaves may not know.
         let limit = min(limit, Int(UInt32.max) - 1), tooBig = GarlicError.told("These files are too big for one ZIP.")
         guard (1..<most).contains(items.count) else { throw GarlicError.told("There is nothing to pack, or too much of it.") }
@@ -204,18 +206,24 @@ public struct ZipArchive: Sendable {
             var members: [Member] = [], known = Set<String>(), place = 0
             for item in items {
                 guard SafeName.isPath(item.name), known.insert(item.name.lowercased()).inserted else { throw GarlicError.told("“\(item.name)” cannot go into a ZIP.") }
-                let name = Data(item.name.utf8), size = try Disk.size(of: item.file)
-                guard place + 30 + name.count + size <= limit else { throw tooBig }
-                var member = Member(name: name, size: UInt32(size), place: UInt32(place))
+                let name = Data(item.name.utf8), size = try Disk.size(of: item.file), squeezed = smaller ? try Squeezer.helps(item.file, size: size) : false
+                guard size < Int(UInt32.max), squeezed || place + 30 + name.count + size <= limit else { throw tooBig }
+                var member = Member(name: name, size: UInt32(size), place: UInt32(place), method: squeezed ? 8 : 0, packed: UInt32(size))
                 try file.write(contentsOf: member.header)
+                let squeezer = squeezed ? try Squeezer() : nil
                 try Disk.read(item.file, size: size) { part in
                     member.checksum = Disk.crc(part, after: member.checksum)
-                    try file.write(contentsOf: part)
+                    if let squeezer { try squeezer.add(part) { try file.write(contentsOf: $0) } } else { try file.write(contentsOf: part) }
                 }
+                try squeezer?.finish { try file.write(contentsOf: $0) }
+                let end = Int(try file.seekToEnd())
+                guard end <= limit else { throw tooBig }
+                member.packed = UInt32(end - place - 30 - name.count)
                 // Now that the checksum is known, the header is written once more.
                 try file.seek(toOffset: UInt64(place))
                 try file.write(contentsOf: member.header)
-                place = Int(try file.seekToEnd())
+                try file.seekToEnd()
+                place = end
                 members.append(member)
             }
             let table = members.reduce(into: Data()) { $0 += $1.line }
@@ -223,6 +231,67 @@ public struct ZipArchive: Sendable {
             let count = Data(little: UInt16(members.count))
             try file.write(contentsOf: table + Data(little: UInt32(0x0605_4B50)) + Data(count: 4) + count + count + Data(little: UInt32(table.count)) + Data(little: UInt32(place)) + Data(count: 2))
         }
+    }
+}
+
+/// Makes a stream of bytes smaller, the way every ZIP program can read it.
+private final class Squeezer {
+    /// The fastest kind. Slower ones hardly save more with game saves.
+    private static let level: Int32 = 1
+    // zlib wants its notes to stay at one place in memory.
+    private let stream = UnsafeMutablePointer<z_stream>.allocate(capacity: 1)
+    private var room = [UInt8](repeating: 0, count: Disk.part)
+
+    init() throws {
+        stream.initialize(to: z_stream())
+        guard deflateInit2_(stream, Self.level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            throw GarlicError.told("This iPad has too little memory to pack your save.")
+        }
+    }
+
+    deinit {
+        deflateEnd(stream)
+        stream.deinitialize(count: 1)
+        stream.deallocate()
+    }
+
+    func add(_ part: Data, _ use: (Data) throws -> Void) throws { try run(part, Z_NO_FLUSH, use) }
+    func finish(_ use: (Data) throws -> Void) throws { try run(Data(), Z_FINISH, use) }
+
+    private func run(_ part: Data, _ flush: Int32, _ use: (Data) throws -> Void) throws {
+        var input = [UInt8](part)
+        try input.withUnsafeMutableBufferPointer { source in
+            stream.pointee.next_in = source.baseAddress
+            stream.pointee.avail_in = uInt(source.count)
+            var full = true
+            while full {
+                let made = room.withUnsafeMutableBufferPointer { target -> Int in
+                    stream.pointee.next_out = target.baseAddress
+                    stream.pointee.avail_out = uInt(target.count)
+                    _ = deflate(stream, flush)
+                    return target.count - Int(stream.pointee.avail_out)
+                }
+                full = stream.pointee.avail_out == 0
+                if made > 0 { try use(Data(room.prefix(made))) }
+            }
+        }
+    }
+
+    /// Tries it with the beginning, the middle and the end of a file.
+    static func helps(_ file: URL, size: Int) throws -> Bool {
+        guard size > 64 else { return false }
+        let sample = 128 * 1024, reader = try FileHandle(forReadingFrom: file)
+        defer { try? reader.close() }
+        let squeezer = try Squeezer()
+        var before = 0, after = 0
+        for place in Set([0, max(0, size / 2 - sample / 2), max(0, size - sample)]).sorted() where place >= before || place == 0 {
+            try reader.seek(toOffset: UInt64(place))
+            guard let part = try reader.read(upToCount: sample), !part.isEmpty else { continue }
+            before += part.count
+            try squeezer.add(part) { after += $0.count }
+        }
+        try squeezer.finish { after += $0.count }
+        return after < before * 9 / 10
     }
 }
 

@@ -17,7 +17,7 @@ final class SaveShelvesTests: FolderCase {
     func testCopiesOnceAndNeverAgain() async throws {
         let shelves = try shelves(), one = UUID(), two = UUID(), file = try write("a", "file")
         try await shelves.prepare()
-        XCTAssertEqual(names(""), ["Decrypted", "Downloads", "Encrypted"])
+        XCTAssertEqual(names(""), ["Backups", "Decrypted", "Downloads", "Encrypted"])
         for id in [one, two] { try await shelves.copy(id, file, to: .downloads, in: ["A: Game/1 - PPSA00001", "Me"], as: "sdimg_a") }
         XCTAssertEqual(names("Downloads").count, 1)
         XCTAssertFalse(names("Downloads")[0].contains("/"))

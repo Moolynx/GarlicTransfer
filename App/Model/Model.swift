@@ -22,6 +22,7 @@ import GarlicCore
     var logFile: URL { home.appendingPathComponent("log.json") }
     /// What people see in the Files app.
     let shelves: SaveShelves
+    let backupShelf: SaveBackups
     /// What people wrote about their saves, and what is in them.
     let library = SaveLibraryStore()
 
@@ -107,6 +108,13 @@ import GarlicCore
     var chosenGames: Set<UInt32>?
     var finishGetting: Bool?
     var gotBefore: Int64 = 0
+    /// The doors the PS5 can see before an upload begins.
+    var porch: Task<PS5Transfers.Porch?, Never>?
+    var closingPorch: Task<Void, Never>?
+    /// The upload window is open, or its saves are being encrypted.
+    var wantsPorch = false { didSet { if wantsPorch != oldValue { tendPorch() } } }
+    /// What the PS5 did in front of those doors.
+    @Published var porchNews: LinkPorch.News?
 
     // MARK: Saves
 
@@ -117,6 +125,8 @@ import GarlicCore
     /// The list of saves could not be read, so it must not be written either.
     var lineLost = false
     var librarySavesCache: [LibrarySave]?
+    /// Decrypted saves as they were before, newest first.
+    @Published var backups: [SaveBackup] = []
     /// Files are on their way into the folders of the Files app.
     @Published var shelving = false
     @Published var saveExport: SaveExportRequest?
@@ -168,7 +178,9 @@ import GarlicCore
     init() {
         let files = FileManager.default
         home = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GarlicTransfer", isDirectory: true)
-        shelves = SaveShelves(documents: files.urls(for: .documentDirectory, in: .userDomainMask)[0], home: home)
+        let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        shelves = SaveShelves(documents: documents, home: home)
+        backupShelf = SaveBackups(documents: documents, home: home)
         let saved = SavedSignIn.load()
         signIn = saved
         garlic = GarlicSaves(signIn: saved)
@@ -199,10 +211,13 @@ import GarlicCore
         updateScreenLock()
         watchForPS5()
         watchNumbers()
+        // iPadOS takes the network away from an app that sleeps, so the doors are opened again.
+        if active || !working { tendPorch(again: true) }
         guard active else { return }
         tidyLog()
         refreshLibrary()
         Task {
+            await lookForBackups()
             await checkAccount(force: true)
             // The network needs a moment, too.
             try? await Task.sleep(nanoseconds: 1_000_000_000)

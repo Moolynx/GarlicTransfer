@@ -5,13 +5,14 @@ import GarlicCore
 /// Every page of the settings.
 enum SettingsPage: Hashable {
     case garlicSaves, accounts, console, appearance, themes, customTheme, textSize, appIcon
-    case storage, background, about, log, credits, legal, findAccountID
+    case storage, background, about, log, credits, legal, findAccountID, setup
     case document(LegalDocument)
 
     /// The line in the list on the left that this page belongs to.
     var home: SettingsPage {
         switch self {
         case .findAccountID: return .accounts
+        case .setup: return .console
         case .themes, .customTheme, .textSize, .appIcon: return .appearance
         case .log, .credits, .legal, .document: return .about
         case .garlicSaves, .accounts, .console, .appearance, .storage, .background, .about: return self
@@ -68,6 +69,7 @@ enum SettingsPage: Hashable {
         case .accounts: PSNAccountsPage(model: model, look: look)
         case .findAccountID: FindAccountIDPage(model: model, look: look)
         case .console: MyPS5Page(model: model, look: look, signIn: { open(.garlicSaves) })
+        case .setup: SetupPage(model: model, look: look, signIn: { open(.garlicSaves) }, pair: { path = [] })
         case .storage: storage()
         case .background: BackgroundPage(model: model, look: look)
         case .log: LogPage(model: model, look: look)
@@ -363,13 +365,8 @@ private struct OutsideMark: View {
 
     // MARK: The PS5s
 
-    /// "12400000" is system version 12.40.
-    private static func version(_ raw: String) -> String? {
-        guard raw.utf8.count == 8, raw.allSatisfy(\.isNumber), let main = Int(raw.prefix(2)) else { return nil }
-        return "System version \(main).\(raw.dropFirst(2).prefix(2))"
-    }
     private func facts(_ console: NearbyPS5) -> String {
-        [Self.version(console.firmware), privacyMode ? nil : console.address].compactMap { $0 }.joined(separator: ", ")
+        [console.version.map { "System version " + $0.dropFirst("system version ".count) }, privacyMode ? nil : console.address].compactMap { $0 }.joined(separator: ", ")
     }
     private func head(_ console: NearbyPS5, only: Bool) -> some View {
         let used = model.isSelected(console), paired = console.isPaired
@@ -525,6 +522,11 @@ private struct OutsideMark: View {
         SettingsColumn(title: "My PS5", look: look) {
             if model.transferKind == .pair { pairing } else if let problem = model.transferProblem { trouble(problem) }
             consoles
+            SettingCard(look: look) {
+                NavigationLink(value: SettingsPage.setup) {
+                    SettingRow(title: "Check My Setup", detail: "Looks at your network, your PS5 and GarlicSaves, and says what to do", look: look, first: true) { SettingValue(value: "") }
+                }
+            }
             searches
             transfers
         }
