@@ -2,6 +2,30 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.1
+
+26 December 2026, based on GarlicTransfer 0.4.31
+
+### PS5 connection
+
+- The iPad speaks up when your PS5 looks for it. Wi-Fi often loses the PS5's own call, and then nothing showed up for a while.
+- Your PS5 can find the iPad as soon as the Upload window is open, and while your saves are being encrypted.
+- Session keys are picked up faster.
+- A PS5 that never comes for the saves gets another address the next time it asks. This helps some newer PS5s, such as the PS5 Pro.
+- Details and the log show how many seconds each step took.
+
+### New
+
+- **Backups.** Edited saves get a backup before they are encrypted, as a ZIP with the date in its name. They are in the Files app and in the menu of each save, which also brings them back. The last 10 of each save stay.
+- **Check My Setup** in Settings, My PS5 looks at your network, your PS5 and GarlicSaves, and says what to do.
+- A save the PS5 did not change since last time is not sent to GarlicSaves again. It is ready at once.
+- Edited saves are compressed on their way to GarlicSaves, so big ones get there sooner.
+- Two identical saves only need the room of one.
+
+### Changed
+
+- The steps for sending saves back say which user to sign in with, where to delete the old saves, and when to just wait.
+
 ## 0.9.0
 
 26 December 2026, based on GarlicTransfer 0.4.31

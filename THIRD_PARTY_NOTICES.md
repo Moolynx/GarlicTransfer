@@ -19,6 +19,7 @@ Which cover belongs to which game comes from the [SharpEmu website](https://gith
 ## Ideas
 
 - [ReRegion](https://github.com/m2k7m/re-region-web) by m2k7m: how to change the region of a save.
+- [Save Garage](https://github.com/NotHGM/save-garage) by NotHGM: how to be found by a PS5 whose call gets lost, and what to do for PS5s that do not come over IPv6.
 - Rival99900: how pairing with GarlicSaves works, and the first source for signing apps.
 
 ## Trademarks

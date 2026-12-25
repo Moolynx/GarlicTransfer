@@ -812,6 +812,7 @@ extension Model {
         Credit(name: "earthonion and contributors", work: "GarlicTransfer, which this app is built on, and its icon", address: "https://github.com/earthonion/GarlicTransfer"),
         Credit(name: "GarlicSaves", work: "Decrypts, encrypts and re-signs the saves", address: "https://garlicsaves.com"),
         Credit(name: "Rival99900", work: "The idea for how pairing works", address: "https://github.com/earthonion/GarlicTransfer/pull/113"),
+        Credit(name: "NotHGM", work: "The idea for how the PS5 finds this iPad sooner, from Save Garage", address: "https://github.com/NotHGM/save-garage"),
         Credit(name: "m2k7m", work: "The idea for changing a save's region, from ReRegion", address: "https://github.com/m2k7m/re-region-web")
     ]
     private static let resources = [

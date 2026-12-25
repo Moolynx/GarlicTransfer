@@ -6,7 +6,7 @@ GarlicTransfer has no server of its own. It collects no statistics, shows no ads
 
 ## What stays on your iPad
 
-- Your saves, in the folders Downloads, Decrypted and Encrypted. You can open them in the Files app. So can anybody who uses your unlocked iPad, or a computer that your iPad trusts.
+- Your saves, in the folders Downloads, Decrypted, Encrypted and Backups. You can open them in the Files app. So can anybody who uses your unlocked iPad, or a computer that your iPad trusts.
 - The pairing with your PS5 and your GarlicSaves sign-in, in the iPad's Keychain. They are not carried over to another device.
 - The PSN accounts you add, your settings, the work that is not finished yet and the game covers.
 - A log of the last three hours. It helps to find out what went wrong. The app never sends it anywhere.
