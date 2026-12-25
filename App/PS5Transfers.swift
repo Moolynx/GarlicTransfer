@@ -113,6 +113,7 @@ enum PS5Transfers {
                 }
                 try known.keep(host, in: memory)
                 tell(.news(.detail("\(list.games.count) games, \(list.users.count) users, \(known.countries.count) countries.")))
+                if !list.owners.isEmpty { tell(.news(.detail("Folders called like another version: " + list.owners.sorted { $0.key < $1.key }.map { "\($0.key) is of \($0.value)" }.joined(separator: ", ") + "."))) }
                 var left = list.games
                 while true {
                     let chosen = Set(try await choose(left, list.users))

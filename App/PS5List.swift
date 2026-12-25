@@ -87,6 +87,8 @@ final class SmallDatabase {
 struct PS5List {
     let games: [PS5Game]
     let users: [PS5User]
+    /// Saves may be in a folder that is called like another version of the game. By folder, the game they are from.
+    let owners: [String: String]
 
     init(_ data: Data) throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ps5-list-" + UUID().uuidString)
@@ -113,6 +115,11 @@ struct PS5List {
             if let user = people[owner] { games[id] = PS5Game(id: id, game: parts[4], user: user, size: size, folder: path) }
         }
         self.games = games.values.sorted { $0.id < $1.id }
+        // Not every PS5 has this table in the same shape, and nothing depends on it.
+        let folders = (try? list.run("SELECT title_id, path_to_title_id FROM users_savedata_tbl")) ?? []
+        owners = folders.reduce(into: [:]) { owners, row in
+            if let game = row["title_id"].text, let folder = row["path_to_title_id"].text, game != folder, GameID.isPS5(game), GameID.isPS5(folder) { owners[folder] = game }
+        }
         users = people.values.sorted { $0.id < $1.id }
     }
 
