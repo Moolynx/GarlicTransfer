@@ -1,0 +1,267 @@
+import SwiftUI
+import UIKit
+import Network
+import GarlicCore
+
+/// Everything the pages show, and everything they can ask for.
+///
+/// This file only holds what the app remembers. What it does with it is in the files
+/// next to this one: the GarlicSaves account, the PS5s, the work, and the saves.
+@MainActor final class Model: ObservableObject {
+    // MARK: Where things are kept
+
+    /// The private folder of this app. Nothing in it shows in the Files app.
+    let home: URL
+    var workFolder: URL { home.appendingPathComponent("Work", isDirectory: true) }
+    var downloadsFolder: URL { home.appendingPathComponent("Downloads", isDirectory: true) }
+    var ps5Folder: URL { home.appendingPathComponent("PS5s", isDirectory: true) }
+    /// Files that are only needed while something is made from them.
+    var stagingFolder: URL { home.appendingPathComponent("Staging", isDirectory: true) }
+    var lineFile: URL { home.appendingPathComponent("work.json") }
+    var accountsFile: URL { home.appendingPathComponent("accounts.json") }
+    var logFile: URL { home.appendingPathComponent("log.json") }
+    /// What people see in the Files app.
+    let shelves: SaveShelves
+    /// What people wrote about their saves, and what is in them.
+    let library = SaveLibraryStore()
+
+    // MARK: GarlicSaves
+
+    @Published var signIn: SignIn?
+    var garlic: GarlicSaves
+    @Published var garlicAccount: GarlicAccount?
+    @Published var checkingAccount = false
+    /// GarlicSaves does not take the sign-in any more.
+    @Published var signInRefused = false
+    @Published var signInCode: SignInCode?
+    @Published var signingIn = false
+    @Published var signInProblem: String?
+    var accountDate: Date?
+    var accountTask: Task<Void, Never>?
+    var signInTask: Task<Void, Never>?
+
+    @Published var numbers: GarlicNumbers?
+    @Published var askingNumbers = false
+    @Published var numbersFailed = false
+    /// Many saves wait for each PS5.
+    @Published var crowded = false
+    var numbersDate: Date?
+    var numbersTask: Task<Void, Never>?
+    var numbersLoop: Task<Void, Never>?
+
+    // MARK: PSN accounts
+
+    @Published var accounts = AccountBook()
+    @Published var accountsProblem: String?
+    /// An Account ID somebody typed instead of saving it.
+    @Published var typedAccount = ""
+
+    // MARK: PS5s
+
+    /// The PS5s that answered the last time somebody looked.
+    @Published var located: [NearbyPS5] = []
+    @Published var selectedConsole: NearbyPS5?
+    @Published var searching = false
+    @Published var searchWords = "Not looked for yet"
+    @Published var typedAddress = ""
+    var searchTask: Task<Void, Never>?
+    var searchLoop: Task<Void, Never>?
+    var nextSearch = Date.distantPast
+    var lastWideSearch = Date.distantPast
+    /// How often the paired PS5 did not answer in a row.
+    var missed = 0
+    /// The PS5's games from the last time it was connected, by PS5.
+    var knownGames: [String: [String]] = [:]
+
+    // MARK: Between this iPad and the PS5. What happens there is in Transfers.swift.
+
+    @Published var transferring = false
+    @Published var transferKind: TransferKind?
+    @Published var transferProblem: PlainProblem?
+    /// The person pressed Stop.
+    @Published var transferStopped = false
+    /// Goes up when a window has to open by itself.
+    @Published var transferCalls = 0
+    /// What is going on, in words for people.
+    @Published var transferStep = ""
+    /// Everything that is going on, for Details.
+    @Published var transferLines: [LogLine] = []
+    /// The packed saves of the upload that is running.
+    var uploadFolder: URL?
+    @Published var getPhase = GetPhase.start
+    @Published var getStep = 0
+    @Published var getWantsPower = false
+    @Published var getGames: [GetGame] = []
+    @Published var downloadEntries: [PS5Game] = []
+    @Published var downloadProfiles: [PS5User] = []
+    /// Everything that arrived since the last start.
+    @Published var sessionDownloads: Set<UUID> = []
+    @Published var transferHardware: UInt32 = 3
+    @Published var sendPhase = SendPhase.idle
+    @Published var sendConnected = false
+    @Published var sendSubject: SendSubject?
+    @Published var waitingForPS5: [GarlicCore.Operation] = []
+    let transferCounter = TransferCounter()
+    let transferTime = BackgroundTime()
+    var transferTask: Task<Void, Never>?
+    var chosenGames: Set<UInt32>?
+    var finishGetting: Bool?
+    var gotBefore: Int64 = 0
+
+    // MARK: Saves
+
+    /// Untouched saves from the PS5.
+    @Published var downloads: [PS5File] = [] { didSet { librarySavesCache = nil } }
+    /// What GarlicSaves makes of them.
+    @Published var line = WorkLine() { didSet { librarySavesCache = nil } }
+    /// The list of saves could not be read, so it must not be written either.
+    var lineLost = false
+    var librarySavesCache: [LibrarySave]?
+    /// Files are on their way into the folders of the Files app.
+    @Published var shelving = false
+    @Published var saveExport: SaveExportRequest?
+    @Published var fileNotice: FileNotice?
+    @Published var exporting = false
+
+    // MARK: Work
+
+    /// One thing at a time: decrypting, encrypting, adding files, deleting and so on.
+    @Published var busy = false
+    var task: Task<Void, Never>?
+    /// What GarlicSaves works on right now.
+    @Published var running: GarlicCore.Operation?
+    @Published var status = "Ready" { didSet { log("App", status) } }
+    /// The last failure in plain words, until it is dismissed or work runs again.
+    @Published var problem: PlainProblem?
+    var problemOperation: GarlicCore.Operation?
+    @Published var finishedWork: FinishedWork?
+    /// The saves of the work that is running, or that ran last.
+    @Published var workRun: WorkRun?
+    /// What was said about it, for Details.
+    @Published var workLines: [LogLine] = []
+    let workProgress = WorkProgressStore()
+    let workTime = BackgroundTime()
+    /// iPadOS ended the work, not the person.
+    var timeRanOut = false
+    /// Work that goes on by itself once it can.
+    var interrupted: GarlicCore.Operation?
+    var attempts = 0
+    var network: NWPathMonitor?
+    var wasOffline = false
+
+    // MARK: Settings
+
+    @Published var switches = Switches.load() {
+        didSet {
+            switches.keep()
+            if switches.notify, !oldValue.notify { FinishedNotice.requestPermission() }
+            if switches.findPS5 != oldValue.findPS5 { watchForPS5() }
+            updateScreenLock()
+        }
+    }
+    @Published var looks = Looks.load() { didSet { looks.keep() } }
+    @Published var logLines: [LogLine] = []
+    var foreground = false
+
+    // MARK: Opening the app
+
+    init() {
+        let files = FileManager.default
+        home = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GarlicTransfer", isDirectory: true)
+        shelves = SaveShelves(documents: files.urls(for: .documentDirectory, in: .userDomainMask)[0], home: home)
+        let saved = SavedSignIn.load()
+        signIn = saved
+        garlic = GarlicSaves(signIn: saved)
+        try? Disk.makeFolder(home)
+        // Nothing in there was ever the only copy.
+        try? files.removeItem(at: stagingFolder)
+        SwapStore.removeOld()
+
+        logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
+        openLine()
+        openAccounts()
+        downloads = PS5Transfers.downloads(in: downloadsFolder)
+        library.load(from: home)
+        typedAddress = UserDefaults.standard.string(forKey: LastPS5.address) ?? ""
+        log("App", "Opened")
+        let known = Set(line.items.map(\.id)).union(downloads.map(\.id))
+        guard !lineLost else { return }
+        library.prune(known)
+        Task { [shelves] in
+            try? await shelves.prepare()
+            await shelves.keepOnly(known)
+        }
+    }
+
+    /// The app comes to the front, or leaves it.
+    func setForeground(_ active: Bool) {
+        foreground = active
+        updateScreenLock()
+        watchForPS5()
+        watchNumbers()
+        guard active else { return }
+        tidyLog()
+        refreshLibrary()
+        Task {
+            await checkAccount(force: true)
+            // The network needs a moment, too.
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            carryOn()
+        }
+    }
+
+    func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && working }
+
+    // MARK: One thing at a time
+
+    /// Runs something that nothing else may interfere with.
+    /// - Parameter local: it only takes a moment and needs nobody else, so iPadOS is not asked for more time.
+    func launch(local: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        timeRanOut = false
+        problem = nil
+        problemOperation = nil
+        workRun = nil
+        workLines = []
+        updateScreenLock()
+        if !local { beginTime() }
+        task = Task { [weak self] in
+            var worked = false
+            do {
+                try await work()
+                try Task.checkCancellation()
+                worked = true
+            } catch is CancellationError {
+                self?.status = self?.timeRanOut == true ? "iPadOS ended the time in the background. Nothing is lost." : "Paused"
+            } catch {
+                self?.status = error.localizedDescription
+                if self?.problem == nil { self?.problem = PlainProblem.general(error) }
+            }
+            guard let self else { return }
+            workProgress.end()
+            workTime.end(worked: worked)
+            busy = false
+            task = nil
+            updateScreenLock()
+            startWaiting()
+        }
+    }
+
+    private func beginTime() {
+        if switches.notify { FinishedNotice.requestPermission() }
+        guard switches.inBackground else { return }
+        workProgress.onChange = { [weak self] in self?.workTime.show($0.title, $0.detail, $0.overall) }
+        workTime.begin { [weak self] in self?.log("Background", $0) } ranOut: { [weak self] in
+            guard let self, busy else { return }
+            timeRanOut = true
+            task?.cancel()
+        }
+    }
+
+    func pause() { task?.cancel() }
+
+    func notify(_ title: String, _ words: String) {
+        if switches.notify { FinishedNotice.post(title: title, body: words) }
+    }
+}

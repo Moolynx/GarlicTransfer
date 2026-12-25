@@ -1,0 +1,440 @@
+import SwiftUI
+import GarlicCore
+
+/// The work the app does together with the PS5. There is one at a time, but the
+/// rest of the app goes on: browsing, editing and exporting never have to wait.
+enum TransferKind { case pair, get, send }
+
+/// Where getting saves is.
+enum GetPhase { case start, connecting, choosing, copying, closing, arrived, ended }
+
+/// Where sending saves is.
+enum SendPhase { case idle, preparing, ready, sending, sent }
+
+/// One game on its way from the PS5.
+struct GetGame: Identifiable {
+    enum State { case next, copying, done }
+    let id: UInt32
+    let titleID: String
+    let size: Int64
+    var state = State.next
+}
+
+/// What an upload is about, for its window and the bar.
+struct SendSubject {
+    let titleID: String
+    let user: String
+    /// The sizes in the order they go across.
+    let sizes: [UInt64]
+    var bytes: UInt64 { sizes.reduce(0, +) }
+
+    func sent(_ done: Int64) -> Int {
+        var left = done, count = 0
+        for size in sizes {
+            left -= Int64(clamping: size)
+            guard left >= 0 else { break }
+            count += 1
+        }
+        return count
+    }
+}
+
+/// How many bytes went across, how fast, and how long it will still take. Separate
+/// from the model, so that only what shows it is drawn again.
+@MainActor final class TransferCounter: ObservableObject {
+    struct Now: Equatable {
+        var done: Int64
+        var total: Int64
+        var speed: Double?
+        var left: Int?
+        var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
+        var percent: Int { Int((fraction * 100).rounded(.down)) }
+    }
+
+    @Published private(set) var now: Now?
+    var changed: ((Now) -> Void)?
+    private var speed = TransferSpeed()
+
+    func begin(_ total: Int64) {
+        speed = TransferSpeed()
+        now = Now(done: 0, total: max(1, total))
+    }
+
+    func moved(_ done: Int64) {
+        guard var next = now, done >= next.done else { return }
+        speed.add(bytes: done, at: ProcessInfo.processInfo.systemUptime)
+        next.done = done
+        next.speed = speed.bytesPerSecond
+        next.left = speed.secondsRemaining(total: next.total)
+        now = next
+        changed?(next)
+    }
+
+    func end() { now = nil }
+
+    private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    /// "about 1:40 left"
+    static func left(_ now: Now) -> String? { now.left.map { "about \(WorkClock.text($0)) left" } }
+    /// "1.2 GB of 2 GB, 7.7 MB/s, about 1:40 left"
+    static func words(_ now: Now) -> String {
+        ["\(size(now.done)) of \(size(now.total))", now.speed.map { size(Int64($0)) + "/s" }, left(now)].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The line along the bottom while the PS5 is busy with this iPad.
+struct TransferBarText {
+    let title: String
+    let detail: String
+    /// Over, and only still there to be read.
+    var over = false
+    /// Something the person has to do.
+    var calls = false
+}
+
+@MainActor extension Model {
+    /// The app's own jobs and the PS5 together.
+    var working: Bool { busy || transferring }
+    var uploading: Bool { transferKind == .send }
+    var canTransfer: Bool {
+        guard let console = selectedConsole else { return false }
+        return !working && !searching && signedIn && console.isPaired
+    }
+    /// The name pages ask for when they offer "Get Saves".
+    var canDownload: Bool { canTransfer }
+
+    var transferBar: TransferBarText? {
+        if let transferProblem { return TransferBarText(title: transferProblem.title, detail: "Tap to see what to do", over: !transferring, calls: true) }
+        switch transferKind {
+        case .pair: return TransferBarText(title: "Pairing your PS5", detail: transferStep)
+        case .send:
+            switch sendPhase {
+            case .ready: return TransferBarText(title: sendConnected ? "Your PS5 is connected" : "Waiting for your PS5", detail: sendConnected ? transferStep : "Tap for the steps", calls: !sendConnected)
+            case .sending: return TransferBarText(title: "Uploading to your PS5", detail: sendSubject.map { GameTitles.name($0.titleID) } ?? "")
+            case .idle, .preparing, .sent: return TransferBarText(title: "Getting your saves ready", detail: transferStep)
+            }
+        case .get:
+            switch getPhase {
+            case .choosing: return TransferBarText(title: downloadEntries.isEmpty || !getGames.isEmpty ? "Your PS5 is waiting" : "Pick your games", detail: getGames.isEmpty ? "Your PS5 is waiting. Tap to pick them" : "Tap to pick more games, or to finish", calls: true)
+            case .copying: return TransferBarText(title: "Getting saves from your PS5", detail: getGames.first { $0.state == .copying }.map { GameTitles.name($0.titleID) } ?? "")
+            case .closing: return TransferBarText(title: "Your PS5 is restarting", detail: "Wait for its home screen")
+            case .start, .connecting, .arrived, .ended: return TransferBarText(title: "Connecting to your PS5", detail: transferStep, calls: getWantsPower)
+            }
+        case nil:
+            let count = sessionDownloadsToDecrypt.count
+            if getPhase == .arrived, count > 0 {
+                return TransferBarText(title: count == 1 ? "1 save arrived" : "\(count) saves arrived", detail: "Tap to pick what to decrypt", over: true, calls: true)
+            }
+            if sendPhase == .sent { return TransferBarText(title: "Sent to your PS5", detail: sendSubject.map { GameTitles.name($0.titleID) } ?? "", over: true) }
+            return nil
+        }
+    }
+
+    /// Puts away what is over.
+    func dismissTransfer() {
+        guard !transferring else { return }
+        transferProblem = nil
+        transferStopped = false
+        getPhase = .start
+        sendPhase = .idle
+        sendSubject = nil
+        getGames = []
+    }
+
+    /// Opens the window by itself, because the person has to know or do something.
+    private func callWindow() { transferCalls += 1 }
+
+    func stopTransfer() {
+        guard transferring else { return }
+        transferStopped = true
+        transferTask?.cancel()
+    }
+
+    // MARK: One at a time
+
+    private func transfer(_ kind: TransferKind, _ work: @escaping @MainActor () async throws -> Void) {
+        guard !working else { return }
+        transferring = true
+        transferKind = kind
+        transferProblem = nil
+        transferStopped = false
+        transferLines = []
+        transferStep = ""
+        if switches.notify { FinishedNotice.requestPermission() }
+        updateScreenLock()
+        let title = kind == .send ? "Uploading to your PS5" : kind == .get ? "Getting saves from your PS5" : "Pairing your PS5"
+        transferCounter.changed = { [weak self] now in
+            self?.transferTime.show(title, TransferCounter.words(now), now.fraction)
+        }
+        if switches.inBackground {
+            transferTime.begin { [weak self] in self?.log("Background", $0) } ranOut: { [weak self] in
+                guard let self, transferring else { return }
+                log("Background", "iPadOS ended the time in the background during a transfer.")
+                transferTask?.cancel()
+            }
+            transferTime.show(title, "Waiting for your PS5", 0)
+        }
+        transferTask = Task { [weak self] in
+            guard let self else { return }
+            var worked = false
+            do {
+                try await work()
+                try Task.checkCancellation()
+                worked = true
+            } catch is CancellationError {
+                tell("[App] Stopped.")
+                if !transferStopped {
+                    transferProblem = PlainProblem(title: "The transfer stopped", advice: "iPadOS ended it because the app was in the background for too long. Keep the app open and try again.", canRetry: true, technical: "")
+                }
+            } catch {
+                tell("[App] " + error.localizedDescription)
+                _ = await stillSignedIn(after: error)
+                transferProblem = PlainProblem.transfer(error)
+            }
+            transferCounter.end()
+            transferTime.end(worked: worked)
+            transferring = false
+            transferKind = nil
+            transferTask = nil
+            updateScreenLock()
+            if transferProblem != nil {
+                notify("The PS5 transfer stopped", "Open GarlicTransfer to see what happened.")
+                callWindow()
+            }
+            startWaiting()
+        }
+    }
+
+    /// Every message goes to the log and to Details. Lines in brackets are only for those.
+    private func tell(_ message: String) {
+        let line = LogLine(date: Date(), topic: "PS5", words: String(hidingPeople(message).prefix(1000)))
+        transferLines.append(line)
+        if transferLines.count > 400 { transferLines.removeFirst(100) }
+        log("PS5", message)
+        if !message.hasPrefix("[") { transferStep = message }
+    }
+
+    private func report(_ lines: [LogLine]) -> String {
+        ([AppBuild.display] + lines.map { "\($0.date.formatted(date: .omitted, time: .standard)) \($0.words)" }).joined(separator: "\n")
+    }
+    var transferReport: String { report(transferLines) }
+    var workReport: String { report(workLines) }
+
+    // MARK: Decrypting waits for the PS5
+
+    /// Called by a job that wants GarlicSaves while the PS5 needs it too.
+    func waitForPS5(_ operation: GarlicCore.Operation) {
+        if !waitingForPS5.contains(operation) { waitingForPS5.append(operation) }
+        status = "Starts when your PS5 is done."
+    }
+
+    func startWaiting() {
+        guard !working, !waitingForPS5.isEmpty else { return }
+        let operations = waitingForPS5
+        waitingForPS5 = []
+        launch { [self] in
+            for next in operations { try await run(next) }
+        }
+    }
+
+    // MARK: Pairing
+
+    func pairConsole() {
+        guard canManageConsoles, signedIn, let console = selectedConsole else { return }
+        transfer(.pair) { [self] in
+            tell("Getting ready to pair")
+            try await checkGarlicSaves { self.tell("[GarlicSaves] " + $0) }
+            let report: PS5Transfers.Report = { [weak self] message in await self?.tell(message) }
+            let approval = try await PS5Transfers.pair(console, api: garlic, report: report)
+            try Pairings.keep(approval, for: console.host)
+            UserDefaults.standard.set(console.host, forKey: LastPS5.host)
+            nextSearch = Date().addingTimeInterval(15)
+            tell("Your PS5 is paired")
+        }
+    }
+
+    // MARK: Getting saves
+
+    func startGetting() {
+        guard canTransfer, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
+        dismissTransfer()
+        sessionDownloads = []
+        downloadEntries = []
+        downloadProfiles = []
+        chosenGames = nil
+        finishGetting = nil
+        getStep = 0
+        getWantsPower = false
+        getPhase = .connecting
+        transfer(.get) { [self] in
+            defer {
+                downloadEntries = []
+                getWantsPower = false
+                getPhase = !sessionDownloads.isEmpty ? .arrived : transferStopped || finishGetting == nil ? .start : .ended
+            }
+            try Disk.makeFolder(downloadsFolder)
+            try await checkGarlicSaves { self.tell("[GarlicSaves] " + $0) }
+            let host = console.host, hardware = transferHardware
+            let report: PS5Transfers.Report = { [weak self] message in await self?.gettingMessage(message) }
+            let progress: TransferProgress = { [weak self] done, _ in await self?.gotBytes(done) }
+            let choose: @Sendable ([PS5Game], [PS5User]) async throws -> [UInt32] = { [weak self] entries, users in
+                guard let self else { throw CancellationError() }
+                return try await chooseGames(from: entries, users: users, host: host)
+            }
+            let arrived: @Sendable ([PS5File]) async -> Void = { [weak self] files in await self?.gameArrived(files) }
+            let finish: @Sendable () async throws -> Bool = { [weak self] in await self?.finishAnswer() ?? true }
+            try await PS5Transfers.getSaves(from: console, approval: approval, hardware: hardware, into: downloadsFolder, memory: ps5Folder, api: garlic, report: report, progress: progress, choose: choose, arrived: arrived, finish: finish)
+            if !sessionDownloads.isEmpty { notify("Your saves arrived", "Open GarlicTransfer to pick what to decrypt.") }
+        }
+    }
+
+    private func gettingMessage(_ message: String) {
+        tell(message)
+        let power = message.contains("power button")
+        if power { callWindow() }
+        if power || message.hasPrefix("Waiting for your PS5 to agree") { getStep = max(getStep, 1) }
+        if message.hasPrefix("Your PS5 agreed") || message.hasPrefix("Reading ") { getStep = 2 }
+        getWantsPower = power || (getWantsPower && getStep < 2)
+    }
+
+    private func chooseGames(from entries: [PS5Game], users: [PS5User], host: String) async throws -> [UInt32] {
+        knownGames[host] = Array(Set(entries.map(\.game))).sorted()
+        downloadEntries = entries
+        downloadProfiles = users
+        chosenGames = nil
+        transferCounter.end()
+        getStep = 3
+        getPhase = .choosing
+        if !getGames.isEmpty { notify("Your saves arrived", "Your PS5 is waiting. Pick more games or finish.") }
+        // The PS5 does not wait for ever. Say so once, half way.
+        var called = false
+        let started = Date()
+        while Date().timeIntervalSince(started) < 240 {
+            try Task.checkCancellation()
+            if finishGetting != nil { return [] }
+            if let chosen = chosenGames {
+                let games = entries.filter { chosen.contains($0.id) }
+                getGames = games.map { GetGame(id: $0.id, titleID: $0.game, size: $0.size) }
+                if !getGames.isEmpty { getGames[0].state = .copying }
+                gotBefore = 0
+                transferCounter.begin(games.reduce(0) { $0 + $1.size })
+                getPhase = .copying
+                return games.map(\.id)
+            }
+            if !called, Date().timeIntervalSince(started) > 120 {
+                called = true
+                callWindow()
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        throw GarlicError.told("Your PS5 waited four minutes for an answer. Saves that arrived are kept. Restart your PS5 before you connect again.")
+    }
+
+    func getGames(_ ids: Set<UInt32>) {
+        guard getPhase == .choosing, !ids.isEmpty else { return }
+        chosenGames = ids
+    }
+
+    /// The PS5 leaves Data Transfer, which restarts it.
+    func finishGettingNow() {
+        guard transferKind == .get, finishGetting == nil, getPhase == .choosing else { return }
+        finishGetting = true
+        getPhase = .closing
+    }
+
+    private func finishAnswer() -> Bool { finishGetting ?? true }
+
+    private func gotBytes(_ done: Int64) { transferCounter.moved(gotBefore + done) }
+
+    private func gameArrived(_ files: [PS5File]) async {
+        downloads.append(contentsOf: files)
+        sessionDownloads.formUnion(files.map(\.id))
+        if let index = getGames.firstIndex(where: { $0.state == .copying }) {
+            gotBefore += getGames[index].size
+            transferCounter.moved(gotBefore)
+            getGames[index].state = .done
+            if index + 1 < getGames.count { getGames[index + 1].state = .copying }
+        }
+        for file in files { await shelve(file) }
+    }
+
+    /// When a game was last copied from this user of the PS5.
+    func lastCopied(_ entry: PS5Game) -> Date? {
+        downloads.lazy.filter { $0.game == entry.game && $0.user == entry.user.id }.map(\.arrived).max()
+    }
+
+    /// Arrived in this session and not decrypted yet.
+    var sessionDownloadsToDecrypt: Set<UUID> {
+        sessionDownloads.isEmpty ? [] : sessionDownloads.intersection(undecrypted.map(\.id))
+    }
+
+    // MARK: Sending saves
+
+    /// How many users of a PS5 have this account. Nil when the app does not know the PS5.
+    func users(with account: String, on host: String) async -> Int? {
+        let folder = ps5Folder
+        return try? await aside(.userInitiated) { try PS5List(PS5Memory.load(host, in: folder).list).users.filter { $0.account == account.lowercased() }.count }
+    }
+
+    func startUpload(_ set: SendSet, title: String) {
+        guard canTransfer, knowsPS5, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
+        dismissTransfer()
+        let record = set.record
+        sendConnected = false
+        sendPhase = .preparing
+        transfer(.send) { [self] in
+            defer { if sendPhase != .sent { sendPhase = .idle } }
+            defer {
+                if let uploadFolder { try? FileManager.default.removeItem(at: uploadFolder) }
+                uploadFolder = nil
+            }
+            tell("Checking your saves")
+            // Nothing from the PS5 after two minutes: show the steps again.
+            let reminder = Task { [weak self] in
+                try await Task.sleep(nanoseconds: 120_000_000_000)
+                if let self, sendPhase == .ready, !sendConnected { callWindow() }
+            }
+            defer { reminder.cancel() }
+            let report: PS5Transfers.Report = { [weak self] message in await self?.sendingMessage(message) }
+            let progress: TransferProgress = { [weak self] done, _ in await self?.sentBytes(done) }
+            let prepare: @Sendable () async throws -> UploadPackage = { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await packUpload(set, title: title)
+            }
+            try await PS5Transfers.sendSaves(prepare, to: console, approval: approval, api: garlic, report: report, progress: progress)
+            sendPhase = .sent
+            library.recordUpload(record)
+            // The next step it offers is done.
+            if finishedWork?.operation != .decrypt { finishedWork = nil }
+            tell("Sent to your PS5")
+            notify("Upload finished", "Your saves are on your PS5.")
+        }
+    }
+
+    /// Packs and checks the saves while GarlicSaves is asked whether it can help. The
+    /// PS5 can already find this iPad, but it gets nothing before this is done.
+    private func packUpload(_ set: SendSet, title: String) async throws -> UploadPackage {
+        let service = Task { try await checkGarlicSaves { message in self.tell("[GarlicSaves] " + message) } }
+        defer { service.cancel() }
+        let package = try await prepareUpload(set, title: title)
+        uploadFolder = package.folder
+        try Task.checkCancellation()
+        tell("[App] Prepared \(package.sizes.count) files, \(package.bytes) bytes.")
+        try await withTaskCancellationHandler { try await service.value } onCancel: { service.cancel() }
+        sendSubject = SendSubject(titleID: package.game, user: package.user, sizes: package.sizes)
+        transferCounter.begin(Int64(clamping: package.bytes))
+        sendPhase = .ready
+        return package
+    }
+
+    private func sendingMessage(_ message: String) {
+        tell(message)
+        if message.hasPrefix("Your PS5 is connected") { sendConnected = true }
+        if message.hasPrefix("Your PS5 has been quiet") { callWindow() }
+        if message.hasPrefix("[PS5] Saves are on their way") { sendPhase = .sending }
+    }
+
+    private func sentBytes(_ done: Int64) {
+        if sendPhase == .ready, done > 0 { sendPhase = .sending }
+        transferCounter.moved(done)
+    }
+}

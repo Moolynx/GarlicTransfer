@@ -1,0 +1,184 @@
+import SwiftUI
+import GarlicCore
+
+/// The size a window takes on iPad. It may change while the window is open.
+struct WindowSize:ViewModifier {
+    let wide:Bool
+    func body(content:Content)->some View {
+        if #available(iOS 18.0,*) {content.presentationSizing(WindowSizing(wide:wide))} else {content}
+    }
+}
+@available(iOS 18.0,*) private struct WindowSizing:PresentationSizing {
+    let wide:Bool
+    func proposedSize(for root:PresentationSizingRoot,context:PresentationSizingContext)->ProposedViewSize {
+        ProposedViewSize(width:wide ? 860 : 580,height:wide ? 760 : 600)
+    }
+}
+/// The name of a window and the way out of it.
+struct WindowTitle<Extra:View>:View {
+    let title:LocalizedStringKey
+    let close:()->Void
+    @ViewBuilder let extra:()->Extra
+    var body:some View {
+        HStack(spacing:6) {
+            Text(title).font(.title3.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength:8)
+            extra()
+            IconButton(symbol:"xmark",name:"Close",action:close).padding(.trailing,-12)
+        }.padding(.horizontal,26).padding(.top,16).padding(.bottom,8)
+    }
+}
+/// A note that should be read before going on.
+struct WindowNote:View {
+    let text:Text
+    let look:PadLook
+    var body:some View {
+        HStack(alignment:.firstTextBaseline,spacing:10) {
+            Image(systemName:"exclamationmark.triangle").font(.system(size:14)).foregroundStyle(look.accent).accessibilityHidden(true)
+            text.font(.subheadline).fixedSize(horizontal:false,vertical:true)
+            Spacer(minLength:0)
+        }.padding(14).background(RoundedRectangle(cornerRadius:14).fill(look.soft))
+    }
+}
+
+/// What goes to the PS5 for one version of a game, and in what state each save is.
+struct SendSet {
+    struct Part:Identifiable {
+        /// The place on the PS5.
+        let id:String
+        let entry:SaveEntry
+        let state:GameSend.State
+        /// There is an edited save and the one from the PS5, so the user can choose.
+        let choice:Bool
+        /// The one from the PS5 was chosen.
+        let back:Bool
+        /// The copy from the PS5 that goes, or whose place the save takes.
+        let file:PS5File?
+        /// What goes instead of the copy from the PS5.
+        let result:WorkItem?
+        let bytes:Int64
+    }
+    let game:GameEntries
+    let version:GameVersion
+    let parts:[Part]
+    var bytes:Int64 {parts.reduce(Int64(0)){$0+$1.bytes}}
+    /// The PS5 takes no more than this in one go. A part of a game must never go alone.
+    var tooBig:Bool {!PS5Record.fits(bytes)}
+    /// The game all of them are for, when the app knows it.
+    var title:String? {GameID.isPS5(game.id) ? game.id : nil}
+    var toEncrypt:Set<UUID> {Set(parts.filter{$0.state == .edited}.compactMap{$0.entry.editable?.id})}
+    var results:[WorkItem] {parts.filter{$0.state != .untouched}.compactMap(\.result)}
+    var originals:[PS5File] {parts.filter{$0.state == .untouched}.compactMap(\.file)}
+    /// What is noted down as sent: the changed saves and those that were put back,
+    /// or everything when nothing was changed.
+    var record:Set<UUID> {
+        let changed=Set(results.map(\.id)).union(parts.filter(\.back).compactMap{$0.file?.id})
+        return changed.isEmpty ? Set(originals.map(\.id)) : changed
+    }
+    /// Who the saves belong to, as far as the app knows.
+    var accounts:Set<String> {
+        let made=Set(results.map{$0.account.lowercased()})
+        return made.isEmpty ? Set(originals.compactMap(\.account)) : made
+    }
+}
+extension Model {
+    /// Sort out one version of a game for sending. `back` names the saves that go as
+    /// the PS5 made them, although there is a changed one.
+    func sendSet(_ game:GameEntries,_ version:GameVersion,back:Set<String>)->SendSet {
+        let originals=Dictionary(downloads.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        let jobs=Dictionary(items.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        let entries=Dictionary(version.entries.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        guard version.source == .console else {
+            // These never were on the PS5 as they are, so all of them have to be encrypted.
+            let parts=version.entries.map {(entry:SaveEntry)->SendSet.Part in
+                let state:GameSend.State=entry.step == .upload ? .ready : entry.step == .done ? .sent : .edited
+                return SendSet.Part(id:entry.id.uuidString,entry:entry,state:state,choice:false,back:false,file:nil,result:entry.result.flatMap{jobs[$0.id]},bytes:entry.bytes)
+            }
+            return SendSet(game:game,version:version,parts:parts)
+        }
+        func place(_ entry:SaveEntry)->PS5File? {
+            originals[entry.id] ?? entry.result.flatMap{jobs[$0.id]?.replaces}.flatMap{originals[$0]}
+        }
+        let saves=version.entries.map {(entry:SaveEntry)->GameSend.Save in
+            let state:GameSend.State
+            switch entry.step {
+            case .encrypt:state = .edited
+            case .upload:state = .ready
+            case .done:state = entry.result==nil ? .untouched : .sent
+            case .decrypt,.edit:state = .untouched
+            }
+            return GameSend.Save(id:entry.id,slot:place(entry)?.name ?? entry.slot,state:state,original:entry.original != nil,date:max(entry.newest.date,entry.edited ?? .distantPast))
+        }
+        let parts=GameSend(saves,back:back).slots.compactMap {(slot:GameSend.Slot)->SendSet.Part? in
+            guard let entry=entries[slot.save.id] else{return nil}
+            let file=place(entry)
+            return SendSet.Part(id:slot.id,entry:entry,state:slot.state,choice:slot.canChoose,back:slot.back,file:file,result:entry.result.flatMap{jobs[$0.id]},
+                                bytes:file.map{Int64(clamping:$0.size)} ?? entry.bytes)
+        }
+        return SendSet(game:game,version:version,parts:parts)
+    }
+    /// The one group of a game these saves are in. Nil when they are not together.
+    func version(with ids:Set<UUID>)->GameVersion? {
+        guard !ids.isEmpty else{return nil}
+        let found=gameEntries().flatMap(\.versions).filter{version in version.entries.contains{entry in entry.copies.contains{ids.contains($0.id)}}}
+        return found.count==1 ? found[0] : nil
+    }
+    /// Copies the saves into one package, as the PS5 expects them. Everything is
+    /// checked again. Nothing goes to the PS5 here.
+    func prepareUpload(_ set: SendSet, title: String) async throws -> UploadPackage {
+        guard let console = selectedConsole else { throw GarlicError.told("Your PS5 was not found on the network.") }
+        guard !set.parts.isEmpty, set.toEncrypt.isEmpty else { throw GarlicError.told("Some saves are not encrypted yet.") }
+        guard !set.tooBig else { throw GarlicError.told("These saves are more than 4 GB together.") }
+        guard set.accounts.count <= 1 else { throw GarlicError.told("These saves are for different accounts. Send them one account at a time.") }
+        let saves = try set.parts.map { part -> UploadSave in
+            if set.version.source == .console, part.state == .untouched {
+                guard let file = part.file else { throw GarlicError.told("The copy of \(part.entry.title) is missing.") }
+                return UploadSave(file: url(of: file), original: file, untouched: true)
+            }
+            guard let item = part.result, let result = result(of: item) else { throw GarlicError.told("The encrypted copy of \(part.entry.title) is missing.") }
+            return UploadSave(file: result, original: set.version.source == .console ? part.file : nil)
+        }
+        let account = set.accounts.first, memory = try PS5Memory.load(console.host, in: ps5Folder), root = home.appendingPathComponent("Upload", isDirectory: true)
+        // How the PS5 closed the list of files, when all of them came in one go.
+        let manifests = Set(saves.compactMap { $0.original.map { manifest(of: $0) } })
+        return try await aside {
+            let end = manifests.count == 1 ? try? JSONDecoder().decode(PS5Transfers.Manifest.self, from: Data(contentsOf: manifests.first!)).end : nil
+            return try UploadPackage.make(saves, game: title, account: account, memory: memory, end: end, in: root)
+        }
+    }
+}
+/// One game on the PS5, to tick.
+struct ConsoleGameTile:View {
+    @ObservedObject var model:Model
+    let entry:PS5Game
+    /// Shown when saves of several users are listed together.
+    let user:String?
+    let on:Bool
+    let look:PadLook
+    let toggle:()->Void
+    private var fits:Bool {PS5Record.fits(entry.size)}
+    private var detail:String {
+        guard fits else{return "Too big to send"}
+        return ([model.size(entry.size)]+(user.map{[$0]} ?? [])).joined(separator:", ")
+    }
+    var body:some View {
+        Button(action:toggle) {
+            VStack(alignment:.leading,spacing:3) {
+                CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:12,picture:model.library.pictures[entry.game])
+                    .aspectRatio(0.8,contentMode:.fit)
+                    .overlay {RoundedRectangle(cornerRadius:12).strokeBorder(on ? look.accent : Color.clear,lineWidth:3)}
+                    .overlay(alignment:.topTrailing) {
+                        ZStack {
+                            Circle().fill(on ? look.accent : Color.black.opacity(0.35))
+                            if on {Image(systemName:"checkmark").font(.system(size:12,weight:.bold)).foregroundStyle(look.onButton)}
+                            else {Circle().strokeBorder(Color.white.opacity(0.75),lineWidth:1.5)}
+                        }.frame(width:26,height:26).padding(10)
+                    }
+                Text(verbatim:entry.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading).padding(.top,7)
+                Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits).opacity(fits ? 1 : 0.45)
+        .accessibilityLabel(Text(verbatim:entry.name+", "+detail)).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

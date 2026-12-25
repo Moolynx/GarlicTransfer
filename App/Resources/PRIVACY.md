@@ -1,0 +1,52 @@
+# Privacy
+
+Last changed: December 25, 2026
+
+GarlicTransfer has no server of its own. It collects no statistics, shows no ads and has no accounts. This page says what it keeps on your iPad and who it talks to.
+
+## What stays on your iPad
+
+- Your saves, in the folders Downloads, Decrypted and Encrypted. You can open them in the Files app. So can anybody who uses your unlocked iPad, or a computer that your iPad trusts.
+- The pairing with your PS5 and your GarlicSaves sign-in, in the iPad's Keychain. They are not carried over to another device.
+- The PSN accounts you add, your settings, the work that is not finished yet and the game covers.
+- A log of the last three hours. It helps to find out what went wrong. The app never sends it anywhere.
+
+## Your PS5
+
+The app looks for your PS5 on your own network and talks to it directly. Your saves go straight from the PS5 to the iPad and back.
+
+## GarlicSaves
+
+GarlicSaves decrypts and encrypts your saves. It is a separate service with its own privacy rules. It receives:
+
+- the saves you decrypt or encrypt, and the PSN account ID they are meant for
+- a few random numbers when you pair or connect, from which it makes the keys for that connection. Your pairing itself stays on the iPad.
+
+If you swap a save with the community library, the app also asks GarlicSaves for the shared saves of that game, and downloads the one you pick.
+
+What GarlicSaves keeps, and for how long, is up to GarlicSaves. You can sign this iPad out on its website.
+
+## PlayStation
+
+Game covers come from the PlayStation Store. The app asks for them with the number of the game and a store region, keeps them on the iPad and does not ask again for a while. PlayStation sees your IP address, as with any website. It does not see your PSN account or your saves. You can switch covers off in Settings.
+
+## GitHub
+
+When you open Change Region, the app asks GitHub for the newest list of game versions. GitHub sees your IP address, and nothing about you or your games.
+
+## Privacy Mode
+
+Privacy Mode hides names, account IDs and addresses on the screen, so that you can share a screenshot. It does not lock your files, and the names of saves and most PS5 names stay visible.
+
+## Deleting things
+
+- Saves: in Storage, or in the Files app.
+- PSN accounts and paired PS5s: in Settings.
+- The log: in Settings, under About.
+- Everything: delete the app. The files that GarlicSaves has are not deleted by that.
+
+Copies that you exported or shared stay where you put them.
+
+## Questions
+
+Ask on the [project page](https://github.com/Moolynx/GarlicTransfer-iOS). Everybody can read what is written there, so leave out account IDs and saves. [Reporting a security problem](SECURITY.md) works differently.

@@ -1,0 +1,337 @@
+import SwiftUI
+import GarlicCore
+
+/// What is known about the PS5, in words.
+@MainActor private struct ConsoleState {
+    let found: Bool
+    let paired: Bool
+    let searching: Bool
+
+    init(_ model: Model) {
+        found = model.selectedConsole != nil
+        paired = model.isPaired
+        searching = model.searching
+    }
+    var ready: Bool { found && paired }
+    var dot: Color { (ready ? Color.green : Color.orange).opacity(0.85) }
+    /// The few words at the top of the Games page.
+    var short: LocalizedStringKey {
+        if !found { return searching ? "Locating PS5…" : "Find your PS5" }
+        return paired ? "PS5 ready" : "Pair your PS5"
+    }
+    var detail: LocalizedStringKey {
+        if !found { return searching ? "Looking on your network" : "Not found on your network" }
+        return paired ? "Paired, on the same network" : "Found, not paired yet"
+    }
+}
+
+/// The PS5 at the top of the Games page. Tapping it opens the dashboard just below.
+@MainActor struct DashboardButton: View {
+    @ObservedObject var model: Model
+    let look: PadLook
+    @Binding var open: Bool
+    let pair: () -> Void
+    let signIn: () -> Void
+    @Environment(\.horizontalSizeClass) private var width
+
+    private func label(_ state: ConsoleState) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(state.dot).frame(width: 7, height: 7)
+            Text(state.short).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        // Always the same width, so nothing beside it moves when the words change.
+        .padding(.horizontal, 10).frame(width: 142).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    var body: some View {
+        Button { open = true } label: { label(ConsoleState(model)) }
+            .buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the dashboard"))
+            // Without room beside it, the system shows it as a window.
+            .popover(isPresented: $open, arrowEdge: .top) {
+                DashboardWindow(model: model, look: look, hangs: width == .regular, pair: pair, signIn: signIn) { open = false }.presentationBackground(look.raised)
+            }
+    }
+}
+
+/// The PS5, GarlicSaves and its queue at a glance.
+@MainActor struct DashboardWindow: View {
+    @ObservedObject var model: Model
+    let look: PadLook
+    /// Below its button, with an arrow. A tap beside it closes it.
+    let hangs: Bool
+    let pair: () -> Void
+    let signIn: () -> Void
+    let close: () -> Void
+    @State private var height: CGFloat = 560
+    @AppStorage("privacyMode") private var privacyMode = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+
+    // MARK: Keeping the numbers fresh
+
+    /// Asks again every 30 seconds for as long as the window is in front.
+    private func keepFresh() async {
+        guard scenePhase == .active else { return }
+        while !Task.isCancelled {
+            await model.refreshNumbers()
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+        }
+    }
+    private func lookAgain() {
+        model.search(.again)
+        Task { await model.refreshNumbers(force: true) }
+    }
+    private func pulled() async {
+        if model.selectedConsole == nil { model.search(.again) }
+        // In a task of its own: redrawing the window can end the one that belongs to the pull.
+        let work = Task { await model.refreshNumbers(force: true) }
+        await work.value
+    }
+
+    // MARK: PS5
+
+    private var consoleName: String {
+        guard let console = model.selectedConsole else { return "PlayStation 5" }
+        return PS5Name.shown(console.name, privacy: privacyMode)
+    }
+    private func consoleRow(_ state: ConsoleState) -> some View {
+        StateRow(dot: state.dot, name: consoleName, detail: state.detail, stacked: typeSize.isAccessibilitySize) {
+            PillButton(title: "Look Again", look: look, style: .plain) { lookAgain() }.disabled(!model.canManageConsoles)
+        }
+    }
+
+    // MARK: GarlicSaves
+
+    /// Whether the queue this account is in has more jobs than the PS5s there can keep up with.
+    private func busy(_ numbers: GarlicNumbers) -> Bool {
+        guard model.hasPriority, let waiting = numbers.priorityWaiting else { return model.crowded }
+        return waiting * 2 >= numbers.workers
+    }
+    private var service: (dot: Color, detail: LocalizedStringKey) {
+        let good = Color.green.opacity(0.85), trouble = Color.orange.opacity(0.85)
+        if !model.signedIn { return (trouble, model.accountState == .refused ? "Sign in again" : "Not signed in") }
+        if model.numbersFailed { return (trouble, model.numbers == nil ? "Not answering right now" : "Not answering, showing the last numbers") }
+        guard let numbers = model.numbers, numbers.isFresh() else { return (Color.secondary, model.askingNumbers ? "Checking…" : "No recent numbers") }
+        if numbers.workers == 0 { return (trouble, "No workers online, jobs have to wait") }
+        if model.queueObstacle != nil { return (trouble, "Free queue full") }
+        return busy(numbers) ? (trouble, "Busy, jobs may take longer") : (good, "Running normally")
+    }
+    @ViewBuilder private var account: some View {
+        if model.signedIn {
+            Text(LocalizedStringKey(model.garlicSavesSummary)).font(.footnote).lineLimit(1).fixedSize()
+                .padding(.horizontal, 10).frame(minHeight: 26).background(Capsule().fill(look.soft))
+        } else {
+            PillButton(title: "Sign In", look: look, style: .plain) {
+                close()
+                signIn()
+            }
+        }
+    }
+    private var serviceRow: some View {
+        let state = service
+        return StateRow(dot: state.dot, name: "GarlicSaves", detail: state.detail, stacked: typeSize.isAccessibilitySize) {
+            account
+        }
+    }
+
+    // MARK: Numbers
+
+    private var columns: [GridItem] {
+        let column = GridItem(.flexible(), spacing: 20, alignment: .topLeading)
+        return Array(repeating: column, count: typeSize.isAccessibilitySize ? 1 : 2)
+    }
+    private func figure(_ value: String?, _ name: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(verbatim: value ?? "–").font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1)
+                .foregroundStyle(model.numbersFailed ? Color.secondary : Color.primary)
+                .accessibilityLabel(Text(verbatim: value ?? "Not known"))
+            Text(name).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+    }
+    private var figures: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
+            figure(model.numbers?.priorityWaiting?.formatted(), "Priority jobs waiting")
+            figure(model.numbers?.priorityRunning?.formatted(), "Priority jobs running")
+            figure(model.numbers?.workers.formatted(), "Workers online")
+            figure(model.numbers?.all.flatMap(DashboardWords.success), "Jobs that succeed")
+        }.padding(.vertical, 6)
+    }
+
+    // MARK: Window
+
+    private var line: some View { Rectangle().fill(look.line).frame(height: 1) }
+
+    private var updated: some View {
+        TimelineView(.periodic(from: Date(), by: 10)) { context in
+            Text(verbatim: DashboardWords.updated(
+                model.numbers?.date, now: context.date, loading: model.askingNumbers, old: model.numbersFailed))
+        }
+        .font(.footnote).foregroundStyle(Color.secondary).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func footer(_ state: ConsoleState) -> some View {
+        RoomStack(narrow: typeSize.isAccessibilitySize, below: 0, beside: 12) {
+            updated
+            PillButton(title: state.paired ? "Pair Another PS5" : "Pair Your PS5", look: look, style: .plain) {
+                close()
+                pair()
+            }.layoutPriority(1)
+        }.padding(.vertical, 2)
+    }
+    private var content: some View {
+        let state = ConsoleState(model)
+        let jobs = DashboardWords.largest(model.numbers?.kinds ?? [])
+        return VStack(alignment: .leading, spacing: 0) {
+            consoleRow(state)
+            line
+            serviceRow
+            line
+            figures
+            line
+            if !jobs.isEmpty {
+                JobBars(jobs: jobs)
+                line
+            }
+            footer(state)
+        }
+    }
+    var body: some View {
+        Group {
+            if hangs {
+                ScrollView {
+                    content.padding(.horizontal, 22).padding(.vertical, 8)
+                        .onGeometryChange(for: CGFloat.self) { space in space.size.height } action: { value in height = value }
+                }.frame(width: 420, height: min(640, height)).scrollBounceBehavior(.basedOnSize)
+            } else {
+                VStack(spacing: 0) {
+                    WindowTitle(title: "Dashboard", close: close) { EmptyView() }
+                    ScrollView {
+                        content.padding(.horizontal, 26).padding(.bottom, 16)
+                    }.refreshable { await pulled() }
+                }.background(look.raised.ignoresSafeArea())
+            }
+        }.task(id: scenePhase) { await keepFresh() }
+    }
+}
+
+/// A dot, a name, how it is doing, and what can be done about it.
+private struct StateRow<End: View>: View {
+    let dot: Color
+    let name: String
+    let detail: LocalizedStringKey
+    let stacked: Bool
+    @ViewBuilder let end: () -> End
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: name).font(.callout.weight(.medium)).lineLimit(1)
+            Text(detail).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    var body: some View {
+        RoomStack(narrow: stacked, below: 4, beside: 13) {
+            HStack(spacing: 13) {
+                Circle().fill(dot).frame(width: 8, height: 8)
+                words
+            }.accessibilityElement(children: .combine)
+            end()
+        }.padding(.vertical, 8).frame(minHeight: 60)
+    }
+}
+
+/// How many jobs of each type GarlicSaves has had, the largest first.
+private struct JobBars: View {
+    let jobs: [GarlicNumbers.Work]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var nameWidth: CGFloat = 104
+    @ScaledMetric(relativeTo: .footnote) private var countWidth: CGFloat = 60
+
+    private func bar(_ job: GarlicNumbers.Work) -> some View {
+        let most = Double(max(1, jobs.first?.total ?? 1))
+        return ShareBar(share: CGFloat(Double(job.total) / most))
+            .fill(Color.primary.opacity(0.62)).frame(height: 8).accessibilityHidden(true)
+    }
+    private func name(_ job: GarlicNumbers.Work) -> some View {
+        Text(verbatim: DashboardWords.job(job.name)).lineLimit(1).minimumScaleFactor(0.8)
+    }
+    private func count(_ job: GarlicNumbers.Work) -> some View {
+        Text(verbatim: job.total.formatted()).foregroundStyle(Color.secondary).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(Text(verbatim: job.total.formatted() + " jobs"))
+    }
+    private func row(_ job: GarlicNumbers.Work) -> some View {
+        HStack(spacing: 10) {
+            name(job).frame(width: nameWidth, alignment: .leading)
+            bar(job)
+            count(job).frame(width: countWidth, alignment: .trailing)
+        }.frame(minHeight: 28)
+    }
+    /// With very large text the bar gets a line of its own.
+    private func tallRow(_ job: GarlicNumbers.Work) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                name(job)
+                Spacer(minLength: 0)
+                count(job)
+            }
+            bar(job)
+        }.padding(.vertical, 6)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Jobs by Type").font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
+                .accessibilityAddTraits(.isHeader).padding(.bottom, 8)
+            ForEach(jobs) { job in
+                Group {
+                    if typeSize >= .xxLarge { tallRow(job) } else { row(job) }
+                }.accessibilityElement(children: .combine)
+            }
+        }.font(.footnote).padding(.top, 14).padding(.bottom, 10)
+    }
+}
+
+/// A bar that is flat where it starts and round where it ends.
+private struct ShareBar: Shape {
+    /// From 0 to 1.
+    let share: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let width: CGFloat = min(rect.width, max(3, rect.width * share))
+        let bar = CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+        let round: CGFloat = min(4, width / 2)
+        return UnevenRoundedRectangle(bottomTrailingRadius: round, topTrailingRadius: round).path(in: bar)
+    }
+}
+
+/// The numbers of GarlicSaves put into words.
+private enum DashboardWords {
+    static func job(_ type: String) -> String {
+        switch type {
+        case "ppr_derive": return "Transfer keys"
+        case "resign": return "Re-sign"
+        default:
+            let words = type.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
+    /// The four types with the most jobs. The rest are too few to see in a bar.
+    static func largest(_ jobs: [GarlicNumbers.Work]) -> [GarlicNumbers.Work] {
+        let used = jobs.filter { $0.total > 0 }
+        return Array(used.sorted { $0.total > $1.total }.prefix(4))
+    }
+    /// Of the jobs that came to an end, how many went well. Rounded down, as GarlicSaves does.
+    static func success(_ all: GarlicNumbers.Work) -> String? {
+        all.success.map { (($0 * 1000).rounded(.down) / 1000).formatted(.percent.precision(.fractionLength(1))) }
+    }
+    static func updated(_ time: Date?, now: Date, loading: Bool, old: Bool) -> String {
+        guard let time else { return loading ? "Getting the numbers…" : "No numbers yet" }
+        return (old ? "Last updated " : "Updated ") + ago(now.timeIntervalSince(time))
+    }
+    static func ago(_ seconds: TimeInterval) -> String {
+        guard seconds >= 10 else { return "just now" }
+        if seconds < 60 { return "\(Int(seconds / 10) * 10) seconds ago" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+        let hours = Int(min(seconds, 100_000_000) / 3600)
+        if hours < 24 { return hours == 1 ? "1 hour ago" : "\(hours) hours ago" }
+        return hours < 48 ? "1 day ago" : "\(hours / 24) days ago"
+    }
+}

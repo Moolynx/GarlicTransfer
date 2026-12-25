@@ -1,0 +1,441 @@
+import Foundation
+import UIKit
+import GarlicCore
+
+/// Saves: getting them in line, and keeping them on this iPad.
+extension Model {
+    // MARK: Untouched saves
+
+    func url(of file: PS5File) -> URL { home.appendingPathComponent(file.place) }
+    func manifest(of file: PS5File) -> URL { url(of: file).deletingLastPathComponent().appendingPathComponent(PS5Transfers.Manifest.name) }
+
+    /// Can be decrypted, and nobody asked for that yet.
+    var undecrypted: [PS5File] {
+        let taken = Set(items.filter { $0.operation == .decrypt }.compactMap(\.source))
+        return downloads.filter { !taken.contains($0.id) && $0.size > 0 && $0.size <= UInt64(GarlicSaves.largestSave) }
+    }
+
+    var canDecrypt: Bool { !busy && !lineLost }
+    var startsAtOnce: Bool { switches.startAtOnce && signedIn }
+
+    // MARK: Getting in line
+
+    private struct NewSave {
+        let item: WorkItem
+        /// Moves into the folder of the save.
+        let file: URL
+    }
+
+    /// The files come first, so a save never stands in line without them.
+    private func add(_ saves: [NewSave]) throws {
+        do {
+            for save in saves {
+                let place = input(of: save.item)
+                try Disk.makeFolder(place.deletingLastPathComponent())
+                try FileManager.default.moveItem(at: save.file, to: place)
+                try? FileManager.default.setAttributes(Disk.unlockedOnce, ofItemAtPath: place.path)
+            }
+            var next = line
+            next.add(saves.map(\.item))
+            try keep(next, anyway: false)
+        } catch {
+            for save in saves { try? FileManager.default.removeItem(at: folder(of: save.item.id)) }
+            throw error
+        }
+    }
+
+    /// An untouched save, copied and read once, because a damaged one would only fail later.
+    private func copy(_ file: PS5File) async throws -> URL {
+        let original = url(of: file), copy = try staging().appendingPathComponent(file.name)
+        try await aside(.userInitiated) {
+            guard FileManager.default.fileExists(atPath: original.path) else { throw GarlicError.told("The untouched copy of “\(file.name)” is missing. Get it from your PS5 again.") }
+            try FileManager.default.copyItem(at: original, to: copy)
+            try Disk.check(copy, size: file.size, sha256: file.sum)
+        }
+        return copy
+    }
+
+    /// Does something for every save. One that does not work out does not stop the others.
+    private func each(_ ids: [UUID], _ operation: GarlicCore.Operation, start: Bool?, _ make: @escaping @MainActor (UUID) async throws -> NewSave) {
+        guard !busy, !lineLost, !ids.isEmpty else { return }
+        let going = start ?? switches.startAtOnce
+        launch { [self] in
+            status = "Getting your saves ready"
+            workProgress.begin(.init(operation), subject: "", total: ids.count)
+            var ready = 0, trouble: (any Error)?
+            for id in ids {
+                try Task.checkCancellation()
+                do {
+                    let save = try await make(id)
+                    // The same save with older edits would only be in the way.
+                    let old = items.filter { $0.state == .waiting && $0.source == save.item.source && $0.source != nil && $0.operation == operation && $0.account == save.item.account && $0.game == save.item.game }
+                    try add([save])
+                    if !old.isEmpty { try forget(Set(old.map(\.id))) }
+                    ready += 1
+                } catch is CancellationError { throw CancellationError() } catch {
+                    trouble = trouble ?? error
+                    log(operation.topic, error.localizedDescription)
+                }
+            }
+            // Said at the end, because starting the others clears the last problem.
+            defer {
+                if let trouble, problem == nil {
+                    let left = ids.count - ready
+                    problem = PlainProblem(title: left == 1 ? "One save was left out" : "\(left) saves were left out", advice: trouble.localizedDescription, canRetry: false, technical: trouble.localizedDescription)
+                }
+            }
+            status = ready == 1 ? "1 save is in line." : "\(ready) saves are in line."
+            if ready > 0, going, signedIn { try await run(operation) }
+        }
+    }
+
+    private func forget(_ ids: Set<UUID>) throws {
+        var next = line
+        for item in next.remove(ids) { try? FileManager.default.removeItem(at: folder(of: item.id)) }
+        try keep(next, anyway: false)
+    }
+
+    func decrypt(_ ids: Set<UUID>, start: Bool? = nil) {
+        let files = Dictionary(undecrypted.filter { ids.contains($0.id) }.map { ($0.id, $0) }) { first, _ in first }
+        each(undecrypted.map(\.id).filter { files[$0] != nil }, .decrypt, start: start) { [self] id in
+            guard let file = files[id] else { throw CancellationError() }
+            return NewSave(item: WorkItem(.decrypt, slot: file.name, input: file.name, source: id), file: try await copy(file))
+        }
+    }
+
+    /// Encrypts decrypted saves the way they are in their folders now.
+    /// - Parameter region: another version of the game, and the key of a save it made, when there is one.
+    func encrypt(_ ids: [UUID], for account: String, region: (game: String, key: Data?)? = nil, start: Bool? = nil) {
+        guard AccountID.belongsToSomebody(account) else { return }
+        each(ids, .encrypt, start: start) { [self] id in
+            guard let source = line[id], source.isDone, source.operation == .decrypt else { throw GarlicError.told("One of these saves is not decrypted any more.") }
+            let folder = try await shelves.folder(of: id), staging = try staging(), zip = staging.appendingPathComponent("save.zip"), plain = staging.appendingPathComponent("plain.zip")
+            try await aside {
+                let save = try SaveFolder.one(in: folder)
+                guard let region else { return try save.pack(to: zip) }
+                try save.pack(to: plain)
+                try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
+            }
+            return NewSave(item: WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game), file: zip)
+        }
+    }
+
+    /// Signs encrypted saves over to another account: untouched ones, or results.
+    func resign(_ ids: [UUID], for account: String, start: Bool? = nil) {
+        guard AccountID.belongsToSomebody(account) else { return }
+        each(ids, .resign, start: start) { [self] id in
+            let file: URL, game: String?
+            if let original = downloads.first(where: { $0.id == id }) {
+                file = try await copy(original)
+                game = nil
+            } else {
+                guard let item = line[id], item.operation != .decrypt, let result = result(of: item) else { throw GarlicError.told("One of these saves is not encrypted any more.") }
+                file = try staging().appendingPathComponent(result.lastPathComponent)
+                game = item.game
+                try FileManager.default.copyItem(at: result, to: file)
+            }
+            guard PS5Image.isImage(file) else { throw GarlicError.told("“\(file.lastPathComponent)” is not an encrypted PS5 save.") }
+            return NewSave(item: WorkItem(.resign, slot: file.lastPathComponent, input: file.lastPathComponent, account: account.lowercased(), source: id, game: game), file: file)
+        }
+    }
+
+    // MARK: Files from outside
+
+    /// What becomes of files that were picked or dropped.
+    enum Adding {
+        case decrypt
+        /// Decrypted saves, or encrypted ones, for this account.
+        case encrypt(String), resign(String)
+        /// Encrypted saves that go to the PS5 as they are.
+        case asTheyAre(String)
+    }
+
+    /// - Parameter then: gets the new saves.
+    func addFiles(_ files: [URL], _ adding: Adding, then: @escaping @MainActor (Set<UUID>) -> Void = { _ in }) {
+        guard !busy, !lineLost, !files.isEmpty else { return }
+        // The right to read them ends when the picker is gone, unless it is asked for now.
+        let open = files.filter { $0.startAccessingSecurityScopedResource() }
+        launch(local: true) { [self] in
+            defer { open.forEach { $0.stopAccessingSecurityScopedResource() } }
+            status = "Looking at your files"
+            let together = UUID(), date = Date()
+            var saves: [NewSave] = []
+            for file in files {
+                let staging = try staging()
+                let found = try await aside(.userInitiated) { () -> [(name: String, file: URL, game: String?)] in
+                    let copy = try SaveImport.copy(file, to: staging)
+                    guard case .encrypt = adding else { return try SaveImport.images(in: copy, staging: staging).map { ($0.name, $0.file, nil) } }
+                    return try SaveImport.folders(in: copy, staging: staging).map { ($0.name, $0.file, try RegionChange.sample($0.file).game) }
+                }
+                for save in found {
+                    var item: WorkItem
+                    switch adding {
+                    case .decrypt: item = WorkItem(.decrypt, slot: save.name, input: save.name)
+                    case .encrypt(let account): item = WorkItem(.encrypt, slot: save.name, input: "save.zip", account: account.lowercased())
+                    case .resign(let account): item = WorkItem(.resign, slot: save.name, input: save.name, account: account.lowercased())
+                    case .asTheyAre(let account):
+                        item = WorkItem(.resign, slot: save.name, input: "result/" + save.name, account: account.lowercased(), added: date)
+                        item.cameEncrypted = true
+                        item.state = .done
+                        item.output = item.input
+                        item.finished = date
+                    }
+                    item.picked = together
+                    if let game = save.game { library.setGames([item.id: game]) }
+                    saves.append(NewSave(item: item, file: save.file))
+                }
+            }
+            try Task.checkCancellation()
+            try add(saves)
+            status = saves.count == 1 ? "Added 1 save." : "Added \(saves.count) saves."
+            if case .asTheyAre = adding { for save in saves { await shelve(save.item) } }
+            try? FileManager.default.removeItem(at: stagingFolder)
+            then(Set(saves.map(\.item.id)))
+        }
+    }
+
+    // MARK: Shared saves
+
+    var canSwapSaves: Bool { signedIn }
+
+    /// Encrypts the chosen parts of a shared save for the user of this backup. Nothing
+    /// goes to the PS5 here: the results wait for the upload window.
+    func swap(_ slots: [SharedSlot], title: String, game: String, backup: SwapBackup) {
+        guard !busy, !lineLost, !slots.isEmpty, let account = backup.account else { return }
+        launch { [self] in
+            guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
+            let together = UUID()
+            var saves: [NewSave] = []
+            workProgress.begin(.encrypt, subject: GameTitles.name(game), total: slots.count)
+            for slot in slots {
+                let zip = try staging().appendingPathComponent("save.zip")
+                try await aside { try SharedSaves.pack(slot, account: account, to: zip) }
+                var item = WorkItem(.encrypt, slot: slot.fileName, input: zip.lastPathComponent, account: account.lowercased())
+                item.picked = together
+                if let mine = backup.files.first(where: { SharedSaves.key($0.name) == slot.id }) { item.replaces = mine.id } else { item.joins = backup.files.first?.id }
+                saves.append(NewSave(item: item, file: zip))
+            }
+            try add(saves)
+            for save in saves {
+                library.setLabel(title, for: save.item.id)
+                library.setGames([save.item.id: game])
+            }
+            log("Swap", "Prepared \(slots.count) parts of a shared save.")
+            try await run(.encrypt)
+        }
+    }
+
+    // MARK: In the Files app
+
+    private func shelf(_ id: UUID) -> String { gameID(of: id).map { "\(GameTitles.name($0)) - \($0)" } ?? "Added Saves" }
+
+    func shelve(_ file: PS5File) async {
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd HH.mm"
+        let folders = ["\(file.gameName) - \(file.game)", file.userName, day.string(from: file.arrived)]
+        do { try await shelves.copy(file.id, url(of: file), to: .downloads, in: folders, as: file.name) } catch { log("Files", error.localizedDescription) }
+    }
+
+    /// - Parameter folder: a decrypted save that is unpacked already.
+    func shelve(_ item: WorkItem, folder: URL? = nil) async {
+        guard item.isDone, let result = result(of: item) else { return }
+        do {
+            if item.operation == .decrypt { try await shelves.open(item.id, result, folder: folder, in: [shelf(item.id)], as: item.slot) } else {
+                try await shelves.copy(item.id, result, to: .encrypted, in: [shelf(item.id)], as: result.lastPathComponent)
+            }
+        } catch { log("Files", error.localizedDescription) }
+    }
+
+    /// Puts everything into the Files app that never was there. What somebody deleted there stays deleted.
+    func fillShelves() {
+        guard !shelving else { return }
+        shelving = true
+        Task {
+            defer { shelving = false }
+            for file in downloads { await shelve(file) }
+            for item in items { await shelve(item) }
+        }
+    }
+
+    func showInFiles(_ ids: Set<UUID>) {
+        Task {
+            do {
+                var folders: [URL] = []
+                for id in ids { folders.append(try await shelves.folder(of: id)) }
+                guard let first = folders.first else { return }
+                let folder = folders.count == 1 ? first : first.deletingLastPathComponent()
+                // The Files app opens folders through this link. Apple does not promise that it always will.
+                let path = folder.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? folder.path
+                if let link = URL(string: "shareddocuments://" + path), await UIApplication.shared.open(link) { return }
+                fileNotice = FileNotice(title: "Open the Files app", message: "Decrypted saves are in On My iPad, GarlicTransfer, Decrypted.")
+            } catch { fileNotice = FileNotice(title: "Folder unavailable", message: error.localizedDescription) }
+        }
+    }
+
+    // MARK: Changing a decrypted save
+
+    /// Changes one file of a decrypted save, then looks at the save again.
+    private func change(_ id: UUID, _ doing: String, _ done: String, _ work: @escaping @Sendable (_ folder: URL, _ archive: URL, _ staging: URL) throws -> Void) {
+        guard !busy, !shelving, let item = line[id], item.isDone, item.operation == .decrypt, let archive = result(of: item) else { return }
+        launch(local: true) { [self] in
+            status = doing
+            let folder = try await shelves.folder(of: id), staging = try staging()
+            try await aside(.userInitiated) { try work(folder, archive, staging) }
+            status = done
+            refreshLibrary()
+        }
+    }
+    /// The file keeps its name, because that is how the game finds it.
+    func replaceFile(_ path: String, of id: UUID, with source: URL) {
+        let open = source.startAccessingSecurityScopedResource()
+        change(id, "Replacing the file…", "File replaced.") { folder, _, staging in
+            defer { if open { source.stopAccessingSecurityScopedResource() } }
+            try SaveFiles.replace(path, in: folder, with: source, staging: staging)
+        }
+    }
+    func undoFile(_ path: String, of id: UUID) {
+        change(id, "Putting the file back…", "File put back.") { folder, archive, staging in try SaveFiles.restore(path, in: folder, from: archive, staging: staging) }
+    }
+    func deleteFile(_ path: String, of id: UUID) {
+        change(id, "Deleting the file…", "File deleted.") { folder, _, _ in try FileManager.default.removeItem(at: SaveFiles.url(path, in: folder)) }
+    }
+    /// Puts back the untouched copy of a decrypted save.
+    func undoEdits(_ id: UUID) {
+        guard !busy, !shelving, let item = line[id], item.operation == .decrypt, let archive = result(of: item) else { return }
+        launch(local: true) { [self] in
+            status = "Restoring the untouched save…"
+            try await shelves.restore(id, from: archive)
+            status = "Untouched save restored."
+            refreshLibrary()
+        }
+    }
+
+    // MARK: Exporting
+
+    private func offer(_ make: @escaping @MainActor (_ folder: URL) async throws -> URL) async {
+        do {
+            SaveExportFiles.removeOld()
+            let folder = try SaveExportFiles.makeFolder()
+            do { saveExport = SaveExportRequest(file: try await make(folder), folder: folder) } catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
+        } catch is CancellationError {} catch { fileNotice = FileNotice(title: "Export failed", message: error.localizedDescription) }
+    }
+
+    func exportOriginals(_ ids: Set<UUID>, name: String) {
+        guard saveExport == nil else { return }
+        let sources = downloads.filter { ids.contains($0.id) }.map { file in
+            SaveExportFiles.Source(url: url(of: file), name: file.name, group: file.userName + " - " + file.arrived.formatted(date: .abbreviated, time: .shortened))
+        }
+        guard !sources.isEmpty else { return }
+        Task { await offer { folder in try await aside(.userInitiated) { try SaveExportFiles.copyOriginals(sources, title: name, into: folder) } } }
+    }
+
+    /// Decrypted saves in one ZIP, each in a folder of its own.
+    func exportDecrypted(_ ids: [UUID], name: String) {
+        guard !busy, !shelving, saveExport == nil, !ids.isEmpty else { return }
+        launch(local: true) { [self] in
+            exporting = true
+            status = "Making a ZIP of your saves…"
+            defer { exporting = false }
+            await offer { [self] folder in
+                var saves: [(name: String, folder: URL)] = [], names = Set<String>()
+                for id in ids {
+                    let place = try await shelves.folder(of: id), slot = SafeName.make(line[id]?.slot ?? "Save")
+                    var own = slot, number = 1
+                    while !names.insert(own.lowercased()).inserted {
+                        number += 1
+                        own = "\(slot) \(number)"
+                    }
+                    saves.append((own, place))
+                }
+                let zip = folder.appendingPathComponent(SaveExportFiles.name(name) + ".zip"), all = saves
+                try await aside(.userInitiated) { if all.count == 1 { try SaveFolder.one(in: all[0].folder).pack(to: zip) } else { try SaveFolder.pack(all, to: zip) } }
+                return zip
+            }
+            status = "Ready"
+        }
+    }
+
+    /// One file of a decrypted save, for another app.
+    func exportFile(_ path: String, of id: UUID) {
+        guard saveExport == nil else { return }
+        Task {
+            await offer { [self] folder in
+                let source = try SaveFiles.url(path, in: try await shelves.folder(of: id)), file = folder.appendingPathComponent(source.lastPathComponent)
+                try await aside(.userInitiated) { try FileManager.default.copyItem(at: source, to: file) }
+                return file
+            }
+        }
+    }
+
+    func finishExport(_ request: SaveExportRequest, done: Bool) {
+        saveExport = nil
+        try? FileManager.default.removeItem(at: request.folder)
+    }
+
+    // MARK: Deleting
+
+    var canManageSaves: Bool { !busy && !shelving && !lineLost && sendPhase != .preparing }
+
+    /// Everything that can go. Not the ones a shared job is being made of, because the others in it need the job.
+    var deletable: Set<UUID> {
+        let shared = Set(items.filter { $0.leader != nil && $0.isOpen }.compactMap(\.source))
+        return Set(downloads.map(\.id)).subtracting(shared).union(items.filter(\.isDone).map(\.id))
+    }
+
+    /// Deletes saves with everything that was made from them. Nothing on the PS5 changes.
+    func delete(_ ids: Set<UUID>) async {
+        guard canManageSaves, !ids.isEmpty, ids.isSubset(of: deletable) else { return }
+        busy = true
+        defer { busy = false }
+        let all = ids.union(line.made(from: ids)), originals = downloads.filter { all.contains($0.id) }
+        do {
+            // The copies in the Files app go first. If one of them does not go, the save is still in the app and can be deleted again.
+            for id in all { try await shelves.remove(id) }
+            var next = line
+            let gone = next.remove(all)
+            if !gone.isEmpty { try keep(next, anyway: false) }
+            library.prune(Set(items.map(\.id)).union(downloads.map(\.id)).subtracting(all))
+            for item in gone { try? FileManager.default.removeItem(at: folder(of: item.id)) }
+            for file in originals {
+                try FileManager.default.removeItem(at: url(of: file))
+                downloads.removeAll { $0.id == file.id }
+                let batch = url(of: file).deletingLastPathComponent()
+                if (try? FileManager.default.contentsOfDirectory(atPath: batch.path)) == [PS5Transfers.Manifest.name] { try? FileManager.default.removeItem(at: batch) }
+            }
+            status = all.count == 1 ? "Deleted 1 save." : "Deleted \(all.count) saves."
+        } catch {
+            status = "Not everything could be deleted: " + error.localizedDescription
+            fileNotice = FileNotice(title: "Not everything was deleted", message: error.localizedDescription)
+        }
+    }
+
+    /// A folder that was deleted in the Files app is deleted here too. The untouched copy
+    /// from the PS5 stays, and so does everything that was made later.
+    func forgetRemovedFolders() async {
+        // Results first, and then what they were made from.
+        for _ in 0..<2 {
+            guard canManageSaves else { return }
+            var gone = Set<UUID>()
+            for item in items where item.isDone && (item.operation == .decrypt || library.uploaded(item.id) == nil) && line.made(from: [item.id]).isEmpty {
+                if await shelves.isGone(item.id) { gone.insert(item.id) }
+            }
+            guard !gone.isEmpty, canManageSaves, gone.isSubset(of: deletable) else { return }
+            log("Files", gone.count == 1 ? "A folder was deleted in the Files app." : "\(gone.count) folders were deleted in the Files app.")
+            await delete(gone)
+        }
+    }
+
+    /// Pulling a page down: look at the Files folders, the saves and the PS5 again.
+    func lookAgain() async {
+        await forgetRemovedFolders()
+        refreshLibrary()
+        measureStorage()
+        if canManageConsoles, selectedConsole == nil { search(.again) }
+        await refreshNumbers()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+    }
+}

@@ -1,0 +1,88 @@
+name: iPad app
+# Started by hand: checks the app, then makes an IPA that has to be signed before it can be installed.
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: The Mac it runs on
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
+      quick:
+        description: Only see whether it compiles
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  XCODEGEN: https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+
+jobs:
+  tests:
+    if: ${{ !inputs.quick }}
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test
+      - run: python3 -m unittest discover -s Scripts -p 'test_*.py'
+
+  compile:
+    if: ${{ inputs.quick }}
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compile for the simulator
+        run: |
+          set -o pipefail
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          xcodebuild build -project GarlicTransfer.xcodeproj -scheme GarlicTransfer -destination 'generic/platform=iOS Simulator' \
+            ONLY_ACTIVE_ARCH=NO ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|warning: |BUILD" | sort -u
+
+  app:
+    needs: tests
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Version and build number
+        id: number
+        run: |
+          version=$(sed -nE 's/^ +MARKETING_VERSION: ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' project.yml)
+          test -n "$version"
+          # Builds are counted from the first one of this project.
+          build=$((529 + GITHUB_RUN_NUMBER))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "ipa=GarlicTransfer-$version-$build.ipa" >> "$GITHUB_OUTPUT"
+      - name: Compile
+        run: |
+          set -o pipefail
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          xcodebuild build -project GarlicTransfer.xcodeproj -scheme GarlicTransfer -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION=${{ steps.number.outputs.version }} CURRENT_PROJECT_VERSION=${{ steps.number.outputs.build }}
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/GarlicTransfer.app" Payload/GarlicTransfer.app
+          python3 Scripts/ipa.py icons Payload/GarlicTransfer.app
+          # Signed for nobody. Without any signature, some signing apps refuse it.
+          codesign --force --sign - Payload/GarlicTransfer.app
+          codesign --verify --strict Payload/GarlicTransfer.app
+          zip -qryX "${{ steps.number.outputs.ipa }}" Payload
+          python3 Scripts/ipa.py check "${{ steps.number.outputs.ipa }}" --version ${{ steps.number.outputs.version }} --build ${{ steps.number.outputs.build }} | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.number.outputs.ipa }}
+          archive: false
+          if-no-files-found: error

@@ -1,0 +1,250 @@
+import SwiftUI
+import GarlicCore
+
+/// The colours of the iPad pages, taken from the chosen theme.
+struct PadLook {
+    let ground:Color
+    let raised:Color
+    let accent:Color
+    let button:Color
+    let onButton:Color
+    let covers:Bool
+    var soft:Color {Color.primary.opacity(0.1)}
+    var line:Color {Color.primary.opacity(0.09)}
+}
+/// What the iPad pages can ask the app to do.
+struct PadActions {
+    let library:LibraryActions
+    let go:(PadPage)->Void
+    let resign:()->Void
+    let region:()->Void
+    let swap:([SharedSlot],String,String,SwapBackup)->Void
+    let signIn:()->Void
+    /// The dashboard hangs below its button on the Games page.
+    let dashboard:Binding<Bool>
+    /// The window of what the PS5 is doing.
+    let showTransfer:()->Void
+    /// The window of what the app decrypts or encrypts.
+    let showWork:()->Void
+    /// Pick saves in the Files app. The app finds out what they are.
+    let pickFiles:()->Void
+    /// Pick saves that are encrypted already and go to the PS5 as they are.
+    let pickEncrypted:()->Void
+    /// Send a game's saves to the PS5. The window asks which copy when there are several.
+    let sendGame:(String)->Void
+    /// The same with one copy of the game.
+    let sendVersion:(GameVersion)->Void
+    let encryptOnly:(Set<UUID>)->Void
+    let edit:(UUID,SaveFile)->Void
+    let replace:(UUID,SaveFile)->Void
+    let details:(SaveEntry)->Void
+    /// Ask before deleting.
+    let ask:(DeleteQuestion)->Void
+    /// The next step of every save that has one. Nothing goes to the PS5 yet.
+    let advance:(NextSteps)->Void
+}
+
+/// A rounded button. The filled one is the step the page is about.
+struct PillButton:View {
+    enum Style {case filled,soft,outline,plain}
+    let title:LocalizedStringKey
+    let look:PadLook
+    var style:Style = .soft
+    var height:CGFloat=44
+    var wide=false
+    let action:()->Void
+    @Environment(\.isEnabled) private var enabled
+    private var ink:Color {style == .filled && enabled ? look.onButton : (enabled ? .primary : .secondary)}
+    @ViewBuilder private var shape:some View {
+        switch style {
+        case .filled:Capsule().fill(enabled ? look.button : look.soft)
+        case .soft:Capsule().fill(look.soft)
+        case .outline:Capsule().strokeBorder(Color.primary.opacity(enabled ? 0.3 : 0.12),lineWidth:1.5)
+        case .plain:Color.clear
+        }
+    }
+    var body:some View {
+        Button(action:action) {
+            Text(title).font(.system(.subheadline, weight: style == .filled ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(ink)
+                .padding(.horizontal,style == .plain ? 0 : 18).frame(maxWidth:wide ? .infinity : nil,minHeight:height)
+                .background {shape}.contentShape(Capsule())
+        }.buttonStyle(.plain).hoverEffect(.highlight)
+    }
+}
+struct IconButton:View {
+    let symbol:String
+    let name:LocalizedStringKey
+    var background:Color?
+    let action:()->Void
+    var body:some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:17,weight:.regular)).foregroundStyle(Color.secondary)
+                .frame(width:44,height:44).background(Circle().fill(background ?? .clear)).contentShape(Circle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text(name))
+    }
+}
+/// Points right when closed and down when open, in front of what it opens.
+struct OpenArrow:View {
+    let open:Bool
+    let name:String
+    let action:()->Void
+    var body:some View {
+        Button(action:action) {
+            Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Color.secondary)
+                .rotationEffect(.degrees(open ? 90 : 0)).frame(width:28,height:44).contentShape(Rectangle().inset(by:-6))
+        }.buttonStyle(.plain)
+            .accessibilityLabel(Text(LocalizedStringKey(open ? "Close" : "Open"))+Text(verbatim:" "+name))
+    }
+}
+/// The dots, with everything that is not needed every day.
+struct DotsLabel:View {
+    var mark:Color?
+    var body:some View {
+        Image(systemName:"ellipsis").font(.system(size:17,weight:.medium)).foregroundStyle(Color.secondary)
+            .frame(width:44,height:44).contentShape(Rectangle())
+            .overlay(alignment:.topTrailing) {if let mark {Circle().fill(mark).frame(width:8,height:8).padding(6)}}
+    }
+}
+struct SearchField:View {
+    @Binding var text:String
+    var focus:FocusState<Bool>.Binding
+    let look:PadLook
+    var body:some View {
+        HStack(spacing:8) {
+            Image(systemName:"magnifyingglass").font(.system(size:15)).foregroundStyle(Color.secondary).accessibilityHidden(true)
+            TextField("Search",text:$text).font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled().focused(focus)
+            if !text.isEmpty {
+                Button {text=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
+                    .buttonStyle(.plain).accessibilityLabel(Text("Clear search"))
+            }
+        }
+        .padding(.horizontal,14).frame(height:40).background(Capsule().fill(look.raised))
+    }
+}
+/// What a save is doing, or what was last done with it.
+struct EntryStatus:View {
+    @ObservedObject var model:Model
+    @ObservedObject var progress:WorkProgressStore
+    let entry:SaveEntry
+    let work:EntryWork?
+    /// Say when, where the row has no date of its own.
+    var dated=false
+    private func running(_ work:EntryWork)->String {
+        let step=progress.step(work.job)
+        let percent=step.map{Int(($0.jobShare*100).rounded(.down))} ?? 0
+        guard work.running,step != nil else{
+            if model.waitingForPS5.contains(work.operation) {return "Starts when your PS5 is done"}
+            switch work.operation {
+            case .decrypt:return "Waiting to decrypt"
+            case .encrypt:return "Waiting to encrypt"
+            case .resign:return "Waiting to resign"
+            }
+        }
+        if let left=progress.secondsLeft(work.job) {
+            let title=WorkProgressStore.Kind(work.operation).title
+            return "\(title), about \(WorkClock.text(left)) left"
+        }
+        switch work.operation {
+        case .decrypt:return "Decrypting, \(percent)%"
+        case .encrypt:return "Encrypting, \(percent)%"
+        case .resign:return "Resigning, \(percent)%"
+        }
+    }
+    private func resting()->String {
+        switch entry.step {
+        case .decrypt:return "Downloaded"
+        case .edit:return "Decrypted, no changes yet"
+        case .encrypt:return (entry.changes==1 ? "Edited, 1 file changed" : "Edited, \(entry.changes) files changed")
+        case .upload:return "Encrypted, ready to upload"
+        case .done:return "Sent to your PS5"
+        }
+    }
+    private var date:Date? {
+        switch entry.step {
+        case .decrypt:return nil
+        case .edit:return entry.editable?.date
+        case .encrypt:return entry.edited
+        case .upload:return entry.result?.date
+        case .done:return entry.copies.compactMap{model.library.uploaded($0.id)}.max()
+        }
+    }
+    var body:some View {
+        if let work {Text(verbatim:running(work)).monospacedDigit()}
+        else if dated,let date {Text(verbatim:resting()+" · "+model.when(date))}
+        else {Text(verbatim:resting())}
+    }
+}
+/// Problems and finished work, above the saves.
+struct PadNotices:View {
+    @ObservedObject var model:Model
+    let look:PadLook
+    let style:LibraryStyle
+    let actions:PadActions
+    /// The game whose page this is.
+    var here:String?
+    private static func preparing(_ model:Model)->Bool {
+        model.busy && model.workProgress.display==nil && !model.status.isEmpty
+    }
+    static func needed(_ model:Model)->Bool {
+        model.busy ? preparing(model) : model.problem != nil || model.finishedWork != nil
+    }
+    private func card<Content:View>(@ViewBuilder _ content:()->Content)->some View {
+        content().padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(RoundedRectangle(cornerRadius:16).fill(look.raised))
+    }
+    private func finished(_ work:FinishedWork)->Text {
+        let count=work.saves.count
+        let title=Text(LocalizedStringKey(work.operation.rawValue.capitalized+" finished"))
+        return title+Text(verbatim:" · ")+(count==1 ? Text("1 save") : Text("\(count) saves"))
+    }
+    @ViewBuilder private func next(_ work:FinishedWork)->some View {
+        if work.operation == .decrypt {
+            PillButton(title:"Show in Files",look:look,style:.plain) {model.showInFiles(work.saves)}
+        } else if let version=model.version(with:work.saves) {
+            PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.sendVersion(version)}.disabled(!model.canDownload)
+        }
+        if let game=model.librarySaves().first(where:{work.saves.contains($0.id)})?.gameID,game != here {
+            PillButton(title:"Open",look:look,style:.plain) {actions.go(.game(game))}
+        }
+    }
+    private func done(_ work:FinishedWork)->some View {
+        HStack(spacing:12) {
+            Image(systemName:"checkmark").font(.system(size:15,weight:.semibold)).foregroundStyle(.green).accessibilityHidden(true)
+            finished(work).font(.subheadline.weight(.medium))
+        }
+    }
+    private var dismiss:some View {
+        IconButton(symbol:"xmark",name:"Dismiss") {model.dismissFinishedWork()}
+    }
+    var body:some View {
+        VStack(spacing:12) {
+            if model.problem != nil && !model.busy {card {ProblemCard(model:model,style:style,quiet:true)}}
+            if let work=model.finishedWork,!model.busy {
+                card {
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:12) {
+                            done(work).fixedSize()
+                            Spacer(minLength:8)
+                            next(work).fixedSize()
+                            dismiss
+                        }
+                        VStack(alignment:.leading,spacing:4) {
+                            HStack(spacing:12) {done(work);Spacer(minLength:8);dismiss}
+                            HStack(spacing:20) {next(work)}
+                        }
+                    }
+                }
+            }
+            if Self.preparing(model) {
+                card {
+                    HStack(spacing:12) {
+                        ProgressView()
+                        Text(verbatim:model.status).font(.callout).lineLimit(2)
+                        Spacer(minLength:8)
+                        PillButton(title:"Cancel",look:look,style:.plain) {model.pause()}
+                    }
+                }
+            }
+        }
+    }
+}

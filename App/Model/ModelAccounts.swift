@@ -1,0 +1,40 @@
+import Foundation
+import GarlicCore
+
+/// The PSN accounts saves can be made for.
+extension Model {
+    func openAccounts() {
+        guard FileManager.default.fileExists(atPath: accountsFile.path) else { return }
+        do {
+            accounts = try JSONDecoder().decode(AccountBook.self, from: Data(contentsOf: accountsFile))
+            if let standard = accounts.defaultID { accounts.select(standard) }
+        } catch { accountsProblem = "Your accounts could not be read. Nothing was deleted." }
+    }
+
+    var canSaveAccounts: Bool { !busy && !(accounts.accounts.isEmpty && accountsProblem != nil) }
+
+    private func change(_ work: (inout AccountBook) throws -> Void) throws {
+        guard canSaveAccounts else { throw GarlicError.told(accountsProblem ?? "Wait until the work is done, then save the account.") }
+        var next = accounts
+        try work(&next)
+        try JSONEncoder().encode(next).write(to: accountsFile, options: [.atomic, .completeFileProtection])
+        accounts = next
+        accountsProblem = nil
+    }
+    private func tryToChange(_ work: (inout AccountBook) -> Void) {
+        do { try change(work) } catch { accountsProblem = error.localizedDescription }
+    }
+
+    func saveAccount(id: UUID?, name: String, accountID: String) throws { try change { try $0.save(id: id, name: name, accountID: accountID) } }
+    func selectAccount(_ id: UUID?) { tryToChange { $0.select(id) } }
+    func setDefaultAccount(_ id: UUID) { tryToChange { $0.setDefault(id) } }
+    func removeAccount(_ id: UUID) { tryToChange { $0.remove(id) } }
+
+    /// The account to use: the chosen one, or the number that was typed.
+    func targetAccount() throws -> String { try accounts.target(typed: typedAccount) }
+
+    /// What to call an account on the screen.
+    func name(of account: PSNAccount, privacy: Bool) -> String {
+        privacy ? "Account \((accounts.accounts.firstIndex { $0.id == account.id } ?? 0) + 1)" : account.name
+    }
+}
