@@ -77,7 +77,7 @@ final class LinkSendState: @unchecked Sendable {
     private var approved = false, began = false, everythingSent = false
     private var dataEnded = false, commandEnded = false
     private var filesSent = 0, waitingForKeys = 0
-    private var lastSign: TimeInterval?, warned = false
+    private var lastSign: TimeInterval?, warned = false, readying = false
     private var cargo: LinkCargo?, seen = false
     private var offered: TimeInterval?, missed = 0, way = 0, reached = false
 
@@ -127,6 +127,8 @@ final class LinkSendState: @unchecked Sendable {
     var hasCommandEnded: Bool { locked { commandEnded } }
 
     func sign() { locked { lastSign = LinkWait.now; warned = false } }
+    /// Somebody pressed the button on the PS5. Now it needs a minute for itself.
+    func getReady() { locked { readying = true } }
     func keys(wanted: Bool) {
         locked {
             waitingForKeys += wanted ? 1 : -1
@@ -141,7 +143,7 @@ final class LinkSendState: @unchecked Sendable {
             guard !began, waitingForKeys == 0, let lastSign else { return .none }
             let seconds = LinkWait.now - lastSign
             if seconds >= 360 { return .tooLong }
-            if seconds >= 60, !warned {
+            if seconds >= (readying ? 180 : 60), !warned {
                 warned = true
                 return .long
             }
@@ -328,7 +330,7 @@ public final class LinkSource: @unchecked Sendable {
             try await Task.sleep(nanoseconds: 500_000_000)
             switch state.silence {
             case .none: break
-            case .long: news(.step("Your PS5 has been quiet for a minute. Check its screen"))
+            case .long: news(.step("Your PS5 has been quiet for a while. Check its screen"))
             case .tooLong: throw LinkError.timedOut("Your PS5 stopped answering before anything was sent. Check its screen, then try again.")
             }
         }
@@ -427,7 +429,14 @@ public final class LinkSource: @unchecked Sendable {
                 try await reply(channel, header.answer(LinkResult.fine))
                 state.endCommand()
                 return
-            case LinkCommand.finish, LinkCommand.start, LinkCommand.ready, LinkCommand.systemValue:
+            case LinkCommand.start:
+                try await reply(channel, header.answer(LinkResult.fine))
+                times.mark("started")
+                state.getReady()
+                porch.rest(150)
+                news(.step("Your PS5 is getting ready. That takes about a minute"))
+                return
+            case LinkCommand.finish, LinkCommand.ready, LinkCommand.systemValue:
                 try await reply(channel, header.answer(LinkResult.fine))
                 return
             default:

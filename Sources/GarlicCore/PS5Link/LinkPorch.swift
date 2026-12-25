@@ -27,6 +27,7 @@ public final class LinkPorch: @unchecked Sendable {
     private var listening: (port: UInt16, since: TimeInterval)?
     private var talking = 0, questions = 0, rounds = 0
     private var eager = false
+    private var restsUntil: TimeInterval = 0
     private var told: [News] = []
     private var listener: (@Sendable (News, String) -> Void)?
     private var detail: (@Sendable (String) -> Void)?
@@ -129,11 +130,23 @@ public final class LinkPorch: @unchecked Sendable {
     /// As long as the PS5 is connected, it does not look for anybody.
     func talk(_ on: Bool) { locked { talking += on ? 1 : -1 } }
 
+    /// The PS5 has what it needs and gets ready, so for a while it does not look for anybody.
+    /// If it does after all, that ends the rest.
+    func rest(_ seconds: TimeInterval) {
+        locked {
+            restsUntil = LinkWait.now + seconds
+            listening = nil
+        }
+    }
+
     private func heard(_ question: String, port: UInt16) {
         let news: News = question == "SRCH" ? .seen : .chosen
         let (first, count, age, listener, detail) = locked { () -> (Bool, Int, TimeInterval, (@Sendable (News, String) -> Void)?, (@Sendable (String) -> Void)?) in
             questions += 1
-            if news == .seen { listening = (port, LinkWait.now) }
+            if news == .seen {
+                listening = (port, LinkWait.now)
+                restsUntil = 0
+            }
             let first = !told.contains(news)
             if first { told.append(news) }
             return (first, questions, LinkWait.now - opened, self.listener, self.detail)
@@ -164,7 +177,7 @@ public final class LinkPorch: @unchecked Sendable {
 
     private func next(_ beats: Int) -> Beat {
         locked {
-            guard talking == 0 else { return .rest }
+            guard talking == 0, LinkWait.now >= restsUntil else { return .rest }
             // One tiny message a second, for as long as the PS5 was looking a moment ago.
             if let listening, LinkWait.now - listening.since < fresh { return .call(listening.port) }
             guard LinkWait.now - opened >= quiet else { return .rest }

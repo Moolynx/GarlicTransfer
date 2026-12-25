@@ -552,6 +552,16 @@ final class PS5LinkTests: XCTestCase {
         porch.talk(false)
         let again = try await porch.stop.run { try ps5.message(LinkWait(2)) }
         XCTAssertNotNil(again)
+        porch.rest(60)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        while try await porch.stop.run({ try ps5.message(LinkWait(0.02)) }) != nil {}
+        let quiet = try await porch.stop.run { try ps5.message(LinkWait(0.4)) }
+        XCTAssertNil(quiet, "the PS5 gets ready and looks for nobody")
+        ps5.post(Data("SRCH * HTTP/1.1\n".utf8), to: .v4(Fake.home), port: ports.search)
+        for _ in 0..<2 {
+            let words = try await porch.stop.run { try ps5.message(LinkWait(2)) }
+            XCTAssertNotNil(words, "it looks again after all")
+        }
         // Whoever comes later hears of it, too.
         porch.attend({ news, _ in heard.reporter(.detail("\(news)")) })
         XCTAssertEqual(heard.all, [.detail("seen")])
