@@ -48,7 +48,7 @@ class IPATests(unittest.TestCase):
         value = ipa.source(place, "a" * 40, log, "2026-12-26T00:00:00Z")
         app, release = value["apps"][0], value["apps"][0]["versions"][0]
         self.assertEqual((app["bundleIdentifier"], release["version"], release["buildVersion"], release["size"]), (ipa.APP, "0.9.0", "600", place.stat().st_size))
-        self.assertEqual(release["downloadURL"], "https://github.com/Moolynx/GarlicTransfer-iOS/releases/download/0.9.0-600/GarlicTransfer-0.9.0-600.ipa")
+        self.assertEqual(release["downloadURL"], "https://github.com/Moolynx/GarlicTransfer/releases/download/0.9.0-600/GarlicTransfer-0.9.0-600.ipa")
         self.assertTrue(release["localizedDescription"].endswith("Today\n\nNew\n\n- One"))
         self.assertEqual(app["appPermissions"]["privacy"], {"NSLocalNetworkUsageDescription": "To find your PS5."})
         with self.assertRaisesRegex(ipa.Wrong, "says nothing"):

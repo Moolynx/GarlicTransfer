@@ -31,8 +31,8 @@ enum LegalDocument: String, CaseIterable, Identifiable {
 
 /// Where this app and its source code live.
 enum ProjectLinks {
-    static let home = URL(string: "https://github.com/Moolynx/GarlicTransfer-iOS")!
-    static let files = URL(string: "https://github.com/Moolynx/GarlicTransfer-iOS/blob/main/")!
+    static let home = URL(string: "https://github.com/Moolynx/GarlicTransfer")!
+    static let files = URL(string: "https://github.com/Moolynx/GarlicTransfer/blob/main/")!
 }
 
 /// One of the texts, readable without a connection.

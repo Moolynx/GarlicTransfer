@@ -15,7 +15,7 @@ Back up your PS5 saves to your iPad, keep them organised, and send them back whe
 Add this source to [Feather](https://github.com/khcrysalis/Feather), then install GarlicTransfer from it:
 
 ```text
-https://github.com/Moolynx/GarlicTransfer-iOS/releases/latest/download/sideload-source.json
+https://github.com/Moolynx/GarlicTransfer/releases/latest/download/sideload-source.json
 ```
 
 Install updates over the old version, so your saves and settings stay. What changed is in the [Changelog](CHANGELOG.md).

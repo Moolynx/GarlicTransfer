@@ -49,4 +49,4 @@ Copies that you exported or shared stay where you put them.
 
 ## Questions
 
-Ask on the [project page](https://github.com/Moolynx/GarlicTransfer-iOS). Everybody can read what is written there, so leave out account IDs and saves. [Reporting a security problem](SECURITY.md) works differently.
+Ask on the [project page](https://github.com/Moolynx/GarlicTransfer). Everybody can read what is written there, so leave out account IDs and saves. [Reporting a security problem](SECURITY.md) works differently.

@@ -18,7 +18,7 @@ import sys
 import zipfile
 
 APP = "com.moolynx.garlictransfer"
-PROJECT = "Moolynx/GarlicTransfer-iOS"
+PROJECT = "Moolynx/GarlicTransfer"
 PICTURES = pathlib.Path("App/Resources/AppIcons")
 # The first one is the normal icon. The same names stand in project.yml and App/AppIcons.swift.
 ICONS = ["GarlicClassic", "SpicyGarlic", "ChillOnion", "EvilOnion", "GreenOnion", "OnionIcon"]
@@ -120,7 +120,7 @@ def source(ipa, commit, log, date):
            "appPermissions": {"entitlements": [], "privacy": {key: text for key, text in facts.items() if key.endswith("UsageDescription")}}, "versions": [release],
            # Older signing apps look for the newest version here.
            "version": version, "versionDate": date, "versionDescription": release["localizedDescription"], "downloadURL": release["downloadURL"], "size": release["size"]}
-    return {"name": "GarlicTransfer", "identifier": "io.github.moolynx.garlictransfer-ios.source", "subtitle": "Companion app for GarlicSaves", "website": f"https://github.com/{PROJECT}",
+    return {"name": "GarlicTransfer", "identifier": "io.github.moolynx.garlictransfer.source", "subtitle": "Companion app for GarlicSaves", "website": f"https://github.com/{PROJECT}",
             "description": "A companion app for GarlicSaves on iPad. Based on GarlicTransfer by earthonion and contributors. Licensed under GPL-3.0."} | look | {"apps": [app | look], "news": []}
 
 
