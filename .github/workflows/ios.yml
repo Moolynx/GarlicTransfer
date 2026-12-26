@@ -56,8 +56,8 @@ jobs:
         run: |
           version=$(sed -nE 's/^ +MARKETING_VERSION: ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' project.yml)
           test -n "$version"
-          # Builds are counted from the first one of this project.
-          build=$((529 + GITHUB_RUN_NUMBER))
+          # Goes on from build 605, the last one before this repository.
+          build=$((605 + GITHUB_RUN_NUMBER))
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "ipa=GarlicTransfer-$version-$build.ipa" >> "$GITHUB_OUTPUT"
