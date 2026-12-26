@@ -2,6 +2,21 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.2
+
+26 December 2026, based on GarlicTransfer 0.4.31
+
+### Game page
+
+- The buttons from the top of the Games page are here too: your PS5, Get Saves, Swap / Region, Settings and the menu. Nobody has to go back for them.
+- **Manage** opens everything for the whole game. It was behind three dots before.
+- The game stands out from its saves.
+- Select is beside the saves.
+
+### Changed
+
+- The flag shows the version of the game on your PS5. Some games keep their saves in a folder that is called like the version of another country, and the flag came from that folder. The ID beside it is still the one of the saves, because that one has to match. Details shows both.
+
 ## 0.9.1
 
 26 December 2026, based on GarlicTransfer 0.4.31

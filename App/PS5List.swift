@@ -116,7 +116,7 @@ struct PS5List {
         }
         self.games = games.values.sorted { $0.id < $1.id }
         // Not every PS5 has this table in the same shape, and nothing depends on it.
-        let folders = (try? list.run("SELECT title_id, path_to_title_id FROM users_savedata_tbl")) ?? []
+        let folders = (try? list.run("SELECT title_id, path_to_title_id FROM users_savedata_tbl ORDER BY title_id")) ?? []
         owners = folders.reduce(into: [:]) { owners, row in
             if let game = row["title_id"].text, let folder = row["path_to_title_id"].text, game != folder, GameID.isPS5(game), GameID.isPS5(folder) { owners[folder] = game }
         }

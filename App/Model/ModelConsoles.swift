@@ -64,7 +64,14 @@ extension Model {
         Task {
             let games = try? await aside { try PS5Memory.load(host, in: folder).games }
             if knownGames[host] == nil { knownGames[host] = games ?? [] }
+            await learnOwners(host)
         }
+    }
+    /// Which version of a game its saves are from, for the flags.
+    func learnOwners(_ host: String) async {
+        let folder = ps5Folder
+        guard let owners = try? await aside({ try PS5List(PS5Memory.load(host, in: folder).list).owners }) else { return }
+        GameRegions.shared.learn(owners)
     }
 
     // MARK: Choosing

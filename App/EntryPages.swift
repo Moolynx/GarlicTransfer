@@ -390,27 +390,44 @@ struct GamePage:View {
     /// A phone, or a small part of the screen.
     private var narrow:Bool {width<560}
 
+    private var back:some View {
+        Button {actions.go(.games)} label:{
+            HStack(spacing:7) {
+                Image(systemName:"chevron.left").font(.system(size:15,weight:.medium))
+                Text("Games").font(.callout).lineLimit(1)
+            }.foregroundStyle(.secondary).padding(.trailing,12).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).keyboardShortcut("[",modifiers:.command).fixedSize()
+    }
+    private func select() {picking=true;picked=[]}
+    private func buttons(_ game:GameEntries?,short:Bool,gear:Bool=true)->some View {
+        TopButtons(model:model,look:look,actions:actions,short:short,gear:gear) {
+            Section {
+                Button(action:select) {Label("Select",systemImage:"checkmark.circle")}.disabled(game==nil)
+                RefreshCoversButton(model:model)
+            }
+        }
+    }
+    /// What the page with all games has at its top, so nobody has to go back for it.
     private func top(_ game:GameEntries?)->some View {
-        HStack(spacing:narrow ? 16 : 22) {
-            Button {actions.go(.games)} label:{
-                HStack(spacing:7) {
-                    Image(systemName:"chevron.left").font(.system(size:15,weight:.medium))
-                    Text("Games").font(.callout).lineLimit(1)
-                }.foregroundStyle(.secondary).padding(.trailing,12).frame(minHeight:44).contentShape(Rectangle())
-            }.buttonStyle(.plain).hoverEffect(.highlight).keyboardShortcut("[",modifiers:.command)
+        HStack(spacing:6) {
+            back
             Spacer(minLength:0)
-            if let game {
-                if picking {
-                    let all=Set(game.tops.map(\.id))
+            if picking,let game {
+                let all=Set(game.tops.map(\.id))
+                HStack(spacing:narrow ? 16 : 22) {
                     PillButton(title:picked.isSuperset(of:all) ? "Select None" : "Select All",look:look,style:.plain) {picked=picked.isSuperset(of:all) ? [] : picked.union(all)}
                     PillButton(title:"Done",look:look,style:.plain) {picking=false;picked=[]}
-                } else {
-                    PillButton(title:"Get Latest",look:look,style:.plain,action:actions.library.download).disabled(!model.canDownload)
-                    PillButton(title:"Select",look:look,style:.plain) {picking=true;picked=[]}
+                }
+            } else {
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:6) {dashboard;buttons(game,short:false)}
+                    HStack(spacing:6) {dashboard;buttons(game,short:true)}
+                    buttons(game,short:true,gear:false)
                 }
             }
         }
     }
+    private var dashboard:some View {DashboardButton(model:model,look:look,open:actions.dashboard,pair:{actions.go(.console)},signIn:actions.signIn)}
     private func dots<Content:View>(@ViewBuilder _ content:()->Content)->some View {
         Menu(content:content) {DotsLabel()}.accessibilityLabel(Text("More")).padding(.trailing,-12)
     }
@@ -433,24 +450,36 @@ struct GamePage:View {
             }.font(.subheadline).foregroundStyle(.secondary)
         }
     }
-    /// The dots are in line with those of the saves below, with or without the button.
+    /// Everything for the whole game, behind a word instead of dots.
+    private func manage(_ game:GameEntries,upload:Bool)->some View {
+        Menu {GameMenu(model:model,game:game,actions:actions,upload:upload)} label:{
+            HStack(spacing:8) {
+                Text("Manage").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundStyle(Color.secondary)
+            }.padding(.horizontal,18).frame(minHeight:48).background(Capsule().fill(look.soft)).contentShape(Capsule())
+                .accessibilityElement(children:.ignore).accessibilityLabel(Text("Manage"))
+        }.hoverEffect(.highlight).fixedSize()
+    }
     private func send(_ game:GameEntries,button:Bool)->some View {
-        HStack(spacing:4) {
+        HStack(spacing:10) {
+            manage(game,upload:!button)
             if button {PillButton(title:"Upload to PS5",look:look,style:.filled,height:48,wide:narrow) {actions.sendGame(game.id)}.disabled(model.working)}
-            dots {GameMenu(model:model,game:game,actions:actions)}
         }
     }
+    /// The game stands out a little from its saves below.
     private func header(_ game:GameEntries)->some View {
         let button = !game.waiting.isEmpty && !picking
-        return VStack(alignment:.leading,spacing:18) {
-            HStack(spacing:narrow ? 16 : 20) {
+        return VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:narrow ? 14 : 20) {
                 CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:narrow ? 64 : 76,height:narrow ? 80 : 95,corner:10,picture:library.pictures[game.id])
                 names(game)
                 Spacer(minLength:0)
-                if !picking && !(narrow && button) {send(game,button:button).layoutPriority(1)}
+                if !picking && !narrow {send(game,button:button).layoutPriority(1)}
             }
-            if narrow && button {send(game,button:true)}
+            if narrow && !picking {send(game,button:button)}
         }
+        .padding(narrow ? 14 : 18).padding(.trailing,narrow ? 0 : 4)
+        .background(RoundedRectangle(cornerRadius:22).fill(look.raised))
     }
     private func tick(_ ids:Set<UUID>,_ name:String)->some View {
         SaveTickButton(state:SaveTicks.state(ids,ticked:picked,available:ids),name:name,tint:Color.primary) {
@@ -535,7 +564,10 @@ struct GamePage:View {
         HStack(spacing:8) {
             Text(earlier ? "Earlier Copies" : "Current Copies").font(.callout.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Spacer(minLength:8)
-            if earlier && !picking {dots {EarlierMenu(model:model,game:game,actions:actions)}}
+            if !picking {
+                if earlier {dots {EarlierMenu(model:model,game:game,actions:actions)}}
+                else {PillButton(title:"Select",look:look,style:.plain,action:select)}
+            }
         }.padding(.top,earlier ? 18 : 0).frame(minHeight:earlier ? 66 : 48)
     }
     private func versionRow(_ version:GameVersion,_ game:GameEntries,opened:Bool)->some View {

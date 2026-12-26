@@ -22,6 +22,16 @@ extension RegionNames.Region {
     static let shared = GameRegions()
     @Published private var ready = false
     private var reading = false
+    /// The saves of some games are in a folder that is called like the version of another
+    /// country. By folder, the version that is on the PS5.
+    @Published private var owners: [String: String] = [:]
+
+    func learn(_ owners: [String: String]) {
+        let all = self.owners.merging(owners) { $1 }
+        if all != self.owners { self.owners = all }
+    }
+    /// Only for games whose folder has another name.
+    func owner(of id: String) -> String? { owners[id] }
 
     func read() async {
         guard !ready, !reading else { return }
@@ -29,8 +39,12 @@ extension RegionNames.Region {
         await Task.detached(priority: .userInitiated) { _ = GameTitles.regions }.value
         ready = true
     }
-    /// Nil when the list does not have this game.
-    func region(of id: String) -> RegionNames.Region? { ready ? GameTitles.regions.entry(for: id)?.region : nil }
+    /// The version somebody has of a game, by the folder of its saves. Only for the flag:
+    /// saves always belong to their folder. Nil when the list does not have this game.
+    func region(of id: String) -> RegionNames.Region? {
+        guard ready else { return nil }
+        return (owners[id].flatMap { GameTitles.regions.entry(for: $0) } ?? GameTitles.regions.entry(for: id))?.region
+    }
     /// For VoiceOver, such as "PPSA25357, European version".
     func words(_ id: String) -> String {
         guard GameBadge.shows(id) else { return "" }
@@ -39,7 +53,7 @@ extension RegionNames.Region {
     }
 }
 
-/// The version of a game: the flag of its region and its ID, such as PPSA25357.
+/// The version of a game: the flag of its region and the ID of its saves, such as PPSA25357.
 /// It takes the font and colour of the line it is in, and shows nothing for
 /// saves without a game ID.
 struct GameBadge: View {

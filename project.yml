@@ -44,7 +44,7 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.moolynx.garlictransfer
       # The builds on GitHub count on from CURRENT_PROJECT_VERSION.
-      MARKETING_VERSION: 0.9.1
+      MARKETING_VERSION: 0.9.2
       CURRENT_PROJECT_VERSION: 600
       # iPad only
       TARGETED_DEVICE_FAMILY: '2'

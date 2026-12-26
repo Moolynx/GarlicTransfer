@@ -260,11 +260,13 @@ struct GameMenu:View {
     let game:GameEntries
     let actions:PadActions
     var select:(()->Void)?
+    /// Not where the button for it is right beside the menu.
+    var upload=true
     /// The folders in the Files app, those of earlier copies too.
     private var folders:Set<UUID> {Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id))}
     @ViewBuilder private var steps:some View {
         let count=game.entries.count
-        MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.sendGame(game.id)}.disabled(model.working)
+        if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.sendGame(game.id)}.disabled(model.working)}
         OpenAndLock(model:model,entries:game.tops,actions:actions)
     }
     @ViewBuilder private var more:some View {
@@ -325,6 +327,7 @@ struct SaveFacts:View {
                     Text(verbatim:entry.title).font(.body.weight(.medium)).padding(.bottom,10)
                     fact("Game",entry.game)
                     if entry.gameID != "imported" {fact("Game ID",entry.gameID)}
+                    if let own=GameRegions.shared.owner(of:entry.gameID) {fact("Your Version",own)}
                     fact("Last Saved",model.when(entry.saved))
                     fact("Added Here",model.when(entry.downloaded))
                     fact("Size",model.size(entry.bytes))

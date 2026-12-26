@@ -305,6 +305,7 @@ struct TransferBarText {
 
     private func chooseGames(from entries: [PS5Game], users: [PS5User], host: String) async throws -> [UInt32] {
         knownGames[host] = Array(Set(entries.map(\.game))).sorted()
+        await learnOwners(host)
         downloadEntries = entries
         downloadProfiles = users
         chosenGames = nil

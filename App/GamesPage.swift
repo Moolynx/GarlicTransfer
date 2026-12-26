@@ -76,32 +76,6 @@ struct GamesPage:View {
             }.foregroundStyle(Color.secondary).padding(.horizontal,8).frame(minHeight:44).contentShape(Rectangle())
         }.accessibilityLabel(Text("Sort")).fixedSize()
     }
-    private func topButton(_ title:LocalizedStringKey,_ symbol:String,short:Bool)->some View {
-        HStack(spacing:8) {
-            Image(systemName:symbol).font(.system(size:short ? 16 : 14,weight:.medium))
-            if !short {Text(title).font(.subheadline.weight(.medium)).lineLimit(1)}
-        }.foregroundStyle(Color.primary).padding(.horizontal,short ? 0 : 16).frame(minWidth:44,minHeight:44).background(Capsule().fill(look.soft)).contentShape(Capsule())
-            .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
-    }
-    private func getMenu(short:Bool)->some View {
-        Menu {
-            MenuLine("Import from PS5",Text("Pick games and copy their saves here"),symbol:"gamecontroller",action:actions.library.download).disabled(!model.canDownload)
-            MenuLine("Import from Files",Text("Add a save already on this iPad"),symbol:"folder",action:actions.pickFiles).disabled(model.busy)
-            MenuLine("Add an Encrypted Save",Text("From Files, to send as it is"),symbol:"lock",action:actions.pickEncrypted).disabled(model.busy)
-        } label:{topButton("Get Saves","arrow.down.to.line",short:short)}.fixedSize()
-    }
-    private func swapMenu(short:Bool)->some View {
-        Menu {
-            MenuLine("Swap a Save",Text("Put a shared save in place of yours"),symbol:"arrow.left.arrow.right") {actions.go(.swap)}
-            MenuLine("Change Region",Text("Such as American to European"),symbol:"globe",action:actions.region).disabled(model.busy)
-            MenuLine("Re-sign a Save",Text("Move a save to another PSN account"),symbol:"person",action:actions.resign).disabled(model.busy)
-        } label:{topButton("Swap / Region","arrow.left.arrow.right",short:short)}.fixedSize()
-    }
-    private var gear:some View {
-        Button {actions.go(.settings)} label:{
-            Image(systemName:"gearshape").font(.system(size:18,weight:.regular)).foregroundStyle(Color.secondary).frame(width:44,height:44).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text("Settings"))
-    }
     /// How the games are shown. Only in the menu when the top of the page has no room for it.
     private var viewLines:some View {
         Section {
@@ -112,18 +86,15 @@ struct GamesPage:View {
             Menu {sortLines} label:{Label("Sort",systemImage:"arrow.up.arrow.down")}
         }
     }
-    private func moreMenu(settings:Bool,views:Bool)->some View {
-        Menu {
+    /// The same buttons as on the page of one game.
+    private func buttons(short:Bool,gear:Bool=true,views:Bool=false)->some View {
+        TopButtons(model:model,look:look,actions:actions,short:short,gear:gear) {
             if views {viewLines}
             Section {
                 Button {show(list:true);picking=true;picked=[]} label:{Label("Select",systemImage:"checkmark.circle")}
                 RefreshCoversButton(model:model)
             }
-            Section {
-                Button {actions.go(.activity)} label:{Label("Activity",systemImage:"clock")}
-                if settings {Button {actions.go(.settings)} label:{Label("Settings",systemImage:"gearshape")}}
-            }
-        } label:{DotsLabel()}.accessibilityLabel(Text("More"))
+        }
     }
     /// Only while saves are being ticked.
     private func pickButtons(_ all:Set<UUID>)->some View {
@@ -131,9 +102,6 @@ struct GamesPage:View {
             PillButton(title:picked==all ? "Select None" : "Select All",look:look,style:.plain) {picked=picked==all ? [] : all}
             PillButton(title:"Done",look:look,style:.plain) {picking=false;picked=[]}
         }
-    }
-    private func buttons(short:Bool)->some View {
-        HStack(spacing:6) {getMenu(short:short);swapMenu(short:short);gear;moreMenu(settings:false,views:false)}
     }
     private var dashboard:some View {DashboardButton(model:model,look:look,open:actions.dashboard,pair:{actions.go(.console)},signIn:actions.signIn)}
     /// Always asks for the same width, so typing does not change the page.
@@ -201,7 +169,7 @@ struct GamesPage:View {
                 title.minimumScaleFactor(0.6)
                 Spacer(minLength:0)
                 if picking {pickButtons(all)}
-                else {getMenu(short:true);swapMenu(short:true);moreMenu(settings:true,views:!empty)}
+                else {buttons(short:true,gear:false,views:!empty)}
             }
             if !picking {
                 if empty {dashboard.padding(.leading,-10)} else {searchRow}
