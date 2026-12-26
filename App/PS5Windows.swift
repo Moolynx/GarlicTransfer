@@ -196,7 +196,6 @@ struct GetWindow: View {
     @State private var search = ""
     @State private var user = ""
     @State private var askDisconnect = false
-    @State private var showUsers = false
     @State private var ticked: Set<UUID> = []
     @State private var width: CGFloat = 800
     @FocusState private var searching: Bool
@@ -223,7 +222,6 @@ struct GetWindow: View {
         .background(look.raised.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
         .modifier(DisconnectQuestion(model: model, asking: $askDisconnect))
-        .sheet(isPresented: $showUsers) { ConsoleUsers(model: model, look: look) { showUsers = false } }
         .onChange(of: model.downloadEntries.map(\.id), initial: true) { _, ids in entriesChanged(ids) }
         .onChange(of: model.getPhase, initial: true) { _, phase in if phase == .arrived { tickFirst() } }
         .modifier(WindowSize(wide: model.getPhase == .choosing))
@@ -324,8 +322,8 @@ struct GetWindow: View {
     }
     @ViewBuilder private var extras: some View {
         if model.getPhase == .choosing {
-            if !narrow { viewToggle }
-            if owners.count > 1 && !narrow {
+            viewToggle
+            if owners.count > 1 {
                 Menu { userPicker } label: {
                     HStack(spacing: 6) {
                         Text(verbatim: user.isEmpty ? "All Users" : name(of: user)).font(.subheadline).lineLimit(1)
@@ -333,22 +331,9 @@ struct GetWindow: View {
                     }.foregroundStyle(Color.secondary).frame(minHeight: 44).contentShape(Rectangle())
                 }
             }
-            Menu {
-                if narrow {
-                    Picker("View", selection: $asList) {
-                        Label("Covers", systemImage: "square.grid.2x2").tag(false)
-                        Label("List", systemImage: "list.bullet").tag(true)
-                    }
-                    if owners.count > 1 { userPicker }
-                    Divider()
-                }
-                Button("Select All") { picked.formUnion(visible.filter { PS5Record.fits($0.size) }.map(\.id)) }
-                Button("Select None") { picked = [] }.disabled(picked.isEmpty)
-                Divider()
-                Button("Users and Account IDs") { showUsers = true }
-            } label: { DotsLabel() }.accessibilityLabel(Text("More"))
         }
     }
+    private var allTick: PickAllTick { PickAllTick(ids: Set(visible.filter { PS5Record.fits($0.size) }.map(\.id)), picked: $picked, look: look) }
     private func toggle(_ entry: PS5Game) { if picked.remove(entry.id) == nil { picked.insert(entry.id) } }
     private var pickedText: Text {
         let games = model.downloadEntries.filter { picked.contains($0.id) }
@@ -366,8 +351,9 @@ struct GetWindow: View {
             if model.downloadEntries.isEmpty {
                 Text("That is everything on this PS5.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if asList {
-                ConsoleGameList(model: model, library: library, entries: shown, user: owners.count > 1 && user.isEmpty ? { name(of: $0) } : nil, picked: picked, look: look, toggle: toggle)
+                ConsoleGameList(model: model, library: library, entries: shown, user: owners.count > 1 && user.isEmpty ? { name(of: $0) } : nil, picked: picked, look: look, all: allTick, toggle: toggle)
             } else {
+                HStack(spacing: 4) { allTick; Text("All Games").font(.footnote).foregroundStyle(.secondary); Spacer(minLength: 0) }.padding(.horizontal, 26)
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 220), spacing: 20, alignment: .top)], alignment: .leading, spacing: 22) {
                         ForEach(shown) { entry in
@@ -501,6 +487,18 @@ private struct GamePercent: View {
 }
 
 /// The PS5's games as a list, with when each was last copied here.
+/// Ticks every game that is shown, or none of them.
+private struct PickAllTick: View {
+    let ids: Set<UInt32>
+    @Binding var picked: Set<UInt32>
+    let look: PadLook
+    var body: some View {
+        let full = !ids.isEmpty && picked.isSuperset(of: ids)
+        Button { if full { picked.subtract(ids) } else { picked.formUnion(ids) } } label: {
+            TickMark(state: full ? .on : picked.isDisjoint(with: ids) ? .off : .partial, look: look, size: 24).frame(minHeight: 36).contentShape(Rectangle().inset(by: -8))
+        }.buttonStyle(.plain).disabled(ids.isEmpty).accessibilityLabel(Text(full ? "Select None" : "Select All"))
+    }
+}
 private struct ConsoleGameList: View {
     private enum Order: String { case name, copied, size }
     @ObservedObject var model: Model
@@ -510,6 +508,8 @@ private struct ConsoleGameList: View {
     let user: ((String) -> String)?
     let picked: Set<UInt32>
     let look: PadLook
+    /// Takes every game that is shown, or none.
+    let all: PickAllTick
     let toggle: (PS5Game) -> Void
     @AppStorage("pickGamesOrder") private var order = Order.name
     @AppStorage("pickGamesTurned") private var turned = false
@@ -573,7 +573,8 @@ private struct ConsoleGameList: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                head("Name", .name).padding(.leading, 86)
+                all
+                head("Name", .name).padding(.leading, 48)
                 Spacer(minLength: 8)
                 if !narrow { head("Last Copied", .copied).frame(width: 170, alignment: .leading) }
                 head("Size", .size).frame(width: 78, alignment: .trailing)
@@ -585,49 +586,5 @@ private struct ConsoleGameList: View {
                 }.padding(.horizontal, 26).padding(.bottom, 12)
             }
         }.onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
-    }
-}
-
-/// Who has saves on the PS5, with the ID each save needs to belong to them.
-private struct ConsoleUsers: View {
-    @AppStorage("privacyMode") private var privacyMode = false
-    @ObservedObject var model: Model
-    let look: PadLook
-    let close: () -> Void
-    @State private var problem: String?
-
-    private func add(_ user: PS5User, _ id: String) {
-        do { try model.saveAccount(id: nil, name: String(user.name.prefix(80)), accountID: id) } catch { problem = error.localizedDescription }
-    }
-    private func row(_ number: Int, _ user: PS5User) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: privacyMode ? "User \(number)" : user.name).font(.callout.weight(.medium))
-                Group {
-                    if privacyMode { Text("Hidden") }
-                    else if let id = user.account { Text(verbatim: id).monospaced().textSelection(.enabled) }
-                    else { Text("No account ID known") }
-                }.font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            if !privacyMode, let id = user.account {
-                IconButton(symbol: "doc.on.doc", name: "Copy Account ID") { UIPasteboard.general.string = id }
-                if model.accounts.accounts.contains(where: { $0.accountID.lowercased() == id.lowercased() }) { Text("Added").font(.subheadline).foregroundStyle(.secondary) }
-                else { PillButton(title: "Add", look: look, height: 36) { add(user, id) }.disabled(!model.canSaveAccounts) }
-            }
-        }.frame(minHeight: 64).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            WindowTitle(title: "Users and Account IDs", close: close) { EmptyView() }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Add yours to PSN Accounts, so the app knows who your saves belong to.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 14)
-                    ForEach(Array(model.downloadProfiles.enumerated()), id: \.element.id) { index, user in row(index + 1, user) }
-                    if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(.orange).padding(.top, 12) }
-                }.padding(.horizontal, 26).padding(.bottom, 22)
-            }
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
     }
 }

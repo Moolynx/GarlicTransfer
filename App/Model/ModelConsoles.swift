@@ -101,6 +101,7 @@ extension Model {
             for key in [LastPS5.host, LastPS5.address] { UserDefaults.standard.removeObject(forKey: key) }
             typedAddress = ""
             use(nil)
+            remember([])
         }
         nextSearch = Date().addingTimeInterval(15)
         // The Keychain does not tell the pages that something changed.

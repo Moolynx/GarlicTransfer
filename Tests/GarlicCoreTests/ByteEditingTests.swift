@@ -207,33 +207,3 @@ final class RememberedPriorityTests:XCTestCase {
         XCTAssertThrowsError(try RegionList.table(from:Data(json.utf8)))
     }
 }
-final class OpenGroupsTests:XCTestCase {
-    func testOpensOnceThenObeysTheUser() {
-        var groups=OpenGroups()
-        groups.show(current:["now"],earlier:["old","worked"],unfinished:["worked"])
-        XCTAssertEqual(groups.open,["now","worked"])
-        groups.toggle("worked")
-        groups.toggle("now")
-        // The lists are drawn again and again while something is unfinished.
-        for _ in 0..<3 {groups.show(current:["now"],earlier:["old","worked"],unfinished:["worked"])}
-        XCTAssertTrue(groups.open.isEmpty)
-        groups.toggle("old")
-        groups.show(current:["now"],earlier:["old","worked"],unfinished:["worked"])
-        XCTAssertEqual(groups.open,["old"])
-    }
-    func testANewTransferTakesThePlaceOfTheLast() {
-        var groups=OpenGroups()
-        groups.show(current:["a"],earlier:[],unfinished:[])
-        groups.show(current:["b"],earlier:["a"],unfinished:[])
-        XCTAssertEqual(groups.open,["b"])
-        groups.toggle("a")
-        groups.show(current:["b"],earlier:["a"],unfinished:[])
-        XCTAssertEqual(groups.open,["a","b"])
-        // Edits that were not sent stay in sight.
-        groups.show(current:["c"],earlier:["b","a"],unfinished:["b"])
-        XCTAssertEqual(groups.open,["a","b","c"])
-        groups.unfold("d")
-        groups.show(current:["c"],earlier:["d"],unfinished:[])
-        XCTAssertTrue(groups.open.contains("d"))
-    }
-}

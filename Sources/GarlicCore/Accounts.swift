@@ -79,7 +79,7 @@ public struct AccountBook: Codable, Equatable, Sendable {
 
 /// A user in the PS5's own list. Depending on the system version, their numbers
 /// are written as decimal numbers, with or without a minus, or as text.
-public struct PS5User: Sendable, Equatable {
+public struct PS5User: Codable, Sendable, Equatable {
     /// Eight digits, as in the folder names of the PS5.
     public let id: String
     public let name: String

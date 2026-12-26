@@ -118,6 +118,17 @@ extension Model {
     }
 }
 
+/// The files a save can be exported as.
+struct ExportLines:View {
+    @ObservedObject var model:Model
+    let entry:SaveEntry
+    let actions:PadActions
+    var body:some View {
+        if entry.original != nil {Button("PS5 Original") {model.export(entry,.original)}}
+        if entry.editable != nil {Button("Decrypted Files") {model.export(entry,.decrypted)}.disabled(model.busy || model.shelving)}
+        if entry.result != nil || entry.editable != nil {Button("Encrypted Save") {actions.exportEncrypted(entry)}.disabled(model.busy)}
+    }
+}
 /// Everything that can be done with one save. Sending is not here: the PS5 takes
 /// the saves of a game together, so that is done with the game or a whole copy of it.
 struct SaveMenu:View {
@@ -125,26 +136,12 @@ struct SaveMenu:View {
     let entry:SaveEntry
     let work:EntryWork?
     let actions:PadActions
-    @ViewBuilder private var export:some View {
-        if entry.copies.count==1 {MenuLine("Export",symbol:"square.and.arrow.up") {model.export(entry,entry.newest.kind)}.disabled(model.busy)}
-        else {
-            Menu {
-                if entry.original != nil {Button("PS5 Original") {model.export(entry,.original)}}
-                if entry.editable != nil {Button("Decrypted Files") {model.export(entry,.decrypted)}.disabled(model.busy || model.shelving)}
-                if entry.result != nil {Button("Encrypted Save") {model.export(entry,.encrypted)}}
-            } label:{Label("Export",systemImage:"square.and.arrow.up")}.tint(.primary)
-        }
-    }
-    private var rename:some View {MenuLine("Rename",symbol:"pencil") {model.ask(.rename,for:entry.newest)}}
-    @ViewBuilder private var delete:some View {
-        MenuLine("Delete",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:entry))}.disabled(!model.canDelete([entry]))
-    }
+    /// Beside the buttons that do the rest.
+    var beside=false
     @ViewBuilder private func working(_ work:EntryWork)->some View {
         let waits=model.waitingForPS5.contains(work.operation)
-        if work.running {
-            MenuLine("Show Progress",symbol:"list.bullet.rectangle",action:actions.showWork)
-            MenuLine("Pause",symbol:"pause") {model.pause()}
-        } else {
+        if work.running {MenuLine("Show Progress",symbol:"list.bullet.rectangle",action:actions.showWork)}
+        else {
             MenuLine(model.restingWork?.paused == true ? "Resume" : "Start",waits ? Text("Starts when your PS5 is done") : nil,symbol:"play") {model.start(work.operation)}
                 .disabled(waits || model.busy || !model.signedIn)
         }
@@ -154,36 +151,34 @@ struct SaveMenu:View {
             }.disabled(!model.canTakeOut(job))
         }
     }
-    @ViewBuilder private var steps:some View {
-        if entry.step == .decrypt {
+    @ViewBuilder private var first:some View {
+        if let copy=entry.editable {MenuLine("Show in Files",symbol:"folder") {model.showInFiles([copy.id])}}
+        else if !beside,entry.step == .decrypt {
             MenuLine("Decrypt",symbol:"lock.open") {if let id=entry.original?.id {model.decrypt([id])}}.disabled(entry.original?.blocked != nil || !model.canDecrypt)
-        }
-        if let copy=entry.editable {
-            MenuLine("Show in Files",symbol:"folder") {model.showInFiles([copy.id])}
-            MenuLine("Encrypt",Text("Uploading does this by itself"),symbol:"lock") {actions.encryptOnly([copy.id])}.disabled(!model.canDecrypt)
         }
     }
     var body:some View {
-        if let work {
-            Section {working(work)}
-            Section {rename}
-            Section {delete}
-        } else {
-            Section {steps}
+        if let work {working(work)}
+        else {
+            Section {first}
             Section {
-                export
-                rename
-                if entry.editable != nil {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(entry)}}
+                if !beside {
+                    if entry.copies.count==1,entry.editable==nil {MenuLine("Export",symbol:"square.and.arrow.up") {model.export(entry,entry.newest.kind)}.disabled(model.busy)}
+                    else {Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{Label("Export",systemImage:"square.and.arrow.up")}.tint(.primary)}
+                    if entry.editable != nil {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(entry)}}
+                }
                 if let source=entry.result ?? entry.original {
                     MenuLine("Re-sign",symbol:"person") {actions.library.resign([source.id])}.disabled(model.busy)
                 }
-                MenuLine("Details",symbol:"info.circle") {actions.details(entry)}
+                MenuLine("Details",Text("Name, account and more"),symbol:"info.circle") {actions.details(entry)}
             }
-            Section {delete}
+            Section {
+                MenuLine("Delete",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:entry))}.disabled(!model.canDelete([entry]))
+            }
         }
     }
 }
-/// What can be done with one file inside a decrypted save.
+/// What can be done with one file inside a decrypted save. Tapping it opens the editor.
 struct FileMenu:View {
     @ObservedObject var model:Model
     let file:SaveFile
@@ -195,12 +190,11 @@ struct FileMenu:View {
             MenuLine("Put Back",symbol:"arrow.uturn.backward") {model.undoFile(file.path,of:copy)}.disabled(blocked)
         } else {
             Section {
-                MenuLine("Edit",Text("Search for a value and change it"),symbol:"pencil") {actions.edit(copy,file)}
-                MenuLine("Replace",Text("Pick another file. The name stays."),symbol:"arrow.left.arrow.right") {actions.replace(copy,file)}.disabled(blocked)
+                MenuLine("Show in Files",symbol:"folder") {model.showInFiles([copy])}
+                MenuLine("Export",symbol:"square.and.arrow.up") {model.exportFile(file.path,of:copy)}
             }
             Section {
-                MenuLine("Export",symbol:"square.and.arrow.up") {model.exportFile(file.path,of:copy)}
-                MenuLine("Show in Files",symbol:"folder") {model.showInFiles([copy])}
+                MenuLine("Replace",Text("Pick another file. The name stays."),symbol:"arrow.left.arrow.right") {actions.replace(copy,file)}.disabled(blocked)
                 if file.state != .same {MenuLine("Undo Changes",symbol:"arrow.uturn.backward") {model.undoFile(file.path,of:copy)}.disabled(blocked)}
             }
             Section {
@@ -209,73 +203,27 @@ struct FileMenu:View {
         }
     }
 }
-/// How many saves something is about.
-private func saves(_ count:Int,_ one:LocalizedStringKey,_ many:LocalizedStringKey)->Text {count==1 ? Text(one) : Text(many)}
-private struct OpenAndLock:View {
-    @ObservedObject var model:Model
-    let entries:[SaveEntry]
-    let actions:PadActions
-    var body:some View {
-        let locked=Set(entries.filter{$0.step == .decrypt}.compactMap(\.original).filter{$0.blocked==nil}.map(\.id))
-        let open=Set(entries.compactMap{$0.editable?.id})
-        if !locked.isEmpty {
-            MenuLine("Decrypt All",saves(locked.count,"1 downloaded save","\(locked.count) downloaded saves"),symbol:"lock.open") {model.decrypt(locked)}.disabled(!model.canDecrypt)
-        }
-        if !open.isEmpty {
-            MenuLine("Encrypt All",saves(open.count,"1 decrypted save","\(open.count) decrypted saves"),symbol:"lock") {actions.encryptOnly(open)}.disabled(!model.canDecrypt)
-        }
-    }
-}
-/// What can be done with the saves that came here together.
-struct VersionMenu:View {
-    @ObservedObject var model:Model
-    let version:GameVersion
-    let actions:PadActions
-    var body:some View {
-        let entries=version.entries,count=entries.count
-        let originals=Set(entries.compactMap{$0.original?.id}),copies=Set(entries.compactMap{$0.editable?.id})
-        Section {
-            MenuLine("Upload to PS5",count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(version))}.disabled(model.working)
-            OpenAndLock(model:model,entries:entries,actions:actions)
-        }
-        Section {
-            if !copies.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(copies)}}
-            if !originals.isEmpty {MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:entries[0].game)}}
-            else if !copies.isEmpty {MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportDecrypted(Array(copies),name:entries[0].game)}.disabled(model.busy || model.shelving)}
-        }
-        Section {
-            MenuLine("Delete",count==1 ? nil : Text("All \(count) saves of this copy"),symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:version))}.disabled(!model.canDelete(entries))
-        }
-    }
-}
 /// What can be done with all saves of a game at once. Earlier copies are left alone.
 struct GameMenu:View {
     @ObservedObject var model:Model
     let game:GameEntries
     let actions:PadActions
-    var select:(()->Void)?
     /// Not where the button for it is right beside the menu.
     var upload=true
-    /// The folders in the Files app, those of earlier copies too.
-    private var folders:Set<UUID> {Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id))}
-    @ViewBuilder private var steps:some View {
-        let count=game.entries.count
-        if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(game.id))}.disabled(model.working)}
-        OpenAndLock(model:model,entries:game.tops,actions:actions)
-    }
-    @ViewBuilder private var more:some View {
-        let folders=folders,originals=Set(game.tops.compactMap{$0.original?.id})
-        MenuLine("Get Latest from PS5",symbol:"arrow.down.to.line",action:actions.library.download).disabled(!model.canDownload)
-        if let select {MenuLine("Select Saves",symbol:"checkmark.circle",action:select)}
-        if !folders.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(folders)}}
-        MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:game.name)}.disabled(originals.isEmpty)
-        RefreshCoversButton(model:model)
-    }
     var body:some View {
-        Section {steps}
-        Section {more}
+        let count=game.entries.count,older=game.older,current=game.tops.count
+        let locked=Set(game.tops.filter{$0.step == .decrypt}.compactMap(\.original).filter{$0.blocked==nil}.map(\.id))
+        // The folders in the Files app, those of earlier copies too.
+        let folders=Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id)),originals=Set(game.tops.compactMap{$0.original?.id})
         Section {
-            let older=game.older,current=game.tops.count
+            if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(game.id))}.disabled(model.working)}
+            if !locked.isEmpty {MenuLine("Decrypt All",locked.count==1 ? Text("1 save") : Text("\(locked.count) saves"),symbol:"lock.open") {model.decrypt(locked)}.disabled(!model.canDecrypt)}
+        }
+        Section {
+            if !folders.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(folders)}}
+            MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:game.name)}.disabled(originals.isEmpty)
+        }
+        Section {
             if !older.isEmpty {
                 MenuLine("Delete Earlier Copies",current==1 ? Text("Your current save stays") : Text("Your \(current) current saves stay"),symbol:"trash",role:.destructive) {
                     actions.ask(model.question(deleting:older,named:"Earlier Copies"))
@@ -292,6 +240,12 @@ struct SaveFacts:View {
     let entry:SaveEntry
     let look:PadLook
     let close:()->Void
+    @State private var name=""
+    private func keep() {
+        let text=name.trimmingCharacters(in:.whitespacesAndNewlines),own=model.library.gameName(entry.id) ?? ""
+        // Its own name needs no other.
+        if text != (model.library.label(entry.id) ?? own) {model.library.setLabel(text==own ? "" : text,for:entry.id)}
+    }
     private func fact(_ name:LocalizedStringKey,_ value:String)->some View {
         HStack {
             Text(name).foregroundStyle(.secondary);Spacer(minLength:12);Text(verbatim:value).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -307,7 +261,12 @@ struct SaveFacts:View {
             WindowTitle(title:"Details",close:close) {EmptyView()}
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
-                    Text(verbatim:entry.title).font(.body.weight(.medium)).padding(.bottom,10)
+                    Text("Name").font(.footnote.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    HStack(spacing:10) {
+                        TextField("Name",text:$name).font(.body.weight(.medium)).autocorrectionDisabled().submitLabel(.done).onSubmit(keep)
+                        Image(systemName:"pencil").font(.system(size:15)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    }.padding(.horizontal,16).frame(minHeight:48).background(RoundedRectangle(cornerRadius:14).fill(look.soft)).padding(.top,8)
+                    Text("Only changes the name in this app. The save itself is not touched.").font(.footnote).foregroundStyle(.secondary).padding(.top,8).padding(.bottom,10)
                     fact("Game",entry.game)
                     if entry.gameID != "imported" {fact("Game ID",entry.gameID)}
                     if let own=GameRegions.shared.owner(of:entry.gameID) {fact("Your Version",own)}
@@ -320,5 +279,6 @@ struct SaveFacts:View {
                 }.padding(.horizontal,26).padding(.bottom,26)
             }
         }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide:false))
+        .onAppear {name=entry.title}.onDisappear(perform:keep)
     }
 }

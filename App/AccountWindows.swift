@@ -119,6 +119,7 @@ struct AccountDraft: Identifiable {
     @State private var accountID = ""
     @State private var problem: String?
     @State private var finding = false
+    @State private var deleting = false
 
     private var title: LocalizedStringKey {
         if finding { return "Find an Account ID" }
@@ -149,6 +150,14 @@ struct AccountDraft: Identifiable {
                     AccountIDField(text: $accountID, look: look)
                     PillButton(title: "How Do I Find It?", look: look, style: .plain) { finding = true }.padding(.horizontal, 4)
                     if let words = problem ?? model.accountsProblem { WindowNote(text: Text(verbatim: words), look: look) }
+                    if let id = draft.id {
+                        HStack(spacing: 10) {
+                            if model.accounts.defaultID == id { Text("This is your default account.").font(.subheadline).foregroundStyle(.secondary) }
+                            else { PillButton(title: "Make Default", look: look) { model.setDefaultAccount(id) } }
+                            Spacer(minLength: 0)
+                            Button("Delete", role: .destructive) { deleting = true }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        }.disabled(!model.canSaveAccounts).padding(.top, 14)
+                    }
                 }.padding(.horizontal, 26).padding(.vertical, 8)
             }
             WindowButton(title: "Save", detail: model.canSaveAccounts || model.accountsProblem != nil ? nil : "You can save it when the work is done.", look: look) { save() }
@@ -178,6 +187,10 @@ struct AccountDraft: Identifiable {
             name = draft.name
             accountID = draft.accountID
         }
+        .alert("Delete This Account?", isPresented: $deleting) {
+            Button("Delete", role: .destructive) { if let id = draft.id { model.removeAccount(id) }; dismiss() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It is only taken off this list. Your saves stay as they are.") }
     }
 }
 
@@ -282,7 +295,7 @@ struct AccountDraft: Identifiable {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if unchanged {
-                        Text("For a save somebody already encrypted for you. The app sends it as it is and can't look inside. To open or change it, use Import from Files instead.")
+                        Text("The app sends it as it is and can't look inside.")
                             .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
                     }
                     WindowLabel(unchanged ? "Which account is it encrypted for?" : "Who are the saves for?")
@@ -291,7 +304,7 @@ struct AccountDraft: Identifiable {
                     if let error = model.accountsProblem { WindowNote(text: Text(verbatim: error), look: look) }
                 }.padding(.horizontal, 26).padding(.vertical, 8)
             }
-            WindowButton(title: "Choose Files", detail: unchanged ? "It only loads if it really belongs to this account." : "The saves will only load on this account.", look: look) {
+            WindowButton(title: unchanged ? "Add" : "Choose Files", detail: unchanged ? "It only loads if it really belongs to this account." : "The saves will only load on this account.", look: look) {
                 choose()
                 dismiss()
             }.disabled(!ready)

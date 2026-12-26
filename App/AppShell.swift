@@ -28,9 +28,9 @@ private enum AppWindow: Identifiable {
     case get, send, region, work, setup
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
-    case resignFiles, encryptedFiles
+    case resignFiles, encryptedFiles(ImportQuestion)
     case facts(SaveEntry), backups(SaveEntry)
-    case pickFiles, pickToResign(String), pickEncrypted(String)
+    case pickFiles, pickToResign(String)
     case replace(UUID, SaveFile)
 
     var id: String {
@@ -47,7 +47,6 @@ private enum AppWindow: Identifiable {
         case .backups(let entry): return "backups" + entry.id.uuidString
         case .pickFiles: return "pick"
         case .pickToResign: return "pick to resign"
-        case .pickEncrypted: return "pick encrypted"
         case .replace(let copy, let file): return copy.uuidString + file.path
         }
     }
@@ -84,7 +83,7 @@ private enum AppWindow: Identifiable {
 
     /// Something else is in front that the next window has to wait for.
     private var covered: Bool {
-        window != nil || dashboard || editing != nil || question != nil || library.request != nil || model.saveExport != nil || model.fileNotice != nil
+        window != nil || dashboard || editing != nil || question != nil || model.importQuestion != nil || model.saveExport != nil || model.fileNotice != nil
     }
     private func open(_ next: AppWindow) {
         guard covered else { window = next; return }
@@ -136,6 +135,8 @@ private enum AppWindow: Identifiable {
     /// The upload window was hidden while its saves were being encrypted.
     @State private var comeBack = false
     @State private var choice = SendChoice()
+    /// Export the encrypted save as soon as it is ready.
+    @State private var exportAfter = false
 
     /// Encrypts for the account each save came from.
     private func encryptForOwners(_ ids: Set<UUID>) {
@@ -147,6 +148,7 @@ private enum AppWindow: Identifiable {
         jobs = accounts.sorted { $0.key < $1.key }.map { (saves: $0.value, account: $0.key) }
         uploadReady = []
         uploadAfter = false
+        exportAfter = false
         // Without a known account, ask who the save is for.
         if unknown.isEmpty { runNext() } else { open(.account(HandoffDraft(operation: .encrypt, scopedIDs: unknown, continuing: true))) }
     }
@@ -155,6 +157,7 @@ private enum AppWindow: Identifiable {
         uploadAfter = false
         uploadReady = []
         comeBack = false
+        exportAfter = false
     }
     private func runNext() {
         guard !model.busy else { return }
@@ -185,10 +188,12 @@ private enum AppWindow: Identifiable {
         guard model.line.pending(.encrypt).isEmpty else { jobs = []; return }
         runNext()
     }
-    /// The page stays where it is.
-    private func encryptOnly(_ ids: Set<UUID>) {
-        guard ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) else { return open(.account(HandoffDraft(operation: .encrypt, scopedIDs: ids))) }
-        encryptForOwners(ids)
+    /// The page stays where it is, and the save is encrypted first when it has to be.
+    private func exportEncrypted(_ entry: SaveEntry) {
+        if let ready = entry.result, entry.step != .encrypt { return model.exportResult(ready.id) }
+        guard let copy = entry.editable, model.canDecrypt else { return }
+        if model.originalAccount(of: [copy.id]) != nil { encryptForOwners([copy.id]) } else { forget(); open(.account(HandoffDraft(operation: .encrypt, scopedIDs: [copy.id]))) }
+        exportAfter = true
     }
 
     // MARK: Uploading
@@ -241,8 +246,8 @@ private enum AppWindow: Identifiable {
                        model.swap(slots, title: title, game: game, backup: backup)
                        page = .game(game)
                    }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
-                   pickFiles: { open(.pickFiles) }, pickEncrypted: { open(.encryptedFiles) },
-                   send: { send($0) }, encryptOnly: { encryptOnly($0) },
+                   pickFiles: { open(.pickFiles) },
+                   send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
                    edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
@@ -277,19 +282,18 @@ private enum AppWindow: Identifiable {
             }
         case .resignFiles:
             ImportAccountWindow(model: model, look: look, title: "Re-sign a Save") { if let target = try? model.targetAccount() { open(.pickToResign(target)) } }
-        case .encryptedFiles:
-            ImportAccountWindow(model: model, look: look, title: "Add an Encrypted Save", unchanged: true) { if let target = try? model.targetAccount() { open(.pickEncrypted(target)) } }
+        case .encryptedFiles(let question):
+            ImportAccountWindow(model: model, look: look, title: "Keep It Encrypted", unchanged: true) {
+                guard let target = try? model.targetAccount() else { return }
+                forget()
+                // They are here to be sent, so the upload window comes next.
+                model.add(question, .asTheyAre(target)) { ids in uploadReady = ids; uploadAfter = true }
+            }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
         case .backups(let entry):
             if let copy = entry.editable { BackupsWindow(model: model, copy: copy.id, title: entry.title, fromConsole: entry.original != nil, look: look) { self.window = nil } }
         case .pickFiles: picker { model.importPicked($0) }
         case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
-        case .pickEncrypted(let target):
-            picker { files in
-                forget()
-                // They are here to be sent, so the upload window comes next.
-                model.addFiles(files, .asTheyAre(target)) { ids in uploadReady = ids; uploadAfter = true }
-            }
         case .replace(let copy, let file): picker { if let url = $0.first { model.replaceFile(file.path, of: copy, with: url) } }
         }
     }
@@ -301,11 +305,15 @@ private enum AppWindow: Identifiable {
 
     private var pages: some View {
         PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }) { content($0) }
-            .modifier(SaveToolWindows(model: model, library: library, active: true))
             .overlay { if let question { DeleteQuestionWindow(question: question, look: look) { self.question = nil } } }
             .sheet(item: $model.saveExport, onDismiss: { SaveExportFiles.removeOld() }) { request in
                 ShareWindow(file: request.file) { done in model.finishExport(request, done: done) }.presentationDetents([.medium, .large]).ignoresSafeArea()
             }
+            .alert(model.importQuestion?.files.count == 1 ? "This Save Is Encrypted" : "These Saves Are Encrypted", isPresented: Binding(get: { model.importQuestion != nil }, set: { if !$0 { model.importQuestion = nil } }), presenting: model.importQuestion) { question in
+                Button("Decrypt") { model.add(question, .decrypt) }
+                Button("Keep Encrypted") { open(.encryptedFiles(question)) }
+                Button("Cancel", role: .cancel) { model.drop(question) }
+            } message: { _ in Text("Decrypt to open and edit it. Keep it encrypted if somebody already made it for your account, to send it as it is.") }
             .fullScreenCover(item: $editing, onDismiss: closed) { request in SaveEditorPage(model: model, request: request, look: look) { editing = nil } }
             .alert(Text(verbatim: model.fileNotice?.title ?? ""), isPresented: Binding(get: { model.fileNotice != nil }, set: { if !$0 { model.fileNotice = nil } }), presenting: model.fileNotice) { _ in
                 Button("OK", role: .cancel) {}
@@ -316,7 +324,11 @@ private enum AppWindow: Identifiable {
         AnyView(pages)
             .background { Color.clear.sheet(item: $window, onDismiss: closed) { window in view(of: window).tint(look.accent) } }
             .tint(look.accent)
-            .onChange(of: model.finishedWork) { _, work in if uploadAfter, let work, work.operation == .encrypt { uploadReady.formUnion(work.saves) } }
+            .onChange(of: model.finishedWork) { _, work in
+                guard let work, work.operation == .encrypt else { return }
+                if uploadAfter { uploadReady.formUnion(work.saves) }
+                if exportAfter, let ready = work.saves.first { exportAfter = false; model.exportResult(ready) }
+            }
             .onChange(of: model.busy) { _, busy in if !busy { workEnded() } }
             .onChange(of: covered) { _, covered in if !covered, nextWindow != nil { openWaiting() } }
             .onChange(of: model.transferKind) { _, kind in if let kind { lastKind = kind } }

@@ -43,15 +43,12 @@ struct StoredPart:Identifiable,Equatable,Sendable {
     let kind:Kind
     let bytes:Int64
 }
-struct SaveToolRequest:Identifiable,Equatable {
-    enum Tool {case rename,changes}
+/// Encrypted saves from outside, waiting to hear what to do with them.
+struct ImportQuestion:Identifiable {
     let id=UUID()
-    let tool:Tool
-    let save:UUID
-    let root:UUID
-    let title:String
+    let files:[URL]
+    let folder:URL
 }
-
 /// Facts about saves that are not part of the queue: labels, names, edits and sizes.
 @MainActor final class SaveLibraryStore:ObservableObject {
     private struct Stored:Codable {
@@ -94,20 +91,15 @@ struct SaveToolRequest:Identifiable,Equatable {
     var opened=Set<UUID>()
     /// Saves without a folder in the Files app, so nothing can be listed.
     @Published private(set) var missing=Set<UUID>()
-    /// Which transfers are open in the lists. Kept here, so it stays the same on every page.
-    @Published var groups=OpenGroups()
-    /// The same for the games in the list.
-    @Published var closedGames=Set<String>()
     /// Where the page with all games was left, to go back to the same place.
     var place:GamesPlace?
-    /// The save that was tapped in the list. The page of its game shows it.
-    var wanted:UUID?
+    /// The save that was looked at last, by game. Its page shows it again.
+    var chosen:[String:UUID]=[:]
     @Published private(set) var parts:[StoredPart]=[]
     /// The picture some games keep inside their saves, by game.
     @Published private(set) var pictures:[String:URL]=[:]
     @Published private(set) var storage:[GameStorage]=[]
     @Published private(set) var measuring=false
-    @Published var request:SaveToolRequest?
     private var file:URL?
     private var refreshTask:Task<Void,Never>?
     private var measureTask:Task<Void,Never>?
@@ -122,10 +114,10 @@ struct SaveToolRequest:Identifiable,Equatable {
         guard let file,let data=try? JSONEncoder().encode(stored) else{return}
         try? data.write(to:file,options:.atomic)
     }
-    func show(_ current:[String],_ earlier:[String],_ unfinished:Set<String>) {
-        var next=groups
-        next.show(current:current,earlier:earlier,unfinished:unfinished)
-        if next != groups {groups=next}
+    /// The files of a save that people know, those of the PS5 left out, or only what a search finds.
+    func found(_ words:String,in copy:UUID)->[SaveFile] {
+        let own=(files[copy] ?? []).filter{!$0.system}
+        return words.trimmingCharacters(in:.whitespaces).isEmpty ? own : own.filter{WordSearch.finds(words,in:[$0.name])}
     }
     func label(_ root:UUID)->String? {stored.labels[root]}
     func gameName(_ root:UUID)->String? {stored.names[root]}
@@ -532,13 +524,20 @@ extension Model {
             if op != .decrypt && standard==nil {
                 stop("Save an account first","Add your PSN account in Settings, then drop the save again.");return
             }
-            addFiles(files,op == .decrypt ? .decrypt : op == .encrypt ? .encrypt(standard ?? "") : .resign(standard ?? ""))
-            // The import reads the copies while it runs.
-            while busy {try? await Task.sleep(nanoseconds:500_000_000)}
-            try? FileManager.default.removeItem(at:folder)
+            let question=ImportQuestion(files:files,folder:folder)
+            // Only the person knows whether an encrypted save is meant to stay like that.
+            if wanted==nil,op == .decrypt {importQuestion=question;return}
+            add(question,op == .decrypt ? .decrypt : op == .encrypt ? .encrypt(standard ?? "") : .resign(standard ?? ""))
         }
     }
-    func ask(_ tool:SaveToolRequest.Tool,for save:LibrarySave) {
-        library.request=SaveToolRequest(tool:tool,save:save.id,root:save.root,title:title(of:save))
+    /// The answer to an import question.
+    func add(_ question:ImportQuestion,_ adding:Adding,then:@escaping @MainActor (Set<UUID>)->Void={_ in}) {
+        Task {
+            addFiles(question.files,adding,then:then)
+            // The import reads the copies while it runs.
+            while busy {try? await Task.sleep(nanoseconds:500_000_000)}
+            drop(question)
+        }
     }
+    func drop(_ question:ImportQuestion) {try? FileManager.default.removeItem(at:question.folder)}
 }

@@ -30,11 +30,10 @@ struct PadActions {
     let showWork:()->Void
     /// Pick saves in the Files app. The app finds out what they are.
     let pickFiles:()->Void
-    /// Pick saves that are encrypted already and go to the PS5 as they are.
-    let pickEncrypted:()->Void
     /// Send the saves of these games to the PS5. The window asks which copy when there are several.
     let send:(SendChoice)->Void
-    let encryptOnly:(Set<UUID>)->Void
+    /// The encrypted file of a save, for somewhere else. It is made first when there is none, or an old one.
+    let exportEncrypted:(SaveEntry)->Void
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
     let details:(SaveEntry)->Void
@@ -69,7 +68,8 @@ struct ListHint:View {
 
 /// A rounded button. The filled one is the step the page is about.
 struct PillButton:View {
-    enum Style {case filled,soft,outline,plain}
+    /// The strong one is for a second step beside the filled one.
+    enum Style {case filled,strong,soft,outline,plain}
     let title:LocalizedStringKey
     let look:PadLook
     var style:Style = .soft
@@ -77,10 +77,14 @@ struct PillButton:View {
     var wide=false
     let action:()->Void
     @Environment(\.isEnabled) private var enabled
-    private var ink:Color {style == .filled && enabled ? look.onButton : (enabled ? .primary : .secondary)}
+    private var ink:Color {
+        guard enabled else{return .secondary}
+        return style == .filled ? look.onButton : style == .strong ? look.ground : .primary
+    }
     @ViewBuilder private var shape:some View {
         switch style {
         case .filled:Capsule().fill(enabled ? look.button : look.soft)
+        case .strong:Capsule().fill(enabled ? Color.primary : look.soft)
         case .soft:Capsule().fill(look.soft)
         case .outline:Capsule().strokeBorder(Color.primary.opacity(enabled ? 0.3 : 0.12),lineWidth:1.5)
         case .plain:Color.clear
@@ -88,7 +92,7 @@ struct PillButton:View {
     }
     var body:some View {
         Button(action:action) {
-            Text(title).font(.system(.subheadline, weight: style == .filled ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(ink)
+            Text(title).font(.system(.subheadline, weight: style == .filled || style == .strong ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(ink)
                 .padding(.horizontal,style == .plain ? 0 : 18).frame(maxWidth:wide ? .infinity : nil,minHeight:height)
                 .background {shape}.contentShape(Capsule())
         }.buttonStyle(.plain).hoverEffect(.highlight)

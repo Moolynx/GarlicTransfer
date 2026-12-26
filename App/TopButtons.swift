@@ -27,7 +27,6 @@ struct TopButtons<Lines: View>: View {
         Menu {
             MenuLine("Import from PS5", Text("Pick games and copy their saves here"), symbol: "gamecontroller", action: actions.library.download).disabled(!model.canDownload)
             MenuLine("Import from Files", Text("Add a save already on this \(Here.device)"), symbol: "folder", action: actions.pickFiles).disabled(model.busy)
-            MenuLine("Add an Encrypted Save", Text("From Files, to send as it is"), symbol: "lock", action: actions.pickEncrypted).disabled(model.busy)
         } label: { label("Get Saves", "arrow.down.to.line") }.fixedSize()
     }
     private var swap: some View {

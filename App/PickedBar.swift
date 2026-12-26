@@ -67,7 +67,7 @@ struct PickedBar:View {
         return here ? saves : (picks.count==1 ? "1 game, " : "\(picks.count) games, ")+saves
     }
     private func detail(_ picks:[Pick],_ locked:Set<UUID>)->String {
-        guard !entries.isEmpty else{return here ? "Tick the saves you want." : "Tick the games or saves you want."}
+        guard !entries.isEmpty else{return here ? "Tick the saves you want." : "Tick the games you want."}
         if let obstacle=uploads(locked) ? uploadObstacle(picks) : decryptObstacle {return obstacle}
         let size=model.size(entries.reduce(Int64(0)){$0+$1.bytes}),edited=entries.filter{$0.step == .encrypt}.count
         let words:String
@@ -99,20 +99,21 @@ struct PickedBar:View {
                 .disabled(copies.isEmpty || model.busy || model.shelving)
         } label:{mark("Export","square.and.arrow.up")}.foregroundStyle(Color.primary)
     }
+    private func decrypts(_ locked:Set<UUID>)->LocalizedStringKey {locked.count==1 ? "Decrypt 1 Save" : "Decrypt \(locked.count) Saves"}
     @ViewBuilder private func tools(_ picks:[Pick],_ locked:Set<UUID>)->some View {
         if !entries.isEmpty {
             tool("Delete","trash",off:!model.canDelete(entries)) {actions.ask(model.question(deleting:entries,named:entries.count==1 ? "1 save" : "\(entries.count) saves"))}
             export
             // The other thing that could be done with them.
             if !uploads(locked) {tool("Upload","arrow.up.to.line",off:uploadObstacle(picks) != nil) {upload(picks)}}
-            else if !locked.isEmpty {tool("Decrypt","lock.open",off:decryptObstacle != nil) {model.decrypt(locked);done()}}
+            else if !locked.isEmpty {tool(decrypts(locked),"lock.open",off:decryptObstacle != nil) {model.decrypt(locked);done()}}
         }
     }
     @ViewBuilder private func next(_ picks:[Pick],_ locked:Set<UUID>)->some View {
         if uploads(locked) {
             PillButton(title:"Upload to PS5",look:look,style:.filled,wide:narrow) {upload(picks)}.disabled(entries.isEmpty || uploadObstacle(picks) != nil)
         } else {
-            PillButton(title:locked.count==1 ? "Decrypt 1 Save" : "Decrypt \(locked.count) Saves",look:look,style:.filled,wide:narrow) {model.decrypt(locked);done()}.disabled(decryptObstacle != nil)
+            PillButton(title:decrypts(locked),look:look,style:.filled,wide:narrow) {model.decrypt(locked);done()}.disabled(decryptObstacle != nil)
         }
     }
     var body:some View {

@@ -57,13 +57,3 @@ public enum SaveOrder: String, CaseIterable, Sendable {
         return turned ? list.reversed() : list
     }
 }
-
-extension SaveFiles {
-    /// What an opened save shows at first: whatever was changed, and the first few others. Nothing is
-    /// left out when it would only be a few.
-    public static func short(_ sorted: [SaveFile], others: Int = 3) -> [SaveFile] {
-        let same = sorted.filter { $0.state == .same }
-        guard same.count > others + 2 else { return sorted }
-        return sorted.filter { $0.state != .same } + same.prefix(others)
-    }
-}

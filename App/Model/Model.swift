@@ -19,6 +19,7 @@ import GarlicCore
     var stagingFolder: URL { home.appendingPathComponent("Staging", isDirectory: true) }
     var lineFile: URL { home.appendingPathComponent("work.json") }
     var accountsFile: URL { home.appendingPathComponent("accounts.json") }
+    var usersFile: URL { home.appendingPathComponent("ps5-users.json") }
     var logFile: URL { home.appendingPathComponent("log.json") }
     /// What people see in the Files app.
     let shelves: SaveShelves
@@ -94,7 +95,10 @@ import GarlicCore
     @Published var getWantsPower = false
     @Published var getGames: [GetGame] = []
     @Published var downloadEntries: [PS5Game] = []
-    @Published var downloadProfiles: [PS5User] = []
+    /// The users of the PS5, as of the last time it was connected.
+    @Published var consoleUsers: [PS5User] = []
+    /// Encrypted saves were picked or dropped.
+    @Published var importQuestion: ImportQuestion?
     /// Everything that arrived since the last start.
     @Published var sessionDownloads: Set<UUID> = []
     @Published var transferHardware: UInt32 = 3
@@ -192,6 +196,7 @@ import GarlicCore
         logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
         openLine()
         openAccounts()
+        openUsers()
         downloads = PS5Transfers.downloads(in: downloadsFolder)
         library.load(from: home)
         typedAddress = UserDefaults.standard.string(forKey: LastPS5.address) ?? ""

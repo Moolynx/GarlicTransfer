@@ -305,7 +305,6 @@ struct TransferBarText {
         dismissTransfer()
         sessionDownloads = []
         downloadEntries = []
-        downloadProfiles = []
         chosenGames = nil
         finishGetting = nil
         getStep = 0
@@ -350,7 +349,7 @@ struct TransferBarText {
         knownGames[host] = Array(Set(entries.map(\.game))).sorted()
         await learnOwners(host)
         downloadEntries = entries
-        downloadProfiles = users
+        remember(users)
         chosenGames = nil
         transferCounter.end()
         getStep = 3

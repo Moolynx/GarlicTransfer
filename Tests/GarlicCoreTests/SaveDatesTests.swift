@@ -73,13 +73,6 @@ final class SaveDatesTests: XCTestCase {
         XCTAssertEqual(SaveOrder.saved.sorted(files.map { file($0.path, 1, nil) }).map(\.path), ["autosave11", "autosave10", "autosave9", "autosave2"])
     }
 
-    func testAnOpenedSaveShowsAFew() {
-        let files = (0..<360).reversed().map { SaveFile(path: "autosave\($0)", bytes: 1, state: [300, 12].contains($0) ? .changed : .same, system: false) }
-        XCTAssertEqual(SaveFiles.short(files).map(\.path), ["autosave300", "autosave12", "autosave359", "autosave358", "autosave357"])
-        XCTAssertEqual(SaveFiles.short(Array(files.prefix(5))).count, 5)
-        XCTAssertEqual(SaveFiles.short(Array(files.prefix(6))).count, 3)
-    }
-
     func testPackingAgainKeepsTheDates() throws {
         for (name, bytes) in [("sce_sys/param.sfo", Data([1])), ("sce_sys/keystone", Data([2])), ("chives.json", Data("{}".utf8)), ("autosave1.whs", Data([3]))] {
             let place = folder.appendingPathComponent("save/" + name)

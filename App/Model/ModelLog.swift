@@ -44,7 +44,7 @@ extension Model {
 
     /// A text without keys, accounts and names.
     func hidingPeople(_ words: String) -> String {
-        let names = accounts.accounts.map(\.name) + located.map(\.name) + downloadProfiles.map(\.name) + [selectedConsole?.name, garlicAccount?.name, signIn?.name].compactMap { $0 }
+        let names = accounts.accounts.map(\.name) + located.map(\.name) + consoleUsers.map(\.name) + [selectedConsole?.name, garlicAccount?.name, signIn?.name].compactMap { $0 }
         return PrivacyText.withoutPeople(words, names: names, known: keys + accounts.accounts.map(\.accountID) + line.items.flatMap { [$0.account, $0.owner ?? ""] })
     }
 

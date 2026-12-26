@@ -300,7 +300,6 @@ private struct OutsideMark: View {
     @ObservedObject var model: Model
     let look: PadLook
     @State private var editing: AccountDraft?
-    @State private var deleting: PSNAccount?
 
     private func edit(_ saved: PSNAccount) {
         editing = AccountDraft(id: saved.id, name: saved.name, accountID: saved.accountID)
@@ -321,17 +320,14 @@ private struct OutsideMark: View {
     }
     private func row(_ saved: PSNAccount) -> some View {
         let standard = saved.id == model.accounts.defaultID
-        return HStack(spacing: 8) {
-            Button { edit(saved) } label: {
-                words(saved, standard: standard).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading).contentShape(Rectangle())
-            }.hoverEffect(.highlight)
-            Menu {
-                if !standard { Button("Make Default") { model.setDefaultAccount(saved.id) } }
-                Button("Change") { edit(saved) }
-                Button("Delete", role: .destructive) { deleting = saved }
-            } label: { DotsLabel() }.accessibilityLabel(Text("More"))
+        return Button { edit(saved) } label: {
+            HStack(spacing: 8) {
+                words(saved, standard: standard)
+                Spacer(minLength: 0)
+                SettingValue(value: "")
+            }.frame(maxWidth: .infinity, minHeight: 64, alignment: .leading).contentShape(Rectangle())
         }
-        .padding(.leading, 18).padding(.trailing, 6)
+        .hoverEffect(.highlight).padding(.horizontal, 18)
         .overlay(alignment: .bottom) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 18) }
     }
 
@@ -347,6 +343,7 @@ private struct OutsideMark: View {
             if let error = model.accountsProblem {
                 Text(verbatim: model.shown(error, privacy: privacyMode)).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4)
             }
+            if !model.consoleUsers.isEmpty { ConsoleUsers(model: model, look: look) }
             SettingCard(look: look) {
                 NavigationLink(value: SettingsPage.findAccountID) {
                     SettingRow(title: "Find an Account ID", look: look, first: true) { SettingValue(value: "") }
@@ -355,12 +352,43 @@ private struct OutsideMark: View {
         }
         .buttonStyle(.plain)
         .sheet(item: $editing) { draft in AccountEditorView(draft: draft, model: model, look: look) }
-        .alert("Delete This Account?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { saved in
-            Button("Delete", role: .destructive) { model.removeAccount(saved.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("It is only taken off this list. Your saves stay as they are.")
-        }
+    }
+}
+
+/// Who has saves on the PS5, with the ID each save needs to belong to them.
+private struct ConsoleUsers: View {
+    @AppStorage("privacyMode") private var privacyMode = false
+    @ObservedObject var model: Model
+    let look: PadLook
+    @State private var problem: String?
+
+    private func add(_ user: PS5User, _ id: String) {
+        do { try model.saveAccount(id: nil, name: String(user.name.prefix(80)), accountID: id) } catch { problem = error.localizedDescription }
+    }
+    private func row(_ number: Int, _ user: PS5User) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: privacyMode ? "User \(number)" : user.name).font(.callout.weight(.medium))
+                Group {
+                    if privacyMode { Text("Hidden") }
+                    else if let id = user.account { Text(verbatim: id).monospaced().textSelection(.enabled) }
+                    else { Text("No account ID known") }
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if !privacyMode, let id = user.account {
+                IconButton(symbol: "doc.on.doc", name: "Copy Account ID") { UIPasteboard.general.string = id }
+                if model.accounts.accounts.contains(where: { $0.accountID.lowercased() == id.lowercased() }) { Text("Added").font(.subheadline).foregroundStyle(.secondary) }
+                else { PillButton(title: "Add", look: look, height: 36) { add(user, id) }.disabled(!model.canSaveAccounts) }
+            }
+        }.padding(.leading, 18).padding(.trailing, 12).frame(minHeight: 64).overlay(alignment: .bottom) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 18) }
+    }
+
+    var body: some View {
+        Text("On Your PS5").font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 4).padding(.bottom, -12).accessibilityAddTraits(.isHeader)
+        SettingCard(look: look) { ForEach(Array(model.consoleUsers.enumerated()), id: \.element.id) { index, user in row(index + 1, user) } }
+        SettingNote("The users of your PS5 when it was last connected. Add yours, so the app knows who your saves belong to.")
+        if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4) }
     }
 }
 

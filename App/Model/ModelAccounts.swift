@@ -11,6 +11,18 @@ extension Model {
         } catch { accountsProblem = "Your accounts could not be read. Nothing was deleted." }
     }
 
+    func openUsers() {
+        guard let data = try? Data(contentsOf: usersFile), let users = try? JSONDecoder().decode([PS5User].self, from: data) else { return }
+        consoleUsers = users
+    }
+    /// They stay here, so they can be looked up without the PS5.
+    func remember(_ users: [PS5User]) {
+        guard users != consoleUsers else { return }
+        consoleUsers = users
+        if users.isEmpty { try? FileManager.default.removeItem(at: usersFile) }
+        else { try? JSONEncoder().encode(users).write(to: usersFile, options: [.atomic, .completeFileProtection]) }
+    }
+
     var canSaveAccounts: Bool { !busy && !(accounts.accounts.isEmpty && accountsProblem != nil) }
 
     private func change(_ work: (inout AccountBook) throws -> Void) throws {

@@ -229,17 +229,20 @@ extension Model {
         formatter.dateStyle = .medium;formatter.timeStyle = .short
         return formatter.string(from:date)
     }
+    /// Where saves are from, when it was not simply the PS5. With several users it says whose they are.
+    func origin(of version:GameVersion,user:Bool)->String? {
+        switch version.source {
+        case .console:return user && !UserDefaults.standard.bool(forKey:"privacyMode") ? version.user : nil
+        case .files:return "From Files"
+        case .encrypted:return "From Files, encrypted"
+        case .region:return "Region changed"
+        case .account:return "For another account"
+        }
+    }
     /// "3 saves, 1 edited"
     func words(_ version:GameVersion,user:Bool)->String {
         let count=version.entries.count
-        var parts:[String]=[]
-        switch version.source {
-        case .console:if user && !UserDefaults.standard.bool(forKey:"privacyMode") {parts.append(version.user)}
-        case .files:parts.append("From Files")
-        case .encrypted:parts.append("From Files, encrypted")
-        case .region:parts.append("Region changed")
-        case .account:parts.append("For another account")
-        }
+        var parts=[origin(of:version,user:user)].compactMap{$0}
         parts.append((count==1 ? "1 save" : "\(count) saves"))
         if version.edited>0 {parts.append("\(version.edited) edited")}
         if version.ready>0 {parts.append("\(version.ready) ready to upload")}

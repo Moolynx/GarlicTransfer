@@ -116,7 +116,6 @@ struct GamesPage:View {
         }
     }
     private func select() {picking=true;picked=[]}
-    private func select(_ game:GameEntries) {picking=true;picked=Set(game.tops.map(\.id))}
     private var selectButton:some View {
         Button(action:select) {Text("Select").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).padding(.horizontal,8).frame(minHeight:44).contentShape(Rectangle())}
             .buttonStyle(.plain).hoverEffect(.highlight).fixedSize()
@@ -190,7 +189,7 @@ struct GamesPage:View {
     private func tile(_ game:GameEntries,_ work:[UUID:EntryWork])->some View {
         let ids=Set(game.tops.map(\.id))
         return GameTile(model:model,game:game,working:game.entries.contains{work[$0.id]?.running == true},size:size,narrow:narrow,look:look,actions:actions,picture:library.pictures[game.id],
-                        ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil,select:{select(game)}) {
+                        ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil) {
             if picking {picked=SaveTicks.toggled(ids,ticked:picked,available:ids)}
             else {library.place = .scrolled(pull.offset);actions.go(.game(game.id))}
         }
@@ -203,18 +202,12 @@ struct GamesPage:View {
             else if change<0.78,size.smaller != nil {pinched=value.magnification;resize(size.smaller)}
         }.onEnded {_ in pinched=1}
     }
-    private func covers(_ all:[GameEntries],_ games:[GameEntries],_ work:[UUID:EntryWork])->some View {
+    private func covers(_ games:[GameEntries],_ work:[UUID:EntryWork])->some View {
         ScrollView {
             VStack(spacing:0) {
                 PullRoom(store:pull)
                 VStack(alignment:.leading,spacing:narrow ? 18 : 26) {
                     if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
-                    if !narrow,search.isEmpty,let entry=unfinishedEntry(all.flatMap(\.entries)),work[entry.id]==nil,
-                       let version=all.lazy.flatMap(\.versions).first(where:{$0.entries.contains{$0.id==entry.id}}) {
-                        // It stays where it is, so the posters do not move while they are ticked.
-                        ContinueStrip(model:model,entry:entry,version:version,look:look,actions:actions,picture:library.pictures[entry.gameID])
-                            .disabled(picking).opacity(picking ? 0.5 : 1).accessibilityHidden(picking)
-                    }
                     LazyVGrid(columns:columns,alignment:.leading,spacing:grid.gap+(size == .small ? 0 : 4)) {
                         ForEach(games) {game in tile(game,work)}
                     }
@@ -259,9 +252,8 @@ struct GamesPage:View {
         if all.isEmpty {
             StartPage(model:model,look:look,style:style,actions:actions,narrow:narrow)
         } else if asList {
-            EntryList(model:model,library:library,games:games,work:work,look:look,style:style,actions:actions,
-                      searching:!search.isEmpty,sort:sort,turned:turned,choose:choose,select:select,picking:picking,picked:$picked,pull:pull)
-        } else {covers(all,games,work)}
+            GamesList(model:model,library:library,games:games,look:look,style:style,actions:actions,sort:sort,turned:turned,choose:choose,picking:picking,picked:$picked,pull:pull)
+        } else {covers(games,work)}
     }
     private var padding:CGFloat {width<700 ? 20 : 40}
     var body:some View {
@@ -289,41 +281,6 @@ struct GamesPage:View {
         .onAppear {pull.refresh={covers in await lookAgain(covers)}}
     }
 }
-/// The save that was being worked on, with its next step.
-private struct ContinueStrip:View {
-    @ObservedObject var model:Model
-    let entry:SaveEntry
-    let version:GameVersion
-    let look:PadLook
-    let actions:PadActions
-    let picture:URL?
-    private var state:Text {
-        guard entry.step == .encrypt,let edited=entry.edited else{return Text(verbatim:entry.game)}
-        let changed=(entry.changes==1 ? "1 file changed" : "\(entry.changes) files changed")
-        return Text(verbatim:changed+", "+model.when(edited,inside:true))
-    }
-    var body:some View {
-        HStack(spacing:14) {
-            Button {actions.go(.game(entry.gameID))} label:{
-                HStack(spacing:14) {
-                    CoverPicture(titleID:entry.gameID,accent:look.accent,enabled:look.covers,width:40,height:50,corner:7,picture:picture)
-                    VStack(alignment:.leading,spacing:4) {
-                        Text("Pick Up Where You Left Off").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                        (Text(verbatim:entry.title+"  ").fontWeight(.medium)+state.foregroundStyle(.secondary)).font(.callout).foregroundStyle(.primary).lineLimit(1)
-                    }
-                    Spacer(minLength:0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Group {
-                if entry.step == .edit {PillButton(title:"Open",look:look,style:.filled,height:40) {actions.go(.game(entry.gameID))}}
-                else {PillButton(title:"Upload to PS5",look:look,style:.filled,height:40) {actions.send(SendChoice(version))}.disabled(model.working)}
-            }.layoutPriority(1)
-        }
-        .padding(.leading,12).padding(.trailing,16).frame(minHeight:72)
-        .background(RoundedRectangle(cornerRadius:18).fill(look.raised))
-        .accessibilityElement(children:.contain)
-    }
-}
 private struct GameTile:View {
     @ObservedObject var model:Model
     let game:GameEntries
@@ -335,7 +292,6 @@ private struct GameTile:View {
     let picture:URL?
     /// While games are being ticked.
     let ticked:SaveTicks.State?
-    let select:()->Void
     let tap:()->Void
     @ObservedObject private var regions=GameRegions.shared
     private var headline:String {
@@ -381,17 +337,17 @@ private struct GameTile:View {
     var body:some View {
         Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
             .buttonStyle(.plain).hoverEffect(.lift)
-            .contextMenu {if ticked==nil {GameMenu(model:model,game:game,actions:actions,select:select)}}
+            .contextMenu {if ticked==nil {GameMenu(model:model,game:game,actions:actions)}}
             .accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:spoken))
             .accessibilityAddTraits(isOn ? [.isButton,.isSelected] : .isButton).accessibilityValue(ticked.map{Text(TickMark.words($0))} ?? Text(verbatim:""))
     }
 }
 /// What a game needs, in a few words.
 @MainActor func gameHeadline(_ game:GameEntries,model:Model)->String {
-    let edited=game.entries.filter{$0.step == .encrypt}.count,ready=game.entries.filter{$0.step == .upload}.count,total=game.tops.count
+    let tops=game.tops,edited=tops.filter{$0.step == .encrypt}.count,ready=tops.filter{$0.step == .upload}.count,total=tops.count
     if edited>0 {return "\(edited) edited"}
     if ready>0 {return "\(ready) ready to upload"}
-    if game.tops.allSatisfy({$0.step == .done}) {return "Sent to your PS5"}
+    if tops.allSatisfy({$0.step == .done}) {return "Sent to your PS5"}
     return total==1 ? "1 save" : "\(total) saves"
 }
 /// How many saves are open for editing and how many are still locked.

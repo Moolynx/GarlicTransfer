@@ -2,6 +2,31 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.5
+
+27 December 2026, based on GarlicTransfer 0.4.31
+
+### The page of a game
+
+- Two sides: the saves on the left, the files of the chosen save on the right. In half a screen, the files come after a tap.
+- Export and Backup / Restore are buttons. An encrypted save has its Decrypt button there.
+- All files of a save are listed at once, and the column titles sort them.
+- A search shows only the saves with a match.
+
+### Games
+
+- The list shows only the games, with the same facts as the posters.
+- The banner about the last save is gone.
+- Selected saves say how many of them can be decrypted.
+
+### Fewer menus
+
+- The menus of games, saves and files are shorter. Dates, Pick Your Games and PSN Accounts have none any more.
+- Rename is in Details. The encrypted file of a save is under Export, and is made first when it has to be.
+- Import from Files asks what to do with an encrypted save.
+- The tick above the games of your PS5 takes all of them.
+- PSN Accounts shows the users of your PS5, also when it is not connected.
+
 ## 0.9.4
 
 27 December 2026, based on GarlicTransfer 0.4.31

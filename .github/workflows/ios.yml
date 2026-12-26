@@ -45,8 +45,9 @@ jobs:
           xcodebuild build -project GarlicTransfer.xcodeproj -scheme GarlicTransfer -destination 'generic/platform=iOS Simulator' \
             ONLY_ACTIVE_ARCH=NO ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|warning: |BUILD" | sort -u
 
+  # Beside the tests, not after them. publish.yml only takes a run in which both went well.
   app:
-    needs: tests
+    if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 60
     steps:

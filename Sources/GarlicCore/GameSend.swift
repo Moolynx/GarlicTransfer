@@ -58,31 +58,6 @@ public struct GameSend:Equatable,Sendable {
         }
     }
 }
-/// Which groups of a list are open. A group opens by itself once, when it is new.
-/// After that only the user opens and closes it.
-public struct OpenGroups:Equatable,Sendable {
-    public private(set) var open:Set<String>=[]
-    private var known:Set<String>=[]
-    private var current:Set<String>=[]
-    public init() {}
-    /// `unfinished` are groups with work that must not hide the first time.
-    public mutating func show(current now:[String],earlier:[String],unfinished:Set<String>) {
-        for id in now+earlier where !known.contains(id) {
-            if now.contains(id) || unfinished.contains(id) {open.insert(id)}
-        }
-        // The newest until a moment ago. It makes room for the one that took its place.
-        for id in earlier where current.contains(id) && !unfinished.contains(id) {open.remove(id)}
-        known.formUnion(now+earlier)
-        current.subtract(earlier);current.formUnion(now)
-    }
-    /// Before a group was seen, `first` says how it starts.
-    public func isOpen(_ id:String,first:Bool)->Bool {known.contains(id) ? open.contains(id) : first}
-    public mutating func toggle(_ id:String) {
-        known.insert(id)
-        if open.remove(id)==nil {open.insert(id)}
-    }
-    public mutating func unfold(_ id:String) {known.insert(id);open.insert(id)}
-}
 /// The last good answer about Priority, for when GarlicSaves cannot be asked.
 public struct RememberedPriority:Codable,Equatable,Sendable {
     /// Whose answer it was, never shown or sent.
