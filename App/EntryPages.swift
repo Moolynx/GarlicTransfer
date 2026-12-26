@@ -624,7 +624,7 @@ struct GamePage:View {
     private func list(_ game:GameEntries)->some View {
         let work=model.entryWork(),state=GroupState([game],work)
         return List {
-            header(game).padding(.top,4).padding(.bottom,18).plainRow(padding)
+            header(game).padding(.top,10).padding(.bottom,18).plainRow(padding)
             if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions,here:game.id).padding(.bottom,10).plainRow(padding)}
             ForEach(all(game,state)) {line in
                 let ask=question(line)
