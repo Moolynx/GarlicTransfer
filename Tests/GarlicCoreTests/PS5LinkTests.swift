@@ -598,7 +598,7 @@ final class PS5LinkTests: XCTestCase {
             XCTAssertEqual(try data.answer(to: 0xB3, end, limit: 0, &wait).result, 0)
         }
         try await work.value
-        XCTAssertTrue(setup.heard.heard("Your PS5 chose this iPad"))
+        XCTAssertTrue(setup.heard.heard("Your PS5 chose this \(Here.device)"))
         XCTAssertTrue(setup.heard.all.contains { if case .detail(let words) = $0 { return words.hasPrefix("Seconds: ") && words.contains("agreed") && words.contains("all sent") } else { return false } })
         // The ports are free again at once.
         try LinkSocket.listener(on: .v4(Fake.home), port: console.ports.data, stop: LinkStop()).close()
