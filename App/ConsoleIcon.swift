@@ -8,14 +8,14 @@ struct ConsoleIcon: View {
     var size: CGFloat = 24
 
     private struct Part: Shape {
-        let draw: (inout Path) -> Void
+        let draw: @Sendable (inout Path) -> Void
         func path(in rect: CGRect) -> Path {
             var path = Path()
             draw(&path)
             return path.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
         }
     }
-    private static func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+    private nonisolated static func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
     private var console: some View {
         Part { path in

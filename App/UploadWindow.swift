@@ -44,8 +44,8 @@ import GarlicCore
     private func version(_ game: GameEntries) -> GameVersion? {
         if game.versions.count == 1 { return game.versions[0] }
         if let known = choice.versions[game.id], let version = game.versions.first(where: { $0.id == known }) { return version }
-        // Of several games the newest copies go, unless somebody picks others.
-        return choice.games.count > 1 ? game.current.first ?? game.versions.first : nil
+        // Of several games the newest copies from the PS5 go, unless somebody picks others.
+        return choice.games.count > 1 ? game.current.first { $0.source == .console } ?? game.current.first ?? game.versions.first : nil
     }
     private func plan(_ game: GameEntries) -> SendSet? {
         guard let version = version(game) else { return nil }
@@ -296,7 +296,7 @@ import GarlicCore
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
                     TransferDetails(model: model, look: look)
-                } else if let problem = model.problem {
+                } else if let problem = model.problem, model.problemOperation == .encrypt {
                     WindowNote(text: Text(verbatim: problem.title), look: look)
                 }
             }

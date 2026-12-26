@@ -11,7 +11,7 @@ struct TickMark:View {
     private var full:Bool {state == .on || state == .partial}
     var body:some View {
         ZStack {
-            Circle().fill(full ? look.accent : onPicture ? Color.black.opacity(0.45) : Color.clear)
+            Circle().fill(full ? look.button : onPicture ? Color.black.opacity(0.45) : Color.clear)
             if full {Image(systemName:state == .on ? "checkmark" : "minus").font(.system(size:size*0.46,weight:.bold)).foregroundStyle(look.onButton)}
             else {Circle().strokeBorder(onPicture ? Color.white.opacity(0.9) : Color.secondary.opacity(state == .off ? 0.9 : 0.35),lineWidth:1.6)}
         }.frame(width:size,height:size)

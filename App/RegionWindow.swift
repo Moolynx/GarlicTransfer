@@ -94,8 +94,9 @@ struct RegionWindow:View {
     private func saveRow(_ entry:SaveEntry)->some View {
         Button {if picked.contains(entry.id) {picked.remove(entry.id)} else {picked.insert(entry.id)}} label:{
             HStack(spacing:14) {
-                Image(systemName:picked.contains(entry.id) ? "checkmark.square.fill" : "square").font(.system(size:20)).foregroundStyle(picked.contains(entry.id) ? Color.primary : Color.secondary)
+                TickMark(state:picked.contains(entry.id) ? .on : .off,look:look,size:22).accessibilityHidden(true)
                 Text(verbatim:entry.title).font(.callout).lineLimit(1).truncationMode(.middle)
+                if entry.isBackup {BackupTag(look:look)}
                 Spacer(minLength:8)
                 Text(verbatim:detail(entry)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }.frame(minHeight:48).contentShape(Rectangle())

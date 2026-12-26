@@ -419,35 +419,6 @@ private struct HandoffGroup: Identifiable {
     }
 }
 
-/// A tick box that can stand for several saves.
-private struct HandoffTick: View {
-    let state: SaveTicks.State
-    let name: String
-    let action: () -> Void
-
-    private var symbol: String {
-        switch state {
-        case .on: return "checkmark.square.fill"
-        case .partial: return "minus.square.fill"
-        case .off, .unavailable: return "square"
-        }
-    }
-    private var value: LocalizedStringKey {
-        switch state {
-        case .on: return "Selected"
-        case .partial: return "Partly selected"
-        case .off, .unavailable: return "Not selected"
-        }
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(state == .on || state == .partial ? Color.primary : Color.secondary)
-                .frame(width: 36, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text(verbatim: name)).accessibilityValue(Text(value))
-    }
-}
-
 /// Who the saves are for, and which saves.
 @MainActor struct ChooseAccountWindow: View {
     @AppStorage("privacyMode") private var privacyMode = false
@@ -522,7 +493,7 @@ private struct HandoffTick: View {
     private func head(_ group: HandoffGroup, user: Int) -> some View {
         let state = SaveTicks.state(group.ids, ticked: ticked, available: group.ids), open = !closed.contains(group.id)
         return HStack(spacing: 10) {
-            HandoffTick(state: state, name: group.first.game) { toggle(group.ids) }
+            SaveTickButton(state: state, name: group.first.game, look: look) { toggle(group.ids) }
             CoverPicture(titleID: group.first.gameID, accent: look.accent, enabled: look.covers, width: 34, height: 42, corner: 6,
                                picture: model.library.pictures[group.first.gameID])
             VStack(alignment: .leading, spacing: 3) {
@@ -540,7 +511,7 @@ private struct HandoffTick: View {
     private func row(_ save: HandoffSave, account: Bool) -> some View {
         let name = model.saveName(save.id, file: save.file)
         return HStack(spacing: 10) {
-            HandoffTick(state: ticked.contains(save.id) ? .on : .off, name: name) { toggle([save.id]) }
+            SaveTickButton(state: ticked.contains(save.id) ? .on : .off, name: name, look: look) { toggle([save.id]) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name).font(.subheadline).lineLimit(1).truncationMode(.middle)
                 if account, !privacyMode, let id = save.account {

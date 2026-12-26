@@ -218,7 +218,10 @@ private struct OldCopiesWindow:View {
                         HStack(spacing:10) {
                             SaveTickButton(state:chosen.contains(save.id) ? .on : .off,name:model.title(of:save),look:look) {if chosen.contains(save.id) {chosen.remove(save.id)} else {chosen.insert(save.id)}}
                             VStack(alignment:.leading,spacing:4) {
-                                Text(verbatim:model.title(of:save)).font(.subheadline.weight(.medium)).lineLimit(1)
+                                HStack(spacing:8) {
+                                    Text(verbatim:model.title(of:save)).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    if save.isBackup {BackupTag(look:look)}
+                                }
                                 Text(verbatim:save.game+", "+model.when(save.date,inside:true)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength:8)

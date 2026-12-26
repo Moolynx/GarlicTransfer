@@ -108,7 +108,11 @@ enum GameSort:String,CaseIterable {
     }
     func sorted(_ games:[GameEntries],turned:Bool)->[GameEntries] {
         let list=games.sorted {(a:GameEntries,b:GameEntries)->Bool in
-            func byName()->Bool {a.name.localizedStandardCompare(b.name) == .orderedAscending}
+            // Two versions of one game have the same name. They must not change places all the time.
+            func byName()->Bool {
+                let order=a.name.localizedStandardCompare(b.name)
+                return order == .orderedSame ? a.id<b.id : order == .orderedAscending
+            }
             switch self {
             case .name:return byName()
             case .saved:return a.saved==b.saved ? byName() : a.saved>b.saved
@@ -155,7 +159,7 @@ extension Model {
         func used(_ game:GameEntries)->Date {game.entries.map{max($0.newest.date,$0.edited ?? .distantPast)}.max() ?? .distantPast}
         return list.sorted {(a:GameEntries,b:GameEntries)->Bool in
             let x=used(a),y=used(b)
-            return x==y ? a.name<b.name : x>y
+            return x==y ? (a.name,a.id)<(b.name,b.id) : x>y
         }
     }
     /// Puts saves back together that came together.

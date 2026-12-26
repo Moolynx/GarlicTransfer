@@ -24,6 +24,8 @@ struct LibrarySave:Identifiable,Hashable {
     let session:String
     /// Why an original cannot be chosen, if it cannot.
     let blocked:String?
+    /// A copy the PS5 made by itself, in case the save breaks.
+    var isBackup:Bool {SaveInfo.isBackup(slot)}
 }
 struct GameStorage:Identifiable,Equatable {
     let id:String

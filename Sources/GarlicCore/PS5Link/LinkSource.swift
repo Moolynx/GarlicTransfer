@@ -216,7 +216,7 @@ public final class LinkSource: @unchecked Sendable {
     /// An old PS5 waits for a press of its power button here. One second later it goes on.
     var powerPause: TimeInterval = 1
     /// How long the PS5 may take before it asks for the next game.
-    var breather: TimeInterval = 180
+    var breather: TimeInterval = 300
     /// After the last file, the PS5 may still need a moment to say goodbye.
     var farewell: TimeInterval = 20
 

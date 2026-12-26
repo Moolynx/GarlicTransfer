@@ -200,7 +200,7 @@ struct ConsoleGameTile:View {
             VStack(alignment:.leading,spacing:3) {
                 CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:12,picture:model.library.pictures[entry.game])
                     .aspectRatio(0.8,contentMode:.fit)
-                    .overlay {RoundedRectangle(cornerRadius:12).strokeBorder(on ? look.accent : Color.clear,lineWidth:3)}
+                    .overlay {RoundedRectangle(cornerRadius:12).strokeBorder(on ? look.button : Color.clear,lineWidth:3)}
                     .overlay(alignment:.topLeading) {TickMark(state:on ? .on : .off,look:look,onPicture:true).padding(10)}
                 Text(verbatim:entry.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading).padding(.top,7)
                 Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

@@ -7,6 +7,9 @@ enum PosterSize:Int {
     case small,medium,large,huge
     var bigger:PosterSize? {PosterSize(rawValue:rawValue+1)}
     var smaller:PosterSize? {PosterSize(rawValue:rawValue-1)}
+    static let key="posterSize"
+    /// The size right now. A key on a keyboard would go by the one the page began with.
+    static var kept:PosterSize {(UserDefaults.standard.object(forKey:key) as? Int).flatMap{PosterSize(rawValue:$0)} ?? .large}
     /// How wide a poster is at least, and the room beside it.
     func grid(_ width:CGFloat,narrow:Bool)->(least:CGFloat,gap:CGFloat) {
         switch self {
@@ -29,7 +32,7 @@ struct GamesPage:View {
     @AppStorage("gamesSort") private var sort:GameSort = .saved
     @AppStorage("gamesSortTurned") private var turned=false
     @State private var search=""
-    @AppStorage("posterSize") private var size:PosterSize = .large
+    @AppStorage(PosterSize.key) private var size:PosterSize = .large
     /// How far two fingers were apart when the posters last changed their size.
     @State private var pinched:CGFloat=1
     @StateObject private var pull=PullStore()
@@ -210,7 +213,7 @@ struct GamesPage:View {
                        let version=all.lazy.flatMap(\.versions).first(where:{$0.entries.contains{$0.id==entry.id}}) {
                         // It stays where it is, so the posters do not move while they are ticked.
                         ContinueStrip(model:model,entry:entry,version:version,look:look,actions:actions,picture:library.pictures[entry.gameID])
-                            .disabled(picking).opacity(picking ? 0.35 : 1)
+                            .disabled(picking).opacity(picking ? 0.5 : 1).accessibilityHidden(picking)
                     }
                     LazyVGrid(columns:columns,alignment:.leading,spacing:grid.gap+(size == .small ? 0 : 4)) {
                         ForEach(games) {game in tile(game,work)}
@@ -245,10 +248,10 @@ struct GamesPage:View {
             Button("Covers") {show(list:false)}.keyboardShortcut("1",modifiers:.command)
             Button("List") {show(list:true)}.keyboardShortcut("2",modifiers:.command)
             Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command)
-            Button("Smaller Posters") {resize(size.smaller)}.keyboardShortcut("-",modifiers:.command)
-            Button("Bigger Posters") {resize(size.bigger)}.keyboardShortcut("+",modifiers:.command)
-            Button("Bigger Posters") {resize(size.bigger)}.keyboardShortcut("=",modifiers:.command)
             Button("Settings") {actions.go(.settings)}.keyboardShortcut(",",modifiers:.command)
+            Button("Smaller Posters") {resize(PosterSize.kept.smaller)}.keyboardShortcut("-",modifiers:.command)
+            Button("Bigger Posters") {resize(PosterSize.kept.bigger)}.keyboardShortcut("+",modifiers:.command)
+            Button("Bigger Posters") {resize(PosterSize.kept.bigger)}.keyboardShortcut("=",modifiers:.command)
         }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
     }
     @ViewBuilder private func content(_ all:[GameEntries])->some View {
@@ -346,7 +349,7 @@ private struct GameTile:View {
     private var cover:some View {
         CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:corner,picture:picture)
             .aspectRatio(0.8,contentMode:.fit)
-            .overlay {if isOn {RoundedRectangle(cornerRadius:corner).strokeBorder(look.accent,lineWidth:3)}}
+            .overlay {if isOn {RoundedRectangle(cornerRadius:corner).strokeBorder(look.button,lineWidth:3)}}
             .overlay(alignment:.topLeading) {if let ticked {TickMark(state:ticked,look:look,size:small ? 22 : 28,onPicture:true).padding(small ? 7 : 10)}}
             .overlay(alignment:.topTrailing) {
                 if !small {

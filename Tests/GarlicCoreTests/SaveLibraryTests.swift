@@ -124,8 +124,13 @@ final class PlainProblemTests:XCTestCase {
     }
     func testSlotNamesReadAsWords() {
         for (slot,name) in [("sdimg_playline3","Playline 3"),("sdimg_StoryProgression","Story Progression"),("suckerpunchUser4","Suckerpunch User 4"),
-                            ("sdimg_SAVEDATA00","SAVEDATA 00"),("sdimg_ff7rebirth_autosave","Ff7rebirth Autosave"),("0123456789ABCDEF","0123456789ABCDEF"),("sdimg_","sdimg_")] {
+                            ("sdimg_SAVEDATA00","SAVEDATA 00"),("sdimg_ff7rebirth_autosave","Ff7rebirth Autosave"),("0123456789ABCDEF","0123456789ABCDEF"),("sdimg_","sdimg_"),("sdimg_sce_bu_playline3","Playline 3"),("sce_bu_StoryProgression","Story Progression")] {
             XCTAssertEqual(SaveInfo.tidy(slot),name)
         }
+    }
+    func testKnowsTheCopiesThePS5Makes() {
+        for slot in ["sdimg_sce_bu_SAVE0","SDIMG_SCE_BU_x","sce_bu_SAVE0"] {XCTAssertTrue(SaveInfo.isBackup(slot),slot)}
+        for slot in ["sdimg_SAVE0","my_sce_bu_x","backup",""] {XCTAssertFalse(SaveInfo.isBackup(slot),slot)}
+        XCTAssertEqual(SaveInfo.plain("sdimg_sce_bu_SAVE0"),SaveInfo.plain("sdimg_SAVE0"))
     }
 }

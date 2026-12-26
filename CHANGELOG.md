@@ -2,6 +2,36 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.3
+
+26 December 2026, based on GarlicTransfer 0.4.31
+
+### Games page
+
+- **Select** ticks games right on their posters, without switching to the list. The list has the same button.
+- The bar at the bottom counts games and saves, and its button says what it does: decrypt them, or upload them to your PS5. If it can't, it says why.
+- Posters come in four sizes. Pinch them, use the sort menu, or press ⌘+ and ⌘−.
+- Pull down to refresh your saves. Pull further to refresh the cover art, too.
+- The list ends with the saves. Tap one to open it on the page of its game. Going back leads to the same place.
+
+### PS5
+
+- **Several games in one upload.** Tick them and press Upload to PS5. Your PS5 only restarts once.
+- Your PS5 is a button like the others now, with a light that says whether it is ready.
+- **Check My Setup** is in the window that opens from it, too.
+- The device shows up only once when your PS5 looks for it. 0.9.1 and 0.9.2 announced themselves without being asked, and some PS5s listed them twice. It did not make the PS5 any faster.
+- It is called GarlicTransfer there.
+
+### Calmer lists
+
+- Activity is a button beside Settings. The menus behind three dots are gone from the top, the posters, the dates and the files. Hold any of them for the same menu.
+- One tap on a file opens it for editing.
+- Saves the PS5 backed up by itself are marked **PS5 Backup** and stand below the save they are a copy of.
+
+### Fixed
+
+- Spinners and other marks stand in line with the words beside them.
+
 ## 0.9.2
 
 26 December 2026, based on GarlicTransfer 0.4.31

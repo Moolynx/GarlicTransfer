@@ -317,13 +317,14 @@ struct SwapPage:View {
         let on=swap.wanted.contains(slot.id)
         return Button {if on {swap.wanted.remove(slot.id)} else {swap.wanted.insert(slot.id)}} label:{
             HStack(spacing:14) {
-                Image(systemName:on ? "checkmark.square.fill" : "square").font(.system(size:21)).foregroundStyle(on ? Color.primary : Color.secondary)
+                TickMark(state:on ? .on : .off,look:look,size:22).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:2) {
                     Text(verbatim:slot.about ?? slot.name).font(.body).foregroundStyle(on ? Color.primary : Color.secondary).lineLimit(2)
                     let note=slotNote(slot,backup)
                     if !note.isEmpty {Text(verbatim:note).font(.footnote).foregroundStyle(.secondary).lineLimit(2)}
                 }.multilineTextAlignment(.leading).padding(.vertical,8)
                 Spacer(minLength:0)
+                if SaveInfo.isBackup(slot.name) {BackupTag(look:look)}
             }.frame(minHeight:56).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }

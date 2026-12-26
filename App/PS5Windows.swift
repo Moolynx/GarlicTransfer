@@ -480,14 +480,15 @@ struct GetWindow: View {
     /// The save that was played last is most likely the one to work on.
     private func tickFirst() {
         guard ticked.isEmpty || ticked.isDisjoint(with: model.sessionDownloadsToDecrypt) else { return }
-        ticked = Set(arrived.max { ($0.saved ?? .distantPast) < ($1.saved ?? .distantPast) }.map { [$0.id] } ?? [])
+        ticked = Set(arrived.filter { !$0.isBackup }.max { ($0.saved ?? .distantPast) < ($1.saved ?? .distantPast) }.map { [$0.id] } ?? [])
     }
     private func saveRow(_ save: LibrarySave) -> some View {
         let on = ticked.contains(save.id)
         return Button { if on { ticked.remove(save.id) } else { ticked.insert(save.id) } } label: {
             HStack(spacing: 12) {
-                TickBox(on: on)
+                TickMark(state: on ? .on : .off, look: look, size: 24).accessibilityHidden(true)
                 Text(verbatim: model.title(of: save)).font(.callout).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
+                if save.isBackup { BackupTag(look: look) }
                 Spacer(minLength: 8)
                 Text(verbatim: model.size(save.bytes)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }.frame(minHeight: 48).contentShape(Rectangle())
@@ -506,13 +507,13 @@ struct GetWindow: View {
         }.padding(.bottom, 14)
     }
     private var arrivedPage: some View {
-        let saves = arrived, games = Dictionary(grouping: saves, by: \.gameID).sorted { GameTitles.name($0.key) < GameTitles.name($1.key) }
+        let saves = arrived, games = Dictionary(grouping: saves, by: \.gameID).sorted { (GameTitles.name($0.key), $0.key) < (GameTitles.name($1.key), $1.key) }
         let chosen = ticked.intersection(saves.map(\.id))
         return VStack(spacing: 0) {
             inside {
                 TransferTrouble(model: model, look: look).padding(.bottom, 14)
                 Text("Pick what to decrypt now. The whole game stays here as your backup.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
-                ForEach(games, id: \.key) { game in arrivedGame(game.key, game.value.sorted { model.title(of: $0).localizedStandardCompare(model.title(of: $1)) == .orderedAscending }) }
+                ForEach(games, id: \.key) { game in arrivedGame(game.key, game.value.sorted { (model.title(of: $0), $0.isBackup ? 1 : 0) < (model.title(of: $1), $1.isBackup ? 1 : 0) }) }
             }
             HStack(spacing: 12) {
                 PillButton(title: "Later", look: look, style: .plain, height: 48) { model.dismissTransfer(); close() }.frame(minWidth: 90)
@@ -535,17 +536,6 @@ private struct GamePercent: View {
     var body: some View {
         let done = max(0, (counter.now?.done ?? 0) - before), percent = size > 0 ? min(100, Int(done * 100 / size)) : 0
         Text(verbatim: "\(percent)%").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-    }
-}
-
-struct TickBox: View {
-    let on: Bool
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7).fill(on ? Color.primary : Color.clear)
-            if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Color(uiColor: .systemBackground)) }
-            else { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary, lineWidth: 1.5) }
-        }.frame(width: 24, height: 24).accessibilityHidden(true)
     }
 }
 
@@ -600,7 +590,7 @@ private struct ConsoleGameList: View {
         let entry = row.entry, on = picked.contains(entry.id), fits = PS5Record.fits(entry.size)
         return Button { toggle(entry) } label: {
             HStack(spacing: 14) {
-                TickBox(on: on)
+                TickMark(state: on ? .on : .off, look: look, size: 24).accessibilityHidden(true)
                 CoverPicture(titleID: entry.game, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: library.pictures[entry.game])
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: entry.name).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)

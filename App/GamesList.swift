@@ -27,7 +27,11 @@ struct EntryList:View {
     let pull:PullStore
     /// A search opens everything. These were closed again by hand.
     @State private var closedInSearch:Set<String>=[]
+    /// Nobody sees the list look for its place.
+    @State private var settled=true
     @State private var room=CGSize(width:1000,height:700)
+    /// Where the list begins on the screen.
+    @State private var top:CGFloat=0
 
     private struct Columns {
         var status:CGFloat=0
@@ -57,12 +61,12 @@ struct EntryList:View {
         }.buttonStyle(.plain).accessibilityHint(Text("Sorts the list")).accessibilityAddTraits(sort==value ? .isSelected : [])
     }
     /// The parts every row has: name, status, date and size, then room for an arrow.
-    private func row<Name:View,Status:View,Day:View,Size:View>(arrow:Bool=false,@ViewBuilder name:()->Name,@ViewBuilder status:()->Status,@ViewBuilder date:()->Day,@ViewBuilder size:()->Size)->some View {
+    private func row<Name:View,Status:View,Day:View,Size:View>(arrow:Bool=false,long:Bool=false,@ViewBuilder name:()->Name,@ViewBuilder status:()->Status,@ViewBuilder date:()->Day,@ViewBuilder size:()->Size)->some View {
         let columns=columns
         return HStack(spacing:12) {
             name().frame(maxWidth:.infinity,alignment:.leading)
-            if columns.status>0 {status().frame(width:columns.status,alignment:.leading)}
-            if columns.date>0 {date().frame(width:columns.date,alignment:.leading)}
+            if columns.status>0 {status().frame(width:columns.status+(long && columns.date>0 ? columns.date+12 : 0),alignment:.leading)}
+            if columns.date>0,!long {date().frame(width:columns.date,alignment:.leading)}
             if columns.size>0 {size().monospacedDigit().frame(width:columns.size,alignment:.trailing)}
             if !picking {
                 Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Color.secondary).opacity(arrow ? 1 : 0)
@@ -116,7 +120,7 @@ struct EntryList:View {
             }
         } status:{Text(verbatim:status(game)).foregroundStyle(.secondary)} date:{date(game.saved)} size:{size(game.bytes)}
         .padding(.vertical,narrow ? 8 : 0).frame(minHeight:64).background {shade(ids)}.contentShape(Rectangle())
-        .onTapGesture(coordinateSpace:.named("list")) {place in
+        .onTapGesture(coordinateSpace:.global) {place in
             if picking {toggle(ids)} else {leave("game-"+game.id,place);actions.go(.game(game.id))}
         }
         .contextMenu {if !picking {GameMenu(model:model,game:game,actions:actions,select:{select(game)})}}
@@ -142,7 +146,7 @@ struct EntryList:View {
             }.padding(.leading,nested ? indent(66,24) : indent(40,8))
         } status:{state.foregroundStyle(entry.step == .encrypt ? look.accent : Color.secondary)} date:{date(entry.saved)} size:{size(entry.bytes)}
         .frame(minHeight:50).background {shade([entry.id])}.contentShape(Rectangle())
-        .onTapGesture(coordinateSpace:.named("list")) {place in
+        .onTapGesture(coordinateSpace:.global) {place in
             if picking {toggle([entry.id])} else {
                 leave("save-"+entry.id.uuidString,place)
                 library.wanted=entry.id
@@ -160,7 +164,7 @@ struct EntryList:View {
     }
     private func versionRow(_ version:GameVersion,_ game:GameEntries,opened:Bool)->some View {
         let name=model.moment(version.date),words=model.words(version,user:game.shared),ids=Set(version.entries.map(\.id))
-        return row {
+        return row(long:true) {
             HStack(spacing:4) {
                 tick(ids,name)
                 OpenArrow(open:opened,name:name) {turn(version)}
@@ -227,11 +231,17 @@ struct EntryList:View {
     // MARK: Going back to the same place
 
     /// Remembers which row was tapped and how far down it stood.
-    private func leave(_ row:String,_ place:CGPoint) {library.place = .row(row,room.height>0 ? min(1,max(0,place.y/room.height)) : 0.5)}
+    private func leave(_ row:String,_ place:CGPoint) {library.place=pull.isAtTop ? nil : .row(row,place.y-top)}
     private func comeBack(_ scroll:ScrollViewProxy) {
-        guard case .row(let row,let share)?=library.place else{return}
+        guard case .row(let row,let height)?=library.place else{return}
         library.place=nil
-        scroll.scrollTo(row,anchor:UnitPoint(x:0.5,y:share))
+        settled=false
+        Task {
+            // A list only knows top, middle and bottom. The rest of the way goes unseen.
+            scroll.scrollTo(row,anchor:.top)
+            await pull.lower {min(height,room.height-60)-25}
+            settled=true
+        }
     }
 
     var body:some View {
@@ -249,13 +259,13 @@ struct EntryList:View {
                 if games.isEmpty {ContentUnavailableView("Nothing matches your search",systemImage:"magnifyingglass").padding(.top,60).frame(maxWidth:.infinity).plainRow(padding)}
                 else {ListHint(text:picking ? "Tick what you want." : "Tap a save to open it in its game. Hold a row for more.").plainRow(padding)}
             }
-            .modifier(PlainRows()).coordinateSpace(.named("list"))
+            .modifier(PlainRows()).opacity(settled ? 1 : 0)
             .overlay(alignment:.top) {PullWords(store:pull,look:look)}
             .onAppear {comeBack(scroll)}
         }
         // A search shows only some of the groups. They must not count as gone.
         .onChange(of:state,initial:true) {_,state in if !searching {library.show(state.current,state.earlier,state.unfinished)}}
         .onChange(of:searching) {_,_ in closedInSearch=[]}
-        .onGeometryChange(for:CGSize.self) {space in space.size} action:{value in room=value}
+        .onGeometryChange(for:CGRect.self) {space in space.frame(in:.global)} action:{value in room=value.size;top=value.minY}
     }
 }
