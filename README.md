@@ -44,6 +44,6 @@ open GarlicTransfer.xcodeproj
 
 This is a personal project. It isn't made by GarlicSaves or Sony.
 
-Based on [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) by earthonion and contributors. It started from the [GarlicTransfer iOS app](https://github.com/jxzvyy/GarlicTransfer-iOS) by jxzvyy, and has since been fully rewritten and optimised for iPad. Other credits are in [Work by Others](THIRD_PARTY_NOTICES.md).
+Based on [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) by earthonion and contributors, and [GarlicTransfer iOS](https://github.com/jxzvyy/GarlicTransfer-iOS) by jxzvyy. Other credits are in [Work by Others](THIRD_PARTY_NOTICES.md).
 
 Licensed under [GPL-3.0](LICENSE).
