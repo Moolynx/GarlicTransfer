@@ -44,7 +44,7 @@ struct StoredPart:Identifiable,Equatable,Sendable {
     let bytes:Int64
 }
 struct SaveToolRequest:Identifiable,Equatable {
-    enum Tool {case rename,changes,undo}
+    enum Tool {case rename,changes}
     let id=UUID()
     let tool:Tool
     let save:UUID
@@ -60,6 +60,8 @@ struct SaveToolRequest:Identifiable,Equatable {
         var uploads:[UUID:Date]=[:]
         /// The game IDs that files say they belong to.
         var games:[UUID:String]?=[:]
+        /// What each game took when somebody last looked, so there is a number before the next look is over.
+        var room:[String:Int64]?=[:]
     }
     struct Editable:Sendable {
         let id:UUID
@@ -70,6 +72,10 @@ struct SaveToolRequest:Identifiable,Equatable {
         var game=""
         /// Its files are on screen, so they are listed again too.
         var listed=false
+        /// When the PS5 saved it last, and when it came here.
+        var saved:Date?
+        var arrived:Date?
+        var dates:[String:Date] {SaveDates.real(SaveDates.written(in:archive),saved:saved,arrived:arrived)}
     }
     struct Measured:Sendable {
         enum Part:Sendable {case original,editable,result}
@@ -86,6 +92,8 @@ struct SaveToolRequest:Identifiable,Equatable {
     @Published private(set) var files:[UUID:[SaveFile]]=[:]
     /// Saves whose files are on screen, also while their folder is still being made.
     var opened=Set<UUID>()
+    /// Saves without a folder in the Files app, so nothing can be listed.
+    @Published private(set) var missing=Set<UUID>()
     /// Which transfers are open in the lists. Kept here, so it stays the same on every page.
     @Published var groups=OpenGroups()
     /// The same for the games in the list.
@@ -132,9 +140,11 @@ struct SaveToolRequest:Identifiable,Equatable {
         stored.games=(stored.games ?? [:]).merging(found) {_,new in new}
         write()
     }
+    func room(_ game:String)->Int64? {stored.room?[game]}
     func uploaded(_ id:UUID)->Date? {stored.uploads[id]}
     func recordUpload(_ ids:Set<UUID>) {
-        for id in ids {stored.uploads[id]=Date()}
+        let now=Date()
+        for id in ids {stored.uploads[id]=now}
         write()
     }
     /// Forget saves that no longer exist.
@@ -169,7 +179,7 @@ struct SaveToolRequest:Identifiable,Equatable {
         let bytes=(try? picture.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0
         return Finding(id:save.id,root:save.root,name:SaveInfo.name(at:save.folder),changes:changes,
                        edited:changes?.isEmpty == false ? (newest ?? Date()) : nil,picture:(1...8_000_000).contains(bytes) ? picture : nil,
-                       files:save.listed ? try? SaveFiles.list(save.folder,changes:changes ?? []) : nil)
+                       files:save.listed ? try? SaveFiles.list(save.folder,changes:changes ?? [],dates:save.dates) : nil)
     }
     func refresh(_ saves:[Editable]) {
         refreshTask?.cancel()
@@ -180,7 +190,7 @@ struct SaveToolRequest:Identifiable,Equatable {
                 guard !Task.isCancelled,let self else{return}
                 if let found=finding.changes,self.changes[finding.id] != found {self.changes[finding.id]=found}
                 if finding.changes != nil,self.edited[finding.id] != finding.edited {self.edited[finding.id]=finding.edited}
-                if let files=finding.files,self.files[finding.id] != files {self.files[finding.id]=files}
+                if let files=finding.files,self.files[finding.id] != files {self.setFiles(files,for:finding.id)}
                 if let picture=finding.picture,self.pictures[save.game]==nil {self.pictures[save.game]=picture}
                 if let name=finding.name,self.stored.names[finding.root] != name {
                     self.stored.names[finding.root]=name;self.write()
@@ -194,7 +204,8 @@ struct SaveToolRequest:Identifiable,Equatable {
             self.edited=self.edited.filter{ids.contains($0.key)}
         }
     }
-    func setFiles(_ list:[SaveFile],for id:UUID) {files[id]=list}
+    func setFiles(_ list:[SaveFile],for id:UUID) {files[id]=list;missing.remove(id)}
+    func miss(_ id:UUID) {if files[id]==nil {missing.insert(id)}}
     nonisolated private static func size(_ url:URL)->Int64 {
         let keys:Set<URLResourceKey>=[.isDirectoryKey,.fileSizeKey]
         guard let values=try? url.resourceValues(forKeys:keys) else{return 0}
@@ -226,12 +237,16 @@ struct SaveToolRequest:Identifiable,Equatable {
         return (sorted,order.compactMap{parts[$0]})
     }
     func measure(_ files:[Measured]) {
-        measureTask?.cancel();measuring=true
+        measureTask?.cancel();if !measuring {measuring=true}
         measureTask=Task { [weak self] in
             let work=Task.detached(priority:.utility){Self.measure(files)}
             let result=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard !Task.isCancelled,let self else{return}
-            self.storage=result.games;self.parts=result.parts;self.measuring=false
+            if self.storage != result.games {self.storage=result.games}
+            if self.parts != result.parts {self.parts=result.parts}
+            self.measuring=false
+            let room=Dictionary(result.games.map{($0.id,$0.total)},uniquingKeysWith:{first,_ in first})
+            if self.stored.room != room {self.stored.room=room;self.write()}
         }
     }
 }
@@ -360,10 +375,12 @@ extension Model {
             var saves: [SaveLibraryStore.Editable] = []
             for item in done {
                 guard let archive = result(of: item), let folder = try? await shelves.folder(of: item.id) else { continue }
+                let source = download(item)
                 saves.append(.init(id: item.id, root: rootSave(item.id), archive: archive, folder: folder, extracted: await shelves.date(of: item.id), game: games[item.id] ?? "",
-                                   listed: library.files[item.id] != nil || library.opened.contains(item.id)))
+                                   listed: library.files[item.id] != nil || library.opened.contains(item.id), saved: source.flatMap { PS5Record.saved($0.record) }, arrived: source?.arrived ?? item.added))
             }
             library.refresh(saves)
+            measureStorage()
         }
     }
 
@@ -380,10 +397,11 @@ extension Model {
                 place=try? await shelves.folder(of: copy)
                 if place != nil {break}
             }
-            guard let folder=place else{return}
-            let changes=library.changes[copy] ?? []
-            let work=Task.detached(priority:.userInitiated){try? SaveFiles.list(folder,changes:changes)}
-            if let list=await work.value {library.setFiles(list,for:copy)}
+            guard let folder=place,let item=line[copy],let archive=result(of: item) else{library.miss(copy);return}
+            let changes=library.changes[copy] ?? [],source=download(item)
+            let save=SaveLibraryStore.Editable(id:copy,root:rootSave(copy),archive:archive,folder:folder,extracted:nil,saved:source.flatMap{PS5Record.saved($0.record)},arrived:source?.arrived ?? item.added)
+            let work=Task.detached(priority:.userInitiated){try? SaveFiles.list(folder,changes:changes,dates:save.dates)}
+            if let list=await work.value {library.setFiles(list,for:copy)} else {library.miss(copy)}
         }
     }
     func measureStorage() {

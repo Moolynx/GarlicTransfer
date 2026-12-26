@@ -18,6 +18,10 @@ import Foundation
     func game(of item: WorkItem) -> String?
     /// How far a job is.
     func tell(_ id: UUID, _ step: WorkStep, _ words: String)
+    /// What else is known about it, for Details.
+    func tell(_ id: UUID, _ news: WorkNews)
+    /// All of it came back, and is being looked at now.
+    func cameBack(_ id: UUID)
     /// Something for the log.
     func note(_ words: String)
     /// These have a result now. Decrypted saves are there as folders, too, which the host may take.
@@ -27,6 +31,11 @@ import Foundation
     /// Something went wrong.
     /// - Returns: whether GarlicSaves still knows the sign-in.
     func failed(_ error: any Error) async -> Bool
+}
+
+extension WorkHost {
+    public func tell(_ id: UUID, _ news: WorkNews) {}
+    public func cameBack(_ id: UUID) {}
 }
 
 public struct WorkLimits: Sendable {
@@ -118,15 +127,18 @@ public struct WorkLimits: Sendable {
                     sending = nil
                     if let job = host.line[id]?.job { watch(id, job) }
                 case .arrived(let id, let file):
-                    do { try await finish(id, file) } catch { try await broke(id, error) }
+                    host.cameBack(id)
+                    do { try await finish(id, file) } catch { tell(id, error); try await broke(id, error) }
                     busy.remove(id)
                     host.ended(id)
                 case .notAccepted(let id, let error):
                     sending = nil
+                    tell(id, error)
                     host.ended(id)
                     try await refused(id, error)
                 case .broke(let id, let error):
                     busy.remove(id)
+                    tell(id, error)
                     host.ended(id)
                     try await broke(id, error)
                 }
@@ -184,7 +196,7 @@ public struct WorkLimits: Sendable {
     }
 
     private func submit(_ id: UUID, _ item: WorkItem, _ file: URL) async throws -> Job {
-        try await garlic.send(file, for: item.operation, account: item.account, news: { [weak self] words in await self?.host.note(words) }, progress: { [weak self] done, total in
+        try await garlic.send(file, for: item.operation, account: item.account, news: { [weak self] words in await self?.host.note(words) }, tell: { [weak self] news in await self?.host.tell(id, news) }, progress: { [weak self] done, total in
             await self?.host.tell(id, WorkStep(.uploading, done: done, total: total), "")
         })
     }
@@ -251,7 +263,9 @@ public struct WorkLimits: Sendable {
 
     private func told(_ id: UUID, _ news: JobNews) {
         switch news {
-        case .waiting(let place?, let count): host.tell(id, WorkStep(.waiting), "Place \(place)\(count.map { " of \($0)" } ?? "") in the queue")
+        case .waiting(let place?, let count):
+            host.tell(id, .place(place, of: count))
+            host.tell(id, WorkStep(.waiting), "Place \(place)\(count.map { " of \($0)" } ?? "") in the queue")
         case .waiting: host.tell(id, WorkStep(.waiting), "In the queue")
         case .working: host.tell(id, WorkStep(.processing), "Processing…")
         case .arriving(let done, let total): host.tell(id, WorkStep(.downloading, done: done, total: total), "")
@@ -284,6 +298,17 @@ public struct WorkLimits: Sendable {
     }
 
     // MARK: Trouble
+
+    /// Why a job stopped, unless somebody stopped it.
+    private func tell(_ id: UUID, _ error: any Error) {
+        switch error {
+        case is CancellationError, is Apart: return
+        case GarlicError.notSent(let why): host.tell(id, .stopped(why))
+        case GarlicError.unclear(let what): host.tell(id, .stopped("Nobody knows whether GarlicSaves has it: " + what))
+        case GarlicError.slowDown(let seconds): host.tell(id, .stopped("GarlicSaves asked for a break of \(Int(seconds.rounded(.up))) seconds"))
+        default: host.tell(id, .stopped(error.localizedDescription))
+        }
+    }
 
     /// Saves that shared a job were refused. One of them may be the reason, so they go one at a time now.
     private struct Apart: Error {}
@@ -415,8 +440,8 @@ struct WorkResult: Sendable {
             let save = try SaveFolder.unpack(file, to: place)
             if save.url.standardizedFileURL == place.standardizedFileURL { return [try result(save, one, file)] }
             // The archive is compared with the folder later, so both have to begin at the same place.
-            let packed = staging.appendingPathComponent("one.zip")
-            try save.pack(to: packed)
+            let packed = staging.appendingPathComponent("one.zip"), base = place.standardizedFileURL.path + "/", home = save.url.standardizedFileURL.path
+            try save.pack(to: packed, dates: dates(file, below: home.hasPrefix(base) ? home.dropFirst(base.count) + "/" : ""))
             return [try result(save, one, packed)]
         }
         try ZipArchive(file).unpack(to: place)
@@ -425,8 +450,13 @@ struct WorkResult: Sendable {
         try Together.check(saves.map(\.url.lastPathComponent), for: wanted.map(\.name))
         return try wanted.enumerated().map { index, one in
             let save = SaveFolder(url: place.appendingPathComponent(one.name, isDirectory: true)), packed = staging.appendingPathComponent("save-\(index).zip")
-            try save.pack(to: packed)
+            try save.pack(to: packed, dates: dates(file, below: one.name + "/"))
             return try result(save, one, packed)
         }
+    }
+
+    /// Packing again must not lose when the files were saved.
+    private static func dates(_ archive: URL, below home: String) -> [String: Date] {
+        Dictionary(SaveDates.written(in: archive).compactMap { path, date in path.hasPrefix(home) ? (String(path.dropFirst(home.count)), date) : nil }, uniquingKeysWith: { first, _ in first })
     }
 }

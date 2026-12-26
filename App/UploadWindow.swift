@@ -92,7 +92,7 @@ import GarlicCore
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = model.queueObstacle { return obstacle }
-        if model.working { return "Wait until the other work is done." }
+        if model.working { return model.workingWords }
         if sets.contains(where: { $0.parts.contains { $0.file.map { $0.console != host } ?? false } }) {
             return "These saves came from another PS5. They can only go back to that one."
         }

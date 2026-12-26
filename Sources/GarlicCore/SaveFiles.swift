@@ -8,10 +8,12 @@ public struct SaveFile:Identifiable,Equatable,Sendable {
     public let state:State
     /// Needed by the PS5 or by GarlicSaves. Changing one breaks the save.
     public let system:Bool
+    /// When it was last saved. Nil when nobody knows.
+    public let date:Date?
     public var id:String {path}
     public var name:String {path.split(separator:"/").last.map(String.init) ?? path}
-    public init(path:String,bytes:Int64,state:State,system:Bool) {
-        self.path=path;self.bytes=bytes;self.state=state;self.system=system
+    public init(path:String,bytes:Int64,state:State,system:Bool,date:Date?=nil) {
+        self.path=path;self.bytes=bytes;self.state=state;self.system=system;self.date=date
     }
 }
 public enum SaveFiles {
@@ -20,8 +22,9 @@ public enum SaveFiles {
         return parts.contains("sce_sys") || parts.last=="chives.json"
     }
     /// Every file of the save, by name, with what was done to it.
-    public static func list(_ folder:URL,changes:[SaveChange])throws->[SaveFile] {
-        let keys:Set<URLResourceKey>=[.isRegularFileKey,.fileSizeKey]
+    /// - Parameter dates: when the untouched files were last saved.
+    public static func list(_ folder:URL,changes:[SaveChange],dates:[String:Date]=[:])throws->[SaveFile] {
+        let keys:Set<URLResourceKey>=[.isRegularFileKey,.fileSizeKey,.contentModificationDateKey]
         guard let walker=FileManager.default.enumerator(at:folder,includingPropertiesForKeys:Array(keys)) else{throw GarlicError.told("Save folder unavailable.")}
         let root=folder.standardizedFileURL.path+"/"
         let known=Dictionary(changes.map{($0.path,$0.kind)},uniquingKeysWith:{first,_ in first})
@@ -39,7 +42,7 @@ public enum SaveFiles {
             case .changed:state = .changed
             default:state = .same
             }
-            files.append(SaveFile(path:path,bytes:Int64(values.fileSize ?? 0),state:state,system:isSystem(path)))
+            files.append(SaveFile(path:path,bytes:Int64(values.fileSize ?? 0),state:state,system:isSystem(path),date:state == .same ? dates[path] : values.contentModificationDate))
         }
         files+=changes.filter{$0.kind == .removed}.map{SaveFile(path:$0.path,bytes:Int64($0.before),state:.removed,system:isSystem($0.path))}
         return files.sorted{$0.path.localizedStandardCompare($1.path) == .orderedAscending}

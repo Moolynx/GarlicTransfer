@@ -96,6 +96,26 @@ final class PieceUploadTests: XCTestCase {
         XCTAssertEqual(rest, rest.sorted())
     }
 
+    func testSaysWhichPieceWentAgainAndWhy() async throws {
+        let server = FakeUploadServer(), heard = HeardWork()
+        server.trouble = { path, time in path.hasSuffix("/chunk/4") && time < 3 ? 503 : nil }
+        var one = upload(server)
+        one.tell = { await heard.add($0) }
+        _ = try await one.send(file, size: 1050)
+        let news = await heard.all
+        XCTAssertEqual(news.filter { if case .again = $0 { return true }; return false }, [.again(part: 5, tries: 1, because: "GarlicSaves answered 503"), .again(part: 5, tries: 2, because: "GarlicSaves answered 503")])
+        XCTAssertEqual(news.first, .parts(0, of: 11))
+        XCTAssertEqual(news.last, .parts(11, of: 11))
+
+        let broken = FakeUploadServer(), last = HeardWork()
+        broken.trouble = { path, _ in path.hasSuffix("/chunk/2") ? 503 : nil }
+        one = upload(broken)
+        one.tell = { await last.add($0) }
+        do { _ = try await one.send(file, size: 1050); XCTFail("should stop") } catch {}
+        let end = await last.all.last { if case .again = $0 { return true }; return false }
+        XCTAssertEqual(end, .again(part: 3, tries: 5, because: "GarlicSaves answered 503"))
+    }
+
     func testCarriesOnWhereItStopped() async throws {
         let server = FakeUploadServer()
         server.trouble = { path, _ in path.hasSuffix("/chunk/6") ? 0 : nil }
@@ -147,4 +167,9 @@ private final class Amounts: @unchecked Sendable {
     private var items: [Int64] = []
     func add(_ value: Int64) { lock.lock(); items.append(value); lock.unlock() }
     var all: [Int64] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+private actor HeardWork {
+    private(set) var all: [WorkNews] = []
+    func add(_ news: WorkNews) { all.append(news) }
 }

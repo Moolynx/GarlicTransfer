@@ -1,7 +1,7 @@
 import SwiftUI
 import GarlicCore
 
-/// Rename, What Changed and Undo My Edits, opened from any page.
+/// Rename and What Changed, opened from any page.
 struct SaveToolWindows:ViewModifier {
     @ObservedObject var model:Model
     @ObservedObject var library:SaveLibraryStore
@@ -21,12 +21,6 @@ struct SaveToolWindows:ViewModifier {
             } message:{_ in Text("Only changes the name in this app. The save itself is not touched.")}
             .onChange(of:library.request) {_,request in
                 if let request,request.tool == .rename {name=library.label(request.root) ?? library.gameName(request.root) ?? ""}
-            }
-            .confirmationDialog("Undo your edits?",isPresented:showing(.undo),titleVisibility:.visible,presenting:library.request) {request in
-                Button("Undo My Edits",role:.destructive) {model.undoEdits(request.save)}
-                Button("Cancel",role:.cancel) {}
-            } message:{request in
-                Text(verbatim:request.title+"\n"+"Your edited files will be replaced with the untouched save. This cannot be undone.")
             }
             .sheet(item:Binding<SaveToolRequest?>(get:{active && library.request?.tool == .changes ? library.request : nil},set:{if active && $0==nil {library.request=nil}})) {request in
                 SaveChangesView(title:request.title,changes:library.changes[request.save] ?? [])

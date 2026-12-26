@@ -281,7 +281,7 @@ private enum AppWindow: Identifiable {
             ImportAccountWindow(model: model, look: look, title: "Add an Encrypted Save", unchanged: true) { if let target = try? model.targetAccount() { open(.pickEncrypted(target)) } }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
         case .backups(let entry):
-            if let copy = entry.editable { BackupsWindow(model: model, copy: copy.id, title: entry.title, look: look) { self.window = nil } }
+            if let copy = entry.editable { BackupsWindow(model: model, copy: copy.id, title: entry.title, fromConsole: entry.original != nil, look: look) { self.window = nil } }
         case .pickFiles: picker { model.importPicked($0) }
         case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
         case .pickEncrypted(let target):

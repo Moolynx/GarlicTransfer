@@ -330,11 +330,12 @@ extension Model {
     func deleteFile(_ path: String, of id: UUID) {
         change(id, "Deleting the file…", "File deleted.") { folder, _, _ in try FileManager.default.removeItem(at: SaveFiles.url(path, in: folder)) }
     }
-    /// Puts back the untouched copy of a decrypted save.
+    /// Puts back the untouched copy of a decrypted save. The edits get a backup first.
     func undoEdits(_ id: UUID) {
         guard !busy, !shelving, let item = line[id], item.operation == .decrypt, let archive = result(of: item) else { return }
         launch(local: true) { [self] in
             status = "Restoring the untouched save…"
+            try await keepBackup(of: id)
             try await shelves.restore(id, from: archive)
             status = "Untouched save restored."
             refreshLibrary()
@@ -437,6 +438,7 @@ extension Model {
                 if (try? FileManager.default.contentsOfDirectory(atPath: batch.path)) == [PS5Transfers.Manifest.name] { try? FileManager.default.removeItem(at: batch) }
             }
             status = all.count == 1 ? "Deleted 1 save." : "Deleted \(all.count) saves."
+            measureStorage()
         } catch {
             status = "Not everything could be deleted: " + error.localizedDescription
             fileNotice = FileNotice(title: "Not everything was deleted", message: error.localizedDescription)

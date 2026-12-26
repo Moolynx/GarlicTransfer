@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import GarlicCore
 
 /// The work the app does together with the PS5. There is one at a time, but the
@@ -113,7 +114,13 @@ struct TransferBarText {
 @MainActor extension Model {
     /// The app's own jobs and the PS5 together.
     var working: Bool { busy || transferring }
+    /// The PS5 is connected, but nothing goes across: it waits for somebody to pick games.
+    var consoleWaits: Bool { transferring && transferKind == .get && getPhase == .choosing }
+    /// The PS5 needs the network, or keys from GarlicSaves, so the app's own jobs wait.
+    var consoleBusy: Bool { transferring && !consoleWaits }
     var uploading: Bool { transferKind == .send }
+    /// Why an upload has to wait.
+    var workingWords: String { consoleWaits && !busy ? "Disconnect from PS5 first." : "Wait until the other work is done." }
     var canTransfer: Bool {
         guard let console = selectedConsole else { return false }
         return !working && !searching && signedIn && console.isPaired
@@ -133,12 +140,14 @@ struct TransferBarText {
             }
         case .get:
             switch getPhase {
-            case .choosing: return TransferBarText(title: downloadEntries.isEmpty || !getGames.isEmpty ? "Your PS5 is waiting" : "Pick your games", detail: getGames.isEmpty ? "Your PS5 is waiting. Tap to pick them" : "Tap to pick more games, or to finish", calls: true)
+            case .choosing: return TransferBarText(title: getGames.isEmpty ? "Pick your games" : "Your PS5 is still connected", detail: getGames.isEmpty ? "Your PS5 is waiting" : "Get more games, or disconnect it to play", calls: true)
             case .copying: return TransferBarText(title: "Getting saves from your PS5", detail: getGames.first { $0.state == .copying }.map { GameTitles.name($0.titleID) } ?? "")
             case .closing: return TransferBarText(title: "Your PS5 is restarting", detail: "Wait for its home screen")
             case .start, .connecting, .arrived, .ended: return TransferBarText(title: "Connecting to your PS5", detail: transferStep, calls: getWantsPower)
             }
         case nil:
+            // What runs is more use to see. This is still there when it is done.
+            if workProgress.display != nil { return nil }
             let count = sessionDownloadsToDecrypt.count
             if getPhase == .arrived, count > 0 {
                 return TransferBarText(title: count == 1 ? "1 save arrived" : "\(count) saves arrived", detail: "Tap to pick what to decrypt", over: true, calls: true)
@@ -235,11 +244,25 @@ struct TransferBarText {
         if !message.hasPrefix("[") { transferStep = message }
     }
 
-    private func report(_ lines: [LogLine]) -> String {
-        ([AppBuild.display] + lines.map { "\($0.date.formatted(date: .omitted, time: .standard)) \($0.words)" }).joined(separator: "\n")
+    private func report(_ first: [String], _ lines: [LogLine]) -> String {
+        (["GarlicTransfer \(AppBuild.display), \(Here.system) \(UIDevice.current.systemVersion)"] + first + lines.map { "\($0.date.formatted(date: .omitted, time: .standard)) \($0.words)" }).joined(separator: "\n")
     }
-    var transferReport: String { report(transferLines) }
-    var workReport: String { report(workLines) }
+    var transferReport: String { report([], transferLines) }
+    /// The steps of every save, and below them what was said. Saves go by number, so nobody's names are in it.
+    var workReport: String {
+        guard let run = workRun else { return report([], workLines) }
+        var words: [String] = [], number = 0
+        for item in run.items.compactMap({ line[$0] }) {
+            number += 1
+            words.append("\nSave \(number), \(gameID(of: item.id) ?? "no game"), \(run.operation.rawValue), \(size(workBytes(item)))" + (item.leader.map { $0 == item.id ? "" : ", sent together with another one" } ?? ""))
+            guard let trace = workProgress.traces[item.leader ?? item.id], item.leader == nil || item.leader == item.id else { continue }
+            for step in trace.steps {
+                let running = !trace.isOver && step.ended == nil
+                words.append(([step.began.formatted(date: .omitted, time: .standard), step.title(run.operation, running: running) + ", " + WorkClock.text(step.seconds(Date()))] + step.facts(running: running, size: size)).joined(separator: "  "))
+            }
+        }
+        return report([hidingPeople(words.joined(separator: "\n")), ""], workLines)
+    }
 
     // MARK: Decrypting waits for the PS5
 
@@ -250,7 +273,7 @@ struct TransferBarText {
     }
 
     func startWaiting() {
-        guard !working, !waitingForPS5.isEmpty else { return }
+        guard !busy, !consoleBusy, !waitingForPS5.isEmpty else { return }
         let operations = waitingForPS5
         waitingForPS5 = []
         launch { [self] in
@@ -292,7 +315,8 @@ struct TransferBarText {
             defer {
                 downloadEntries = []
                 getWantsPower = false
-                getPhase = !sessionDownloads.isEmpty ? .arrived : transferStopped || finishGetting == nil ? .start : .ended
+                // Some may be decrypted already, so there is only something to pick when others are left.
+                getPhase = !sessionDownloadsToDecrypt.isEmpty ? .arrived : transferStopped || finishGetting == nil ? .start : .ended
             }
             try Disk.makeFolder(downloadsFolder)
             // Both take a moment, so they happen at the same time.
@@ -309,7 +333,7 @@ struct TransferBarText {
             let arrived: @Sendable ([PS5File]) async -> Void = { [weak self] files in await self?.gameArrived(files) }
             let finish: @Sendable () async throws -> Bool = { [weak self] in await self?.finishAnswer() ?? true }
             try await PS5Transfers.getSaves(from: console, at: found, approval: approval, hardware: hardware, into: downloadsFolder, memory: ps5Folder, api: garlic, report: report, progress: progress, choose: choose, arrived: arrived, finish: finish)
-            if !sessionDownloads.isEmpty { notify("Your saves arrived", "Open GarlicTransfer to pick what to decrypt.") }
+            if !sessionDownloadsToDecrypt.isEmpty { notify("Your saves arrived", "Open GarlicTransfer to pick what to decrypt.") }
         }
     }
 
@@ -331,7 +355,8 @@ struct TransferBarText {
         transferCounter.end()
         getStep = 3
         getPhase = .choosing
-        if !getGames.isEmpty { notify("Your saves arrived", "Your PS5 is waiting. Pick more games or finish.") }
+        if !getGames.isEmpty { notify("Your saves arrived", "Your PS5 is still connected. Pick more games, or disconnect it to play.") }
+        startWaiting()
         // The PS5 does not wait for ever. Say so once, half way.
         var called = false
         let started = Date()
@@ -361,8 +386,8 @@ struct TransferBarText {
         chosenGames = ids
     }
 
-    /// The PS5 leaves Data Transfer, which restarts it.
-    func finishGettingNow() {
+    /// The PS5 leaves Data Transfer, which restarts it. What the app decrypts goes on.
+    func disconnect() {
         guard transferKind == .get, finishGetting == nil, getPhase == .choosing else { return }
         finishGetting = true
         getPhase = .closing
@@ -387,6 +412,7 @@ struct TransferBarText {
                 await shareRoom(file)
                 await shelve(file)
             }
+            measureStorage()
         }
     }
 

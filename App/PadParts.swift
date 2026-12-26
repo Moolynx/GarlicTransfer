@@ -132,16 +132,18 @@ struct SearchField:View {
     @Binding var text:String
     var focus:FocusState<Bool>.Binding
     let look:PadLook
+    var hint:LocalizedStringKey="Search"
+    var height:CGFloat=40
     var body:some View {
         HStack(spacing:8) {
             Image(systemName:"magnifyingglass").font(.system(size:15)).foregroundStyle(Color.secondary).accessibilityHidden(true)
-            TextField("Search",text:$text).font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled().focused(focus)
+            TextField(hint,text:$text).font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled().focused(focus)
             if !text.isEmpty {
                 Button {text=""} label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}
                     .buttonStyle(.plain).accessibilityLabel(Text("Clear search"))
             }
         }
-        .padding(.horizontal,14).frame(height:40).background(Capsule().fill(look.raised))
+        .padding(.horizontal,height>40 ? 18 : 14).frame(height:height).background(Capsule().fill(look.raised))
     }
 }
 /// What a save is doing, or what was last done with it.
@@ -150,8 +152,8 @@ struct EntryStatus:View {
     @ObservedObject var progress:WorkProgressStore
     let entry:SaveEntry
     let work:EntryWork?
-    /// Say when, where the row has no date of its own.
-    var dated=false
+    /// Said behind it, where the row has no columns.
+    var after=""
     /// A few words, for the list.
     var brief=false
     private func running(_ work:EntryWork)->String {
@@ -185,19 +187,9 @@ struct EntryStatus:View {
         case .done:return "Sent to your PS5"
         }
     }
-    private var date:Date? {
-        switch entry.step {
-        case .decrypt:return nil
-        case .edit:return entry.editable?.date
-        case .encrypt:return entry.edited
-        case .upload:return entry.result?.date
-        case .done:return entry.copies.compactMap{model.library.uploaded($0.id)}.max()
-        }
-    }
     var body:some View {
         if let work {Text(verbatim:running(work)).monospacedDigit()}
-        else if dated,let date {Text(verbatim:resting()+", "+model.when(date,inside:true))}
-        else {Text(verbatim:resting())}
+        else {Text(verbatim:resting()+after)}
     }
 }
 /// Problems and finished work, above the saves.

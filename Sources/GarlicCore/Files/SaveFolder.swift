@@ -114,8 +114,9 @@ public struct SaveFolder: Sendable, Equatable {
     // MARK: Packing
 
     /// The save as the archive GarlicSaves wants, with nothing above it.
-    public func pack(to archive: URL) throws {
-        try ZipArchive.pack(Self.parts(of: url).map { ZipArchive.Item($0.path, $0.file) }, to: archive, smaller: true)
+    /// - Parameter dates: when its files were last saved. Without them, the same files always make the same archive.
+    public func pack(to archive: URL, dates: [String: Date] = [:]) throws {
+        try ZipArchive.pack(Self.parts(of: url).map { ZipArchive.Item($0.path, $0.file, date: dates[$0.path]) }, to: archive, smaller: true)
     }
 
     /// Several saves in one archive, each in a folder of its own.

@@ -27,6 +27,10 @@ import GarlicCore
         /// The same without the game, for a window that shows the game itself.
         var short:String
         var detail:String
+        /// The figures alone, for the window that shows every save: "Coming back, 309 of 498 MB, 7 MB/s, about 0:27 left".
+        var figures:String
+        /// How many saves were started together.
+        var count:Int
         /// Progress of the part that is moving now. Nil while a save waits.
         var current:Double?
         /// Progress of everything that was started together.
@@ -50,6 +54,8 @@ import GarlicCore
     private var entries:[UUID:Entry]=[:]
     private var order:[UUID]=[]
     private var highest=0.0
+    /// What happened to each job, for Details. It stays after the work is over, until something else begins.
+    private(set) var traces:[UUID:WorkTrace]=[:]
     private var ticker:Task<Void,Never>?
 
     func begin(_ value:Kind,subject name:String="",total count:Int=1) {
@@ -68,6 +74,8 @@ import GarlicCore
     }
     func end() {
         ticker?.cancel();ticker=nil
+        // Whatever still ran was paused.
+        for (id,trace) in traces where !trace.isOver {traces[id]?.pause()}
         kind=nil;subject="";finished=0;total=0;entries=[:];order=[];highest=0
         if display != nil {display=nil}
     }
@@ -76,8 +84,13 @@ import GarlicCore
         finished=max(0,done);total=max(1,count)
         refresh()
     }
+    func forgetTraces() {traces=[:]}
+    func update(_ id:UUID,_ news:WorkNews) {traces[id,default:WorkTrace()].tell(news)}
+    /// All of it came back, and is being looked at.
+    func check(_ id:UUID) {traces[id]?.check()}
     func update(_ id:UUID,_ step:WorkStep,note:String="",saves:Int=1) {
         guard kind != nil else{return}
+        traces[id,default:WorkTrace()].tell(step)
         var entry=entries[id] ?? Entry(step:step,note:note,since:Date(),saves:saves)
         if entry.step.stage != step.stage {
             entry.since=Date();entry.speed=TransferSpeed()
@@ -102,6 +115,7 @@ import GarlicCore
     func remove(_ id:UUID) {
         guard entries.removeValue(forKey:id) != nil else{return}
         order.removeAll{$0==id}
+        if traces[id]?.isOver == false {traces[id]?.finish()}
         refresh()
     }
     private func text(_ value:String)->String {localize?(value) ?? value}
@@ -134,6 +148,20 @@ import GarlicCore
             return parts.joined(separator:" · ")
         }
     }
+    private func figures(_ entry:Entry)->String {
+        let step=entry.step,elapsed=WorkClock.text(Int(Date().timeIntervalSince(entry.since)))
+        switch step.stage {
+        case .preparing:return "Getting it ready"
+        case .waiting:return (entry.note.isEmpty ? "In the queue" : entry.note)+", "+elapsed
+        case .processing:return "GarlicSaves is working on it, "+elapsed
+        case .uploading,.downloading:
+            var parts=[step.stage == .uploading ? "Sending" : "Coming back"]
+            if step.total>0 {parts.append(WorkTrace.Step.amount(step.done,step.total,size))}
+            if let speed=entry.speed.bytesPerSecond {parts.append(size(Int64(speed))+"/s")}
+            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append("about \(WorkClock.text(left)) left")}
+            return parts.joined(separator:", ")
+        }
+    }
     private func refresh() {
         guard let kind else{return}
         let shares=entries.values.map{entry->Double in
@@ -148,7 +176,9 @@ import GarlicCore
             title+=" · "+count;short+=" · "+count
         }
         let entry=shown
+        let now=entry.map{figures($0)} ?? "Getting it ready"
         let next=Display(title:title,short:short,detail:entry.map{detail($0)} ?? text("Preparing…"),
+                         figures:total>1 ? "\(min(finished,total)) of \(total) done, "+now.prefix(1).lowercased()+now.dropFirst() : now,count:total,
                          current:entry?.step.fraction,overall:highest)
         guard next != display else{return}
         display=next

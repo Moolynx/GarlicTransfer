@@ -255,7 +255,7 @@ struct GamesPage:View {
         }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
     }
     @ViewBuilder private func content(_ all:[GameEntries])->some View {
-        let games=sort.sorted(found(all),turned:turned),work=model.entryWork()
+        let games=sort.sorted(found(all),turned:turned,room:{model.room($0)}),work=model.entryWork()
         if all.isEmpty {
             StartPage(model:model,look:look,style:style,actions:actions,narrow:narrow)
         } else if asList {
@@ -359,11 +359,13 @@ private struct GameTile:View {
             }.contentShape(Rectangle())
     }
     private var status:some View {Text(verbatim:headline).foregroundStyle(waiting ? look.accent : Color.secondary).lineLimit(1)}
-    /// How it stands and which version it is. Without room for all of it the ID goes, then the flag.
+    private var bytes:some View {Text(verbatim:model.size(model.room(game))).monospacedDigit().lineLimit(1)}
+    /// How it stands, which version it is and its size. Without room for all of it the ID goes, then the flag, then the size.
     private var facts:some View {
         ViewThatFits(in:.horizontal) {
-            HStack(spacing:7) {status;GameBadge(id:game.id)}
-            HStack(spacing:7) {status;GameBadge(id:game.id,short:true)}
+            HStack(spacing:7) {status;GameBadge(id:game.id);Spacer(minLength:0);bytes}
+            HStack(spacing:7) {status;GameBadge(id:game.id,short:true);Spacer(minLength:0);bytes}
+            HStack(spacing:7) {status;Spacer(minLength:0);bytes}
             status
         }
     }
@@ -375,7 +377,7 @@ private struct GameTile:View {
             if !small {facts.font(.system(narrow || size == .medium ? .footnote : .subheadline)).foregroundStyle(.secondary)}
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,small ? 7 : 10)
     }
-    private var spoken:String {[game.name,headline,regions.words(game.id)].filter{!$0.isEmpty}.joined(separator:", ")}
+    private var spoken:String {[game.name,headline,model.size(model.room(game)),regions.words(game.id)].filter{!$0.isEmpty}.joined(separator:", ")}
     var body:some View {
         Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
             .buttonStyle(.plain).hoverEffect(.lift)

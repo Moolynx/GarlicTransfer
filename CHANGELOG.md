@@ -2,6 +2,36 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.4
+
+27 December 2026, based on GarlicTransfer 0.4.31
+
+### The page of a game
+
+- Search all files of a game. Each file stays below its save.
+- Sort saves and files by name, last saved or size.
+- An opened save shows its changed files and the newest three. **Show All** shows the rest.
+- Swipe a save or a file to the right to show it in Files or to export it, and to the left for what takes something away.
+- **Backup / Restore** takes the place of Undo All Edits and Backups. It also goes back to the save as it came from your PS5, and your edits always get a backup first. Every backup shows its time, and deleting one asks first.
+- The headings Current Copies and Earlier Copies are gone, because the dates already say it. **Delete Earlier Copies** is in **Manage** now, and **Select** is beside it.
+- The PS5's own backups come last.
+
+### While your PS5 is connected
+
+- **Disconnect from PS5** takes the place of Finish. It is in the line at the bottom and in the window of the work, too.
+- Decrypting starts right away while your PS5 is still connected. It only waits while saves are being copied.
+- There is one line at the bottom instead of two.
+- The window of the work shows the cover of the game. **Details** shows every step with its figures, and why something stopped. **Copy Log** and **Share Log** have all of it, without accounts or keys.
+
+### Posters and lists
+
+- Posters show how much space a game takes, the same number as in the list, on its page and in the storage settings.
+- Picking games on your PS5 always has a search.
+
+### Fixed
+
+- A save whose files are missing says so now, instead of loading forever.
+
 ## 0.9.3
 
 26 December 2026, based on GarlicTransfer 0.4.31

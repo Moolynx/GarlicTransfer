@@ -38,6 +38,10 @@ import FoundationNetworking
     func game(of item: WorkItem) -> String? { games[item.id] }
     func tell(_ id: UUID, _ step: WorkStep, _ words: String) { steps.append(step.stage) }
     func note(_ words: String) { notes.append(words) }
+    var news: [WorkNews] = []
+    var back: [UUID] = []
+    func tell(_ id: UUID, _ news: WorkNews) { self.news.append(news) }
+    func cameBack(_ id: UUID) { back.append(id) }
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async {
         done += ids
         for (id, folder) in folders {
@@ -267,6 +271,8 @@ final class WorkRunnerTests: FolderCase {
         XCTAssertEqual(ids.map { host.line[$0]?.state }, [.failed, .done, .failed, .lost])
         XCTAssertEqual(host.errors.count, 3)
         XCTAssertEqual(host.line[ids[0]]?.trouble, "mount error")
+        XCTAssertEqual(host.news.filter { $0 == .stopped("mount error") }.count, 2)
+        XCTAssertEqual(host.back, [ids[1]])
     }
 
     @MainActor func testTwoFailuresInARowEndIt() async throws {

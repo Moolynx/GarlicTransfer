@@ -8,6 +8,7 @@ import GarlicCore
 struct RedButton: View {
     let title: LocalizedStringKey
     var height: CGFloat = 46
+    var sides: CGFloat = 26
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     private static let red = Color(red: 0.69, green: 0.27, blue: 0.23)
@@ -15,7 +16,7 @@ struct RedButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(Color.white.opacity(enabled ? 1 : 0.6))
-                .padding(.horizontal, 26).frame(minHeight: height)
+                .padding(.horizontal, sides).frame(minHeight: height)
                 .background(Capsule().fill(Self.red.opacity(enabled ? 1 : 0.4))).contentShape(Capsule())
         }.buttonStyle(.plain).hoverEffect(.highlight)
     }
@@ -56,18 +57,45 @@ struct TransferFooter: View {
     }
 }
 
-/// Everything the app and the PS5 said, for when something goes wrong. For the app's
-/// own work it is what GarlicSaves said.
+/// The line that opens the details, with the ways to hand on the log while they are open.
+struct DetailsHead: View {
+    @Binding var open: Bool
+    let report: () -> String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Button { open.toggle() } label: {
+                HStack {
+                    Text("Details").font(.subheadline)
+                    Spacer(minLength: 8)
+                }.foregroundStyle(.secondary).frame(minHeight: 48).contentShape(Rectangle())
+            }.accessibilityValue(Text(LocalizedStringKey(open ? "Open" : "Closed")))
+            if open {
+                Group {
+                    Button(copied ? "Copied" : "Copy Log") {
+                        UIPasteboard.general.string = report()
+                        copied = true
+                        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); copied = false }
+                    }
+                    ShareLink(item: report()) { Text("Share Log") }
+                }.font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1).fixedSize().frame(minHeight: 48)
+            }
+            Button { open.toggle() } label: {
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 20, height: 48).contentShape(Rectangle())
+            }.accessibilityHidden(true)
+        }.buttonStyle(.plain)
+    }
+}
+
+/// Everything the app and the PS5 said, for when something goes wrong.
 struct TransferDetails: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @ObservedObject var model: Model
     let look: PadLook
-    var work = false
-    /// The box opens below what is on screen, so the page around it may want to scroll.
-    var opened: () -> Void = {}
     @State private var open = false
-    private var lines: [LogLine] { work ? model.workLines : model.transferLines }
-    private var report: String { work ? model.workReport : model.transferReport }
+    private var lines: [LogLine] { model.transferLines }
 
     private func line(_ line: LogLine) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -87,20 +115,8 @@ struct TransferDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { open.toggle(); if open { opened() } } label: {
-                HStack {
-                    Text("Details").font(.subheadline)
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
-                }.foregroundStyle(.secondary).frame(minHeight: 48).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityValue(Text(LocalizedStringKey(open ? "Open" : "Closed")))
-            if open {
-                box
-                HStack(spacing: 24) {
-                    Button("Copy") { UIPasteboard.general.string = report }
-                    ShareLink(item: report) { Text("Share") }
-                }.font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).buttonStyle(.plain).frame(minHeight: 40)
-            }
+            DetailsHead(open: $open) { model.transferReport }
+            if open { box.padding(.bottom, 8) }
         }
     }
 }
@@ -168,58 +184,6 @@ struct TransferTrouble: View {
     }
 }
 
-/// The line along the bottom of every page while the PS5 is busy with this iPad.
-struct TransferBar: View {
-    @AppStorage("privacyMode") private var privacyMode = false
-    @ObservedObject var model: Model
-    @ObservedObject var counter: TransferCounter
-    let look: PadLook
-    let show: () -> Void
-
-    private func detail(_ bar: TransferBarText) -> String {
-        guard let now = counter.now, now.done > 0 else { return bar.detail }
-        return [privacyMode ? "" : bar.detail, "\(now.percent)%", TransferCounter.left(now) ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-    private func words(_ bar: TransferBarText) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                Text(verbatim: bar.title).font(.subheadline.weight(.medium))
-                Text(verbatim: detail(bar)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }.lineLimit(1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: bar.title).font(.subheadline.weight(.medium))
-                Text(verbatim: detail(bar)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-            }.lineLimit(1).truncationMode(.middle)
-        }
-    }
-
-    var body: some View {
-        if let bar = model.transferBar {
-            HStack(spacing: 12) {
-                Button(action: show) {
-                    HStack(spacing: 12) {
-                        if bar.calls { Circle().fill(look.accent).frame(width: 8, height: 8).accessibilityHidden(true) }
-                        words(bar)
-                        Spacer(minLength: 8)
-                        Text("Show").font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    }.foregroundStyle(Color.primary).frame(minHeight: 52).contentShape(Rectangle())
-                }.buttonStyle(.plain).hoverEffect(.highlight)
-                if bar.over { IconButton(symbol: "xmark", name: "Dismiss") { model.dismissTransfer() }.padding(.trailing, -12) }
-            }
-            .padding(.horizontal, 32).background(.bar, ignoresSafeAreaEdges: [.horizontal, .bottom])
-            .overlay(alignment: .top) {
-                GeometryReader { space in
-                    ZStack(alignment: .leading) {
-                        Color.primary.opacity(0.1)
-                        look.accent.frame(width: space.size.width * (counter.now?.fraction ?? 0))
-                    }
-                }.frame(height: 2)
-            }
-        }
-    }
-}
-
 /// Getting saves from the PS5, from connecting to picking what to decrypt.
 struct GetWindow: View {
     @AppStorage("privacyMode") private var privacyMode = false
@@ -231,7 +195,7 @@ struct GetWindow: View {
     @State private var picked: Set<UInt32> = []
     @State private var search = ""
     @State private var user = ""
-    @State private var askFinish = false
+    @State private var askDisconnect = false
     @State private var showUsers = false
     @State private var ticked: Set<UUID> = []
     @State private var width: CGFloat = 800
@@ -258,10 +222,7 @@ struct GetWindow: View {
         }
         .background(look.raised.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
-        .alert("Restart Your PS5?", isPresented: $askFinish) {
-            Button("Finish", role: .destructive) { model.finishGettingNow() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("This ends the transfer. Your PS5 restarts by itself and is ready to play again.") }
+        .modifier(DisconnectQuestion(model: model, asking: $askDisconnect))
         .sheet(isPresented: $showUsers) { ConsoleUsers(model: model, look: look) { showUsers = false } }
         .onChange(of: model.downloadEntries.map(\.id), initial: true) { _, ids in entriesChanged(ids) }
         .onChange(of: model.getPhase, initial: true) { _, phase in if phase == .arrived { tickFirst() } }
@@ -298,7 +259,7 @@ struct GetWindow: View {
             inside {
                 Text("Nothing on your PS5 is changed.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
                 TransferTrouble(model: model, look: look).padding(.bottom, 16)
-                Text("Close your game on the PS5 first. The PS5 restarts when you finish.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                Text("Close your game on the PS5 first. The PS5 restarts when you disconnect it.").font(.callout).fixedSize(horizontal: false, vertical: true)
                 if let reason { Text(reason).font(.subheadline).foregroundStyle(.orange).padding(.top, 14) }
                 if !model.transferLines.isEmpty { TransferDetails(model: model, look: look).padding(.top, 12) }
             }
@@ -398,7 +359,7 @@ struct GetWindow: View {
     private var choosePage: some View {
         let shown = visible
         return VStack(spacing: 0) {
-            if model.downloadEntries.count > 12 {
+            if !model.downloadEntries.isEmpty {
                 SearchField(text: $search, focus: $searching, look: PadLook(ground: look.ground, raised: look.soft, accent: look.accent, button: look.button, onButton: look.onButton, covers: look.covers))
                     .padding(.horizontal, 26).padding(.bottom, 10)
             }
@@ -419,10 +380,10 @@ struct GetWindow: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     pickedText.font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    if !narrow { Text("Finish restarts your PS5").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
+                    if !narrow { Text("Disconnecting restarts your PS5").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
                 }
                 Spacer(minLength: 8)
-                RedButton(title: "Finish") { askFinish = true }
+                RedButton(title: "Disconnect from PS5") { askDisconnect = true }.fixedSize()
                 PillButton(title: "Get Saves", look: look, style: .filled, height: 46) { model.getGames(picked); picked = [] }.disabled(picked.isEmpty)
             }.padding(.horizontal, 26).padding(.vertical, 14)
         }

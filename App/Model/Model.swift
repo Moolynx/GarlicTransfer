@@ -218,6 +218,7 @@ import GarlicCore
         refreshLibrary()
         Task {
             await lookForBackups()
+            measureStorage()
             await checkAccount(force: true)
             // The network needs a moment, too.
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -239,6 +240,7 @@ import GarlicCore
         problemOperation = nil
         workRun = nil
         workLines = []
+        workProgress.forgetTraces()
         updateScreenLock()
         if !local { beginTime() }
         task = Task { [weak self] in

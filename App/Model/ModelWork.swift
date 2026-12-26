@@ -70,6 +70,8 @@ extension Model: WorkHost {
     func group(of item: WorkItem) -> String? { download(item).map { $0.folder } }
     func game(of item: WorkItem) -> String? { download(item)?.game }
 
+    func tell(_ id: UUID, _ news: WorkNews) { workProgress.update(id, news) }
+    func cameBack(_ id: UUID) { workProgress.check(id) }
     func tell(_ id: UUID, _ step: WorkStep, _ words: String) { workProgress.update(id, step, note: words, saves: line.companions(of: id).count) }
     func note(_ words: String) { log(running?.topic ?? "Work", words) }
     func ended(_ id: UUID) { workProgress.remove(id) }
@@ -95,8 +97,9 @@ extension Model: WorkHost {
 
     /// Works through everything that waits for this. It has to be called inside `launch`.
     func run(_ operation: GarlicCore.Operation) async throws {
-        // The PS5 only waits a short while for its keys, so it comes first.
-        if transferring { return waitForPS5(operation) }
+        // The PS5 only waits a short while for its keys, and copying needs the network, so it comes first.
+        // While it waits for somebody to pick games it needs neither.
+        if consoleBusy { return waitForPS5(operation) }
         let batch = line.pending(operation)
         guard !batch.isEmpty else { return }
         finishedWork = nil
@@ -205,7 +208,7 @@ extension Model: WorkHost {
     /// Goes on with what was interrupted. Never with what somebody paused, and never past
     /// a save nobody knows the fate of.
     func carryOn() {
-        guard switches.carryOn, foreground, !working, signedIn, let operation = interrupted else { return }
+        guard switches.carryOn, foreground, !busy, !consoleBusy, signedIn, let operation = interrupted else { return }
         let open = line.pending(operation).filter(\.isOpen)
         guard AutoResume.allowed(attempts: attempts, waiting: open.count, unconfirmed: open.filter { $0.state == .sending }.count) else { return }
         interrupted = nil

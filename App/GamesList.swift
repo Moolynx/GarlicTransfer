@@ -60,18 +60,14 @@ struct EntryList:View {
             }.foregroundStyle(sort==value ? Color.primary : Color.secondary).frame(minHeight:34).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityHint(Text("Sorts the list")).accessibilityAddTraits(sort==value ? .isSelected : [])
     }
-    /// The parts every row has: name, status, date and size, then room for an arrow.
-    private func row<Name:View,Status:View,Day:View,Size:View>(arrow:Bool=false,long:Bool=false,@ViewBuilder name:()->Name,@ViewBuilder status:()->Status,@ViewBuilder date:()->Day,@ViewBuilder size:()->Size)->some View {
+    /// The parts every row has: name, status, date and size.
+    private func row<Name:View,Status:View,Day:View,Size:View>(long:Bool=false,@ViewBuilder name:()->Name,@ViewBuilder status:()->Status,@ViewBuilder date:()->Day,@ViewBuilder size:()->Size)->some View {
         let columns=columns
         return HStack(spacing:12) {
             name().frame(maxWidth:.infinity,alignment:.leading)
             if columns.status>0 {status().frame(width:columns.status+(long && columns.date>0 ? columns.date+12 : 0),alignment:.leading)}
             if columns.date>0,!long {date().frame(width:columns.date,alignment:.leading)}
             if columns.size>0 {size().monospacedDigit().frame(width:columns.size,alignment:.trailing)}
-            if !picking {
-                Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Color.secondary).opacity(arrow ? 1 : 0)
-                    .frame(width:18,alignment:.trailing).accessibilityHidden(true)
-            }
         }.font(.subheadline).lineLimit(1)
     }
     private func size(_ bytes:Int64)->some View {Text(verbatim:model.size(bytes)).foregroundStyle(.secondary)}
@@ -118,7 +114,7 @@ struct EntryList:View {
                     }
                 }
             }
-        } status:{Text(verbatim:status(game)).foregroundStyle(.secondary)} date:{date(game.saved)} size:{size(game.bytes)}
+        } status:{Text(verbatim:status(game)).foregroundStyle(.secondary)} date:{date(game.saved)} size:{size(model.room(game))}
         .padding(.vertical,narrow ? 8 : 0).frame(minHeight:64).background {shade(ids)}.contentShape(Rectangle())
         .onTapGesture(coordinateSpace:.global) {place in
             if picking {toggle(ids)} else {leave("game-"+game.id,place);actions.go(.game(game.id))}
@@ -132,7 +128,7 @@ struct EntryList:View {
     private func saveRow(_ entry:SaveEntry,older:Bool,nested:Bool)->some View {
         let running=work[entry.id],under=columns.none
         let state=EntryStatus(model:model,progress:model.workProgress,entry:entry,work:running,brief:true)
-        return row(arrow:true) {
+        return row {
             HStack(spacing:4) {
                 tick([entry.id],entry.title)
                 LockMark(open:entry.editable != nil).padding(.trailing,4)
@@ -156,11 +152,6 @@ struct EntryList:View {
         .onDrag {model.dragItem(entry.newest)}
         .contextMenu {if !picking {SaveMenu(model:model,entry:entry,work:running,actions:actions)}}
         .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(picking ? [] : .isButton)
-    }
-    private func headingRow(_ game:GameEntries,earlier:Bool)->some View {
-        Text(earlier ? "Earlier Copies" : "Current Copies").font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
-            .padding(.leading,indent(40,14)).frame(maxWidth:.infinity,minHeight:40,alignment:.leading).contentShape(Rectangle())
-            .contextMenu {if earlier,!picking {EarlierMenu(model:model,game:game,actions:actions)}}
     }
     private func versionRow(_ version:GameVersion,_ game:GameEntries,opened:Bool)->some View {
         let name=model.moment(version.date),words=model.words(version,user:game.shared),ids=Set(version.entries.map(\.id))
@@ -193,38 +184,32 @@ struct EntryList:View {
     /// A game that came here once needs no groups: its saves are right below it.
     private func all(_ state:GroupState)->[SaveLine] {
         var result:[SaveLine]=[]
-        func add(_ versions:[GameVersion],_ game:GameEntries) {
-            for version in versions {
-                result.append(.version(version,game))
-                if opened(version,state) {result+=version.entries.map{.save($0,older:!version.latest,nested:true)}}
-            }
-        }
         for game in games {
             result.append(.game(game))
             guard opened(game) else{continue}
             if game.versions.count==1 {result+=game.entries.map{.save($0,older:false,nested:false)};continue}
-            let current=game.current,earlier=game.earlier
-            if !current.isEmpty {result.append(.heading(game,earlier:false));add(current,game)}
-            if !earlier.isEmpty {result.append(.heading(game,earlier:true));add(earlier,game)}
+            for version in game.current+game.earlier {
+                result.append(.version(version,game))
+                if opened(version,state) {result+=version.entries.map{.save($0,older:!version.latest,nested:true)}}
+            }
         }
         return result
     }
     @ViewBuilder private func view(_ line:SaveLine,_ state:GroupState)->some View {
         switch line {
         case .game(let game):gameRow(game,opened:opened(game))
-        case .heading(let game,let earlier):headingRow(game,earlier:earlier)
         case .version(let version,let game):versionRow(version,game,opened:opened(version,state))
         case .save(let entry,let older,let nested):saveRow(entry,older:older,nested:nested)
-        case .loading,.file,.system:EmptyView()
+        case .loading,.file,.system,.more,.words,.missing:EmptyView()
         }
     }
-    private func question(_ line:SaveLine)->(()->Void)? {
+    private func swipes(_ line:SaveLine)->RowSwipes? {
         if picking {return nil}
         switch line {
-        case .game(let game):return model.canDelete(game.entries) ? {actions.ask(model.question(deleting:game.entries,named:game.name))} : nil
-        case .version(let version,_):return model.canDelete(version.entries) ? {actions.ask(model.question(deleting:version))} : nil
-        case .save(let entry,_,_):return model.canDelete([entry]) ? {actions.ask(model.question(deleting:entry))} : nil
-        case .heading,.loading,.file,.system:return nil
+        case .game(let game):return RowSwipes(delete:game.entries,model.question(deleting:game.entries,named:game.name),model:model,actions:actions)
+        case .version(let version,_):return RowSwipes(delete:version.entries,model.question(deleting:version),model:model,actions:actions)
+        case .save(let entry,_,_):return RowSwipes(entry,model:model,actions:actions)
+        case .loading,.file,.system,.more,.words,.missing:return nil
         }
     }
 
@@ -252,9 +237,8 @@ struct EntryList:View {
                 if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).padding(.vertical,8).plainRow(padding)}
                 heading.plainRow(padding)
                 ForEach(all(state)) {line in
-                    let ask=question(line)
                     view(line,state).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
-                        .modifier(SlideToDelete(allowed:ask != nil,ask:ask)).plainRow(padding)
+                        .modifier(SwipedRow(swipes:swipes(line))).plainRow(padding)
                 }
                 if games.isEmpty {ContentUnavailableView("Nothing matches your search",systemImage:"magnifyingglass").padding(.top,60).frame(maxWidth:.infinity).plainRow(padding)}
                 else {ListHint(text:picking ? "Tick what you want." : "Tap a save to open it in its game. Hold a row for more.").plainRow(padding)}

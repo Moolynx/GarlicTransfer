@@ -12,6 +12,8 @@ public struct ZipArchive: Sendable {
         public let size: Int
         public let checksum: UInt32
         public let isFolder: Bool
+        /// When it was changed last, if the archive says so. The clock is that of whoever packed it.
+        public let date: Date?
         fileprivate let packed: Int
         fileprivate let method: UInt16
         fileprivate let place: Int
@@ -85,10 +87,39 @@ public struct ZipArchive: Sendable {
         // The upper half says what kind of thing it is, when it was packed on a Mac or on Linux.
         let kind = try long(38) >> 28
         guard SafeName.isPath(name), kind == 0 || kind == (isFolder ? 4 : 8) else { throw damaged }
-        let entry = Entry(name: name, size: Int(try long(24)), checksum: try long(16), isFolder: isFolder,
+        let more = bytes.slice(place + 46 + nameLength, Int(try short(30))), wall = Self.wall(try short(14), try short(12))
+        let entry = Entry(name: name, size: Int(try long(24)), checksum: try long(16), isFolder: isFolder, date: Self.exact(more) ?? wall,
                           packed: Int(try long(20)), method: method, place: Int(try long(42)))
         guard method == 8 || entry.packed == entry.size else { throw damaged }
         return (entry, next)
+    }
+
+    /// The time some programs add in seconds since 1970, which is the same everywhere.
+    private static func exact(_ more: Data) -> Date? {
+        var place = 0
+        while let kind = more.number(at: place, as: UInt16.self), let length = more.number(at: place + 2, as: UInt16.self) {
+            if kind == 0x5455, length >= 5, place + 4 + Int(length) <= more.count, more[more.startIndex + place + 4] & 1 == 1, let seconds = more.number(at: place + 5, as: UInt32.self) {
+                return Date(timeIntervalSince1970: TimeInterval(Int32(bitPattern: seconds)))
+            }
+            place += 4 + Int(length)
+        }
+        return nil
+    }
+
+    /// The time every ZIP has: a date and a clock, as if it hung in London. 1 January 1980 means that there is none.
+    private static func wall(_ day: UInt16, _ time: UInt16) -> Date? {
+        guard day > 0x21 else { return nil }
+        var parts = DateComponents()
+        parts.year = 1980 + Int(day >> 9)
+        parts.month = Int(day >> 5 & 15)
+        parts.day = Int(day & 31)
+        parts.hour = Int(time >> 11)
+        parts.minute = Int(time >> 5 & 63)
+        parts.second = Int(time & 31) * 2
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard (1...12).contains(parts.month!), parts.day! > 0 else { return nil }
+        return calendar.date(from: parts)
     }
 
     // MARK: Reading
@@ -174,9 +205,12 @@ public struct ZipArchive: Sendable {
     public struct Item: Sendable {
         public let name: String
         public let file: URL
-        public init(_ name: String, _ file: URL) {
+        /// Only written down when there is one.
+        public let date: Date?
+        public init(_ name: String, _ file: URL, date: Date? = nil) {
             self.name = name
             self.file = file
+            self.date = date
         }
     }
 
@@ -186,12 +220,22 @@ public struct ZipArchive: Sendable {
         let size: UInt32
         let place: UInt32
         let method: UInt16
+        /// Clock and day, the way a ZIP writes them.
+        let stamp: Data
         var packed: UInt32
         var checksum: UInt32 = 0
 
-        /// Version 2.0, names in UTF-8, 1 January 1980. Without a real date, the same files always make the same archive.
+        /// 1 January 1980. Without a real date, the same files always make the same archive.
+        static let noDate = Data([0, 0, 0x21, 0])
+        static func stamp(_ date: Date?) -> Data {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            guard let date, case let now = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date), (1981...2107).contains(now.year!) else { return noDate }
+            return Data(little: UInt16(now.hour! << 11 | now.minute! << 5 | now.second! / 2)) + Data(little: UInt16((now.year! - 1980) << 9 | now.month! << 5 | now.day!))
+        }
+        /// Version 2.0, names in UTF-8.
         private var facts: Data {
-            Data([20, 0, 0, 8]) + Data(little: method) + Data([0, 0, 0x21, 0]) + Data(little: checksum) + Data(little: packed) + Data(little: size) + Data(little: UInt16(name.count)) + Data(count: 2)
+            Data([20, 0, 0, 8]) + Data(little: method) + stamp + Data(little: checksum) + Data(little: packed) + Data(little: size) + Data(little: UInt16(name.count)) + Data(count: 2)
         }
         var header: Data { Data(little: UInt32(0x0403_4B50)) + facts + name }
         var line: Data { Data(little: UInt32(0x0201_4B50)) + Data([20, 0]) + facts + Data(count: 10) + Data(little: place) + name }
@@ -209,7 +253,7 @@ public struct ZipArchive: Sendable {
                 guard SafeName.isPath(item.name), known.insert(item.name.lowercased()).inserted else { throw GarlicError.told("“\(item.name)” cannot go into a ZIP.") }
                 let name = Data(item.name.utf8), size = try Disk.size(of: item.file), squeezed = smaller ? try Squeezer.helps(item.file, size: size) : false
                 guard size < Int(UInt32.max), squeezed || place + 30 + name.count + size <= limit else { throw tooBig }
-                var member = Member(name: name, size: UInt32(size), place: UInt32(place), method: squeezed ? 8 : 0, packed: UInt32(size))
+                var member = Member(name: name, size: UInt32(size), place: UInt32(place), method: squeezed ? 8 : 0, stamp: Member.stamp(item.date), packed: UInt32(size))
                 try file.write(contentsOf: member.header)
                 let squeezer = squeezed ? try Squeezer() : nil
                 try Disk.read(item.file, size: size) { part in

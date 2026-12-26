@@ -46,7 +46,7 @@ struct PickedBar:View {
         return model.canDecrypt ? nil : "Wait until the other work is done."
     }
     private func uploadObstacle(_ picks:[Pick])->String? {
-        if model.working {return "Wait until the other work is done."}
+        if model.working {return model.workingWords}
         return picks.count>1 && picks.contains{!GameID.isPS5($0.game.id)} ? "Some don't say which game they are for. Upload those one at a time." : nil
     }
     private func upload(_ picks:[Pick]) {

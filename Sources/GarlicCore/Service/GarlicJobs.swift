@@ -65,7 +65,7 @@ extension GarlicSaves {
 
     /// Sends a save and returns the receipt. Whatever goes wrong before GarlicSaves
     /// has the whole save is safe to try again. After that, nobody knows.
-    public func send(_ file: URL, for operation: Operation, account: String, news: @escaping @Sendable (String) async -> Void = { _ in }, progress: @escaping TransferProgress = { _, _ in }) async throws -> Job {
+    public func send(_ file: URL, for operation: Operation, account: String, news: @escaping @Sendable (String) async -> Void = { _ in }, tell: @escaping @Sendable (WorkNews) async -> Void = { _ in }, progress: @escaping TransferProgress = { _, _ in }) async throws -> Job {
         if let left = await rests.left(.jobs) { throw GarlicError.slowDown(left) }
         let size = try Disk.size(of: file)
         guard size > 0, size <= Self.largestSave else { throw GarlicError.told("This save is too big for GarlicSaves.") }
@@ -80,7 +80,7 @@ extension GarlicSaves {
         request.setValue(form.type, forHTTPHeaderField: "Content-Type")
 
         if size > PieceUpload.piece {
-            form.add("upload_ids", "[\"\(try await pieces(of: file, size: size, news: news, progress: progress))\"]")
+            form.add("upload_ids", "[\"\(try await pieces(of: file, size: size, news: news, tell: tell, progress: progress))\"]")
             request.httpBody = form.data
             await news("Submitting to GarlicSaves…")
             return try await submit(request)
@@ -94,8 +94,8 @@ extension GarlicSaves {
         return try await submit(request, file: whole, progress)
     }
 
-    private func pieces(of file: URL, size: Int, news: @escaping @Sendable (String) async -> Void, progress: @escaping TransferProgress) async throws -> String {
-        var upload = PieceUpload(ask: { [self] in try await ask($0, sent: $1) }, accept: { [self] in try accept($0) }, request: { [self] in request($0, post: true) }, report: news, progress: progress)
+    private func pieces(of file: URL, size: Int, news: @escaping @Sendable (String) async -> Void, tell: @escaping @Sendable (WorkNews) async -> Void, progress: @escaping TransferProgress) async throws -> String {
+        var upload = PieceUpload(ask: { [self] in try await ask($0, sent: $1) }, accept: { [self] in try accept($0) }, request: { [self] in request($0, post: true) }, report: news, tell: tell, progress: progress)
         upload.rest = pause
         upload.lanes = lanes
         do { return try await upload.send(file, size: size) } catch {

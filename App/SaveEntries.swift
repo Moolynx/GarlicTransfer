@@ -67,7 +67,7 @@ struct GameEntries:Identifiable {
     /// The saves to look at first.
     var tops:[SaveEntry] {current.flatMap(\.entries)}
     var older:[SaveEntry] {earlier.flatMap(\.entries)}
-    /// Everything that is listed, earlier copies too.
+    /// Every save once, earlier copies too. What a game really takes is Model.room.
     var bytes:Int64 {versions.reduce(Int64(0)){$0+$1.bytes}}
     var saved:Date {entries.map(\.saved).max() ?? .distantPast}
     var added:Date {entries.map(\.downloaded).max() ?? .distantPast}
@@ -106,7 +106,8 @@ enum GameSort:String,CaseIterable {
         case .added:return turned ? "First download first" : "Latest download first"
         }
     }
-    func sorted(_ games:[GameEntries],turned:Bool)->[GameEntries] {
+    /// - Parameter room: how much of the storage a game takes.
+    func sorted(_ games:[GameEntries],turned:Bool,room:(GameEntries)->Int64)->[GameEntries] {
         let list=games.sorted {(a:GameEntries,b:GameEntries)->Bool in
             // Two versions of one game have the same name. They must not change places all the time.
             func byName()->Bool {
@@ -117,7 +118,9 @@ enum GameSort:String,CaseIterable {
             case .name:return byName()
             case .saved:return a.saved==b.saved ? byName() : a.saved>b.saved
             case .added:return a.added==b.added ? byName() : a.added>b.added
-            case .size:return a.bytes==b.bytes ? byName() : a.bytes>b.bytes
+            case .size:
+                let x=room(a),y=room(b)
+                return x==y ? byName() : x>y
             case .attention:
                 let x=a.waiting.count,y=b.waiting.count
                 return x==y ? (a.saved==b.saved ? byName() : a.saved>b.saved) : x>y
@@ -202,11 +205,12 @@ extension Model {
             else if group.source == .console {latest=users.insert(group.owner).inserted}
             else if let newest {latest=group.date>newest}
             else {latest=index==0}
-            // A backup stands right below the save it is of.
+            // The PS5's own backups come after the saves people play with.
             let list=group.entries.sorted {(a:SaveEntry,b:SaveEntry)->Bool in
+                if a.isBackup != b.isBackup {return b.isBackup}
                 let order=SaveInfo.plain(a.slot).localizedStandardCompare(SaveInfo.plain(b.slot))
                 if order != .orderedSame {return order == .orderedAscending}
-                return a.isBackup==b.isBackup ? a.original==nil && b.original != nil : b.isBackup
+                return a.original==nil && b.original != nil
             }
             return GameVersion(id:item.key,game:game,source:group.source,date:group.date,owner:group.owner,user:group.user,latest:latest,entries:list)
         }
@@ -288,6 +292,9 @@ extension Model {
         guard ids.allSatisfy({cameFromConsole($0)}) || accounts.accounts.contains(where:{$0.accountID.lowercased()==owner}) else{return nil}
         return owner
     }
+    /// Everything a game takes on this device: what came from the PS5, what was made from it, and the
+    /// folders in the Files app. The same number as on the storage page.
+    func room(_ game:GameEntries)->Int64 {library.room(game.id) ?? game.bytes}
     func size(_ bytes:Int64)->String {ByteCountFormatter.string(fromByteCount:bytes,countStyle:.binary)}
     /// "Today, 8:14 pm", "Yesterday, 9:02 am", then a plain date.
     func when(_ date:Date,time:Bool=true,inside:Bool=false)->String {

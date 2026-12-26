@@ -13,6 +13,8 @@ struct PieceUpload: Sendable {
     let accept: @Sendable (GarlicSaves.Answer) throws -> Void
     let request: @Sendable (_ path: String) -> URLRequest
     let report: @Sendable (String) async -> Void
+    /// The same in numbers.
+    var tell: @Sendable (WorkNews) async -> Void = { _ in }
     let progress: TransferProgress
 
     /// GarlicSaves refuses larger pieces. Files up to this size go as a whole.
@@ -82,7 +84,8 @@ struct PieceUpload: Sendable {
         var missing = (0..<count).filter { !notes.arrived.contains($0) }[...]
         let tally = Tally(size: Int64(notes.size), arrived: notes.arrived.reduce(0) { $0 + Int64(length($1, of: notes.size)) }, lanes: lanes)
         if resumed { await report("Carrying on where the upload stopped…") }
-        await report("Uploading chunks \(notes.arrived.count) of \(count)…")
+        await report(notes.arrived.isEmpty ? "Sending \(count) parts." : "\(notes.arrived.count) of \(count) parts are there already.")
+        await tell(.parts(notes.arrived.count, of: count))
         try await withThrowingTaskGroup(of: Int.self) { group in
             var underway = 0
             func fill() {
@@ -100,7 +103,7 @@ struct PieceUpload: Sendable {
                 underway -= 1
                 notes.arrived.insert(index)
                 try? JSONEncoder().encode(notes).write(to: place, options: .atomic)
-                await report("Uploading chunks \(notes.arrived.count) of \(count)…")
+                await tell(.parts(notes.arrived.count, of: count))
                 fill()
             }
         }
@@ -132,7 +135,7 @@ struct PieceUpload: Sendable {
         var chunk = request("api/upload/\(upload)/chunk/\(index)")
         chunk.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         chunk.httpBody = bytes
-        let answer = try await patient(chunk, tally: tally) { sent, _ in
+        let answer = try await patient(chunk, part: index + 1, tally: tally) { sent, _ in
             let done = tally.moving(index, min(Int64(length), sent))
             await progress(done, Int64(size))
         }
@@ -146,22 +149,32 @@ struct PieceUpload: Sendable {
 
     /// Sends again after a short rest when the network or the server stumbles. The
     /// server knows each piece by its number, so sending one twice does no harm.
-    private func patient(_ request: URLRequest, tally: Tally? = nil, _ sent: @escaping TransferProgress) async throws -> GarlicSaves.Answer {
+    /// - Parameter part: which piece it is, counted from one.
+    private func patient(_ request: URLRequest, part: Int? = nil, tally: Tally? = nil, _ sent: @escaping TransferProgress) async throws -> GarlicSaves.Answer {
         for attempt in 1... {
             try Task.checkCancellation()
-            var pause = rest * TimeInterval(1 << (attempt - 1))
+            var pause = rest * TimeInterval(1 << (attempt - 1)), why: String
             do {
                 let answer = try await ask(request, sent)
-                guard GarlicSaves.isPassing(answer.status), attempt < Self.tries else { return answer }
+                why = "GarlicSaves answered \(answer.status)"
+                guard GarlicSaves.isPassing(answer.status), attempt < Self.tries else {
+                    if let part, !(200..<300).contains(answer.status), attempt > 1 { await tell(.again(part: part, tries: attempt, because: why)) }
+                    return answer
+                }
                 // It is busy. One piece at a time from here on.
                 tally?.slowDown()
                 if answer.status == 429 {
                     pause = max(pause, min(120, answer.rest ?? 30))
                 }
             } catch let error as URLError {
-                guard !Task.isCancelled, attempt < Self.tries, GarlicSaves.isPassing(error) else { throw error }
+                why = error.localizedDescription
+                guard !Task.isCancelled, attempt < Self.tries, GarlicSaves.isPassing(error) else {
+                    if let part, !Task.isCancelled, attempt > 1 { await tell(.again(part: part, tries: attempt, because: why)) }
+                    throw error
+                }
             }
-            await report("Upload interrupted. Sending this part again…")
+            if let part { await tell(.again(part: part, tries: attempt, because: why)) }
+            await report("\(part.map { "Part \($0)" } ?? "The end of the upload") did not arrive: \(why). Try \(attempt + 1) of \(Self.tries) in \(Int(pause.rounded(.up))) s.")
             try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
         }
         throw GarlicError.tooLate
