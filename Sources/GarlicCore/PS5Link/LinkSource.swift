@@ -1,43 +1,63 @@
 import Foundation
 
-/// Everything one game needs to go back to a PS5.
+/// Everything the games of one upload need to go back to a PS5.
 public struct LinkUpload: Sendable {
-    /// The PS5's own list of saves, with this game's sizes changed.
+    /// All saves of one game. The PS5 asks for every game on its own.
+    public struct Game: Sendable {
+        /// What the game is called in messages.
+        public let name: String
+        public let entry: UInt32
+        public let files: [LinkFile]
+        /// The record that closed the list when the saves were fetched.
+        public let end: Data
+
+        public init(name: String, entry: UInt32, files: [LinkFile], end: Data) {
+            self.name = name
+            self.entry = entry
+            self.files = files
+            self.end = end
+        }
+    }
+
+    /// The PS5's own list of saves, with nothing in it but these games.
     public let catalogue: Data
-    public let entry: UInt32
+    public let games: [Game]
     /// The PS5 user the saves belong to, with the values that came from the PS5.
     public let userID: UInt32
     public let login: String
     public let country: Data?
-    public let files: [LinkFile]
-    /// The record that closed the list when the saves were fetched.
-    public let end: Data
 
-    public init(catalogue: Data, entry: UInt32, userID: UInt32, login: String, country: Data?, files: [LinkFile], end: Data) {
+    public init(catalogue: Data, games: [Game], userID: UInt32, login: String, country: Data?) {
         self.catalogue = catalogue
-        self.entry = entry
+        self.games = games
         self.userID = userID
         self.login = login
         self.country = country
-        self.files = files
-        self.end = end
     }
 
+    public var files: [LinkFile] { games.flatMap(\.files) }
     var size: UInt64 { files.reduce(0) { $0 + $1.size } }
 
     /// Looks at everything once, before the PS5 gets anything. A file that was
     /// read while it was prepared is not read a second time.
-    /// - Returns: checksums to compare with while sending, one list for each file.
-    func check(stop: LinkStop) throws -> [[UInt32]] {
-        guard catalogue.starts(with: Data("SQLite format 3\0".utf8)), !files.isEmpty, files.count <= 512 else {
+    /// - Returns: checksums to compare with while sending: by game, one list for each file.
+    func check(stop: LinkStop) throws -> [UInt32: [[UInt32]]] {
+        guard catalogue.starts(with: Data("SQLite format 3\0".utf8)), !games.isEmpty, Set(games.map(\.entry)).count == games.count else {
             throw LinkError.declined("These saves are not complete. Prepare the upload again.")
         }
-        let last = try LinkFileRecord(end)
-        guard last.isEnd, last.entry == entry else { throw LinkError.declined("The end of this game's saves is missing. Get them from your PS5 again.") }
-        var sums: [[UInt32]] = [], total: UInt64 = 0
-        for file in files {
+        var sums: [UInt32: [[UInt32]]] = [:], total: UInt64 = 0
+        for game in games { sums[game.entry] = try check(game, &total, stop) }
+        return sums
+    }
+
+    private func check(_ game: Game, _ total: inout UInt64, _ stop: LinkStop) throws -> [[UInt32]] {
+        guard !game.files.isEmpty, game.files.count <= 512 else { throw LinkError.declined("The saves of \(game.name) are not complete. Prepare the upload again.") }
+        let last = try LinkFileRecord(game.end)
+        guard last.isEnd, last.entry == game.entry else { throw LinkError.declined("The end of the saves of \(game.name) is missing. Get them from your PS5 again.") }
+        var sums: [[UInt32]] = []
+        for file in game.files {
             let record = try LinkFileRecord(file.record)
-            guard !record.isEnd, record.entry == entry, record.path == file.path, record.fileSize == file.size, file.size > 0 else {
+            guard !record.isEnd, record.entry == game.entry, record.path == file.path, record.fileSize == file.size, file.size > 0 else {
                 throw LinkError.declined("“\(file.name)” does not match what the PS5 expects. Prepare the upload again.")
             }
             total += file.size
@@ -45,14 +65,14 @@ public struct LinkUpload: Sendable {
             if let blocks = file.blocks {
                 let parts = (file.size + UInt64(LinkCipher.block) - 1) / UInt64(LinkCipher.block)
                 guard UInt64(blocks.count) == parts, try file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(UInt64.init) == file.size else {
-                    throw LinkError.declined("“\(file.name)” changed on this iPad. Prepare the upload again.")
+                    throw LinkError.declined("“\(file.name)” changed on this \(Here.device). Prepare the upload again.")
                 }
                 sums.append(blocks)
                 continue
             }
             let found = try LinkChecksum.hash(of: file.url, stop: stop)
             guard found.size == file.size, found.sha256 == file.sha256.lowercased() else {
-                throw LinkError.declined("“\(file.name)” changed on this iPad. Prepare the upload again.")
+                throw LinkError.declined("“\(file.name)” changed on this \(Here.device). Prepare the upload again.")
             }
             sums.append(found.blocks)
         }
@@ -63,7 +83,7 @@ public struct LinkUpload: Sendable {
 /// What goes across, once everything about it is checked.
 struct LinkCargo: Sendable {
     let upload: LinkUpload
-    let sums: [[UInt32]]
+    let sums: [UInt32: [[UInt32]]]
     /// Where a PS5 that wants IPv6 can knock, and the address it does that from.
     let doors: [LinkSocket]
     let six: Data?
@@ -74,9 +94,12 @@ struct LinkCargo: Sendable {
 /// What has happened so far, shared by the connections of one upload.
 final class LinkSendState: @unchecked Sendable {
     private let lock = NSLock()
-    private var approved = false, began = false, everythingSent = false
+    private var approved = false
+    /// The games the PS5 asked for, and those it has all files of.
+    private var asked: Set<UInt32> = [], done: Set<UInt32> = []
     private var dataEnded = false, commandEnded = false
     private var filesSent = 0, waitingForKeys = 0
+    private var betweenGames: TimeInterval?
     private var lastSign: TimeInterval?, warned = false, readying = false
     private var cargo: LinkCargo?, seen = false
     private var offered: TimeInterval?, missed = 0, way = 0, reached = false
@@ -114,13 +137,28 @@ final class LinkSendState: @unchecked Sendable {
 
     func approve() { locked { approved = true } }
     var isApproved: Bool { locked { approved } }
-    /// False when the PS5 asks for the saves a second time.
-    func begin() -> Bool { locked { began ? false : { began = true; return true }() } }
-    var hasBegun: Bool { locked { began } }
+    /// False when the PS5 asks for the saves of a game a second time.
+    func begin(_ entry: UInt32) -> Bool {
+        locked {
+            betweenGames = nil
+            return asked.insert(entry).inserted
+        }
+    }
+    var hasBegun: Bool { locked { !asked.isEmpty } }
     func fileSent() { locked { filesSent += 1 } }
     var sent: Int { locked { filesSent } }
-    func allSent() { locked { everythingSent = true } }
-    var isAllSent: Bool { locked { everythingSent } }
+    func finish(_ entry: UInt32) {
+        locked {
+            done.insert(entry)
+            betweenGames = LinkWait.now
+        }
+    }
+    func has(_ entry: UInt32) -> Bool { locked { done.contains(entry) } }
+    var isAllSent: Bool { locked { cargo.map { done.count == $0.upload.games.count } ?? false } }
+    /// The PS5 has every file it began with. The next game may come over another connection.
+    var isBetweenGames: Bool { locked { !asked.isEmpty && asked == done } }
+    /// How long the PS5 did not ask for the next game.
+    var pause: TimeInterval { locked { betweenGames.map { LinkWait.now - $0 } ?? 0 } }
     func endData() { locked { dataEnded = true } }
     func endCommand() { locked { commandEnded = true } }
     var hasDataEnded: Bool { locked { dataEnded } }
@@ -140,7 +178,7 @@ final class LinkSendState: @unchecked Sendable {
     /// The PS5 made contact, but then nothing more came from it. Waiting for keys does not count.
     var silence: Silence {
         locked {
-            guard !began, waitingForKeys == 0, let lastSign else { return .none }
+            guard asked.isEmpty, waitingForKeys == 0, let lastSign else { return .none }
             let seconds = LinkWait.now - lastSign
             if seconds >= 360 { return .tooLong }
             if seconds >= (readying ? 180 : 60), !warned {
@@ -177,6 +215,8 @@ public final class LinkSource: @unchecked Sendable {
     var patience: TimeInterval = 900
     /// An old PS5 waits for a press of its power button here. One second later it goes on.
     var powerPause: TimeInterval = 1
+    /// How long the PS5 may take before it asks for the next game.
+    var breather: TimeInterval = 180
     /// After the last file, the PS5 may still need a moment to say goodbye.
     var farewell: TimeInterval = 20
 
@@ -214,7 +254,7 @@ public final class LinkSource: @unchecked Sendable {
         do {
             try porch.open()
             guard let commandDoor = porch.commandDoor, let dataDoor = porch.dataDoor else { throw LinkError.broken("the ports are closed") }
-            news(.detail(String(format: "Your PS5 can find this iPad on \(route.interface), for %.1f s already.", porch.age)))
+            news(.detail(String(format: "Your PS5 can find this \(Here.device) on \(route.interface), for %.1f s already.", porch.age)))
             porch.attend({ [self] what, when in met(what, when) }, detail: { [news] in news(.detail($0)) })
             try await counter.reporting(to: progress) { [self] in try await answer(commandDoor, dataDoor) }
         } catch {
@@ -237,10 +277,10 @@ public final class LinkSource: @unchecked Sendable {
         switch what {
         case .seen:
             times.mark("seen")
-            if first { news(.step("Your PS5 sees this iPad. Choose \(name) there")) }
+            if first { news(.step("Your PS5 sees this \(Here.device). Choose \(name) there")) }
         case .chosen:
             times.mark("chosen")
-            if !state.isApproved { news(.step("Your PS5 chose this iPad. Connecting")) }
+            if !state.isApproved { news(.step("Your PS5 chose this \(Here.device). Connecting")) }
         }
     }
 
@@ -269,7 +309,6 @@ public final class LinkSource: @unchecked Sendable {
         state.load(LinkCargo(upload: upload, sums: sums, doors: doors, six: six, global: global, guest: guest))
         times.mark("ready")
         news(.detail("Ready. The PS5 can come over IPv4\(six == nil ? "" : ", IPv6")\(global == nil ? "" : ", global IPv6")."))
-        porch.hurry()
         if !state.isSeen { news(.step("Waiting for your PS5")) }
     }
 
@@ -334,6 +373,11 @@ public final class LinkSource: @unchecked Sendable {
             case .tooLong: throw LinkError.timedOut("Your PS5 stopped answering before anything was sent. Check its screen, then try again.")
             }
         }
+        // Between two games it needs a moment, but not for ever.
+        while !state.isAllSent {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            if state.pause >= breather, !state.isAllSent, let cargo = state.loaded { throw LinkError.timedOut(refusal(cargo.upload)) }
+        }
         return .answering
     }
 
@@ -371,8 +415,6 @@ public final class LinkSource: @unchecked Sendable {
             guard from == .v4(console.address) else { continue }
             state.sign()
             times.mark("connected")
-            porch.talk(true)
-            defer { porch.talk(false) }
             do {
                 let channel = try await welcome(socket, first: true, "Commands")
                 try await converse(channel)
@@ -433,7 +475,6 @@ public final class LinkSource: @unchecked Sendable {
                 try await reply(channel, header.answer(LinkResult.fine))
                 times.mark("started")
                 state.getReady()
-                porch.rest(150)
                 news(.step("Your PS5 is getting ready. That takes about a minute"))
                 return
             case LinkCommand.finish, LinkCommand.ready, LinkCommand.systemValue:
@@ -475,8 +516,6 @@ public final class LinkSource: @unchecked Sendable {
             state.sign()
             state.arrive()
             times.mark("came for the saves")
-            porch.talk(true)
-            defer { porch.talk(false) }
             do {
                 let channel = try await welcome(socket, first: false, "Saves")
                 if try await stop.run({ [self] in try hand(over: channel) }) { return .delivered }
@@ -484,6 +523,7 @@ public final class LinkSource: @unchecked Sendable {
             } catch let error as LinkError where error.hungUp {
                 news(.detail("Saves: \(error.localizedDescription)"))
                 if state.isAllSent { return error == .ended ? .cleanEnd : .roughEnd }
+                if state.isBetweenGames { continue }
                 if state.hasBegun {
                     throw LinkError.broken("at most \(state.sent) of \(state.loaded?.upload.files.count ?? 0) saves went across. Look at your PS5 before you try again")
                 }
@@ -491,6 +531,15 @@ public final class LinkSource: @unchecked Sendable {
                 if lost > 5 { throw error }
             }
         }
+    }
+
+    /// The PS5 said goodbye without taking everything.
+    private func refusal(_ upload: LinkUpload) -> String {
+        let left = upload.games.filter { !state.has($0.entry) }.map(\.name)
+        guard left.count < upload.games.count else {
+            return "Your PS5 did not take the saves. It may already have them. Delete the saves of \(upload.games.count == 1 ? "this game" : "these games") on the PS5, then send them again."
+        }
+        return "Your PS5 took everything but the saves of \(left.joined(separator: " and ")). It may already have them. Delete them on the PS5, then send only \(left.count == 1 ? "that game" : "those games") again."
     }
 
     /// Over IPv6 the PS5 either has the address it told, or one of the same home network.
@@ -534,7 +583,7 @@ public final class LinkSource: @unchecked Sendable {
                 try channel.send(header.answer(LinkResult.fine), Data(), &wait)
                 state.endData()
                 if state.isAllSent { return true }
-                throw LinkError.declined("Your PS5 did not take the saves. It may already have them. Delete this game's saves on the PS5, then send them again.")
+                throw LinkError.declined(refusal(cargo.upload))
             default:
                 throw LinkError.unexpected("a request the app does not know (\(header.name))")
             }
@@ -562,18 +611,18 @@ public final class LinkSource: @unchecked Sendable {
             return
         }
         // Kind 2 wants the files, kind 3 only their names and sizes.
-        let wantsFiles = kind == 2, mine = entry == upload.entry && (wantsFiles || kind == 3)
-        if mine, wantsFiles {
-            times.mark("first save")
-            guard state.begin() else { throw LinkError.declined("Your PS5 asked for the saves twice. Check them on the PS5 before you try again.") }
-            news(.underway)
+        let wantsFiles = kind == 2, game = wantsFiles || kind == 3 ? upload.games.first { $0.entry == entry } : nil
+        if game != nil, wantsFiles {
+            if !state.hasBegun { times.mark("first save") }
+            guard state.begin(entry) else { throw LinkError.declined("Your PS5 asked for the saves twice. Check them on the PS5 before you try again.") }
+            news(.underway(entry))
         }
         try channel.send(header.answer(LinkResult.fine), Data(), &wait)
-        guard mine else {
+        guard let game else {
             try channel.send(LinkFileRecord.end(of: entry), &wait)
             return
         }
-        for (file, blocks) in zip(upload.files, cargo.sums) {
+        for (file, blocks) in zip(game.files, cargo.sums[entry] ?? []) {
             try channel.send(file.record, &wait)
             guard wantsFiles else { continue }
             let reader = try LinkFileReader(file.url, blocks: blocks, size: file.size) { try channel.seal($0) }
@@ -585,12 +634,12 @@ public final class LinkSource: @unchecked Sendable {
             }
             state.fileSent()
         }
-        try channel.send(upload.end, &wait)
-        if wantsFiles {
-            state.allSent()
-            times.mark("all sent")
-            news(.detail("All \(upload.files.count) files sent. Waiting for the PS5 to confirm."))
-        }
+        try channel.send(game.end, &wait)
+        guard wantsFiles else { return }
+        state.finish(entry)
+        guard state.isAllSent else { return news(.detail("The saves of \(game.name) are across.")) }
+        times.mark("all sent")
+        news(.detail("All \(upload.files.count) files sent. Waiting for the PS5 to confirm."))
     }
 
     private func serve(systemValue question: Data, _ header: LinkHeader, over channel: LinkChannel, _ wait: inout LinkWait) throws {

@@ -4,8 +4,8 @@ import Foundation
 public enum LinkNews: Sendable, Equatable {
     /// For people: what is going on, or what they have to do now.
     case step(String)
-    /// Saves are on their way. The person has nothing left to do.
-    case underway
+    /// The saves of this game are on their way. The person has nothing left to do.
+    case underway(UInt32)
     /// For the log only.
     case detail(String)
 }

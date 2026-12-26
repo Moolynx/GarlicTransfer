@@ -98,8 +98,7 @@ public struct LinkPairing: Sendable {
                 try porch.open()
                 guard let door = porch.commandDoor else { throw CancellationError() }
                 news(.step("On your PS5, open Settings, System, System Software, Data Transfer. Then choose \(Self.name)."))
-                porch.attend({ what, _ in if what == .seen { news(.step("Your PS5 sees this iPad. Choose \(Self.name) there.")) } }, detail: { news(.detail($0)) })
-                porch.hurry()
+                porch.attend({ what, _ in if what == .seen { news(.step("Your PS5 sees this \(Here.device). Choose \(Self.name) there.")) } }, detail: { news(.detail($0)) })
                 let user = try await wait(at: door, on: porch, for: console, keys: keys, news: news)
                 await porch.shut()
                 return user
@@ -114,11 +113,10 @@ public struct LinkPairing: Sendable {
         let wait = LinkWait(patience)
         while true {
             guard let (socket, from) = try await porch.stop.run({ try LinkSocket.accept([door], wait) }) else {
-                throw LinkError.timedOut("Your PS5 did not ask for a data transfer. Check its Data Transfer screen, and that this iPad may use the Local Network.")
+                throw LinkError.timedOut("Your PS5 did not ask for a data transfer. Check its Data Transfer screen, and that this \(Here.device) may use the Local Network.")
             }
             defer { socket.close() }
             guard from == .v4(console.address) else { continue }
-            porch.talk(true)
             return try await approval(over: socket, console: console, stop: porch.stop, keys: keys, news: news)
         }
     }

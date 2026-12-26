@@ -31,7 +31,8 @@ extension Model {
     func workTitle(_ item: WorkItem) -> String {
         let root = rootSave(item.id), file = item.slot
         if UserDefaults.standard.bool(forKey: "privacyMode") { return "Save" }
-        return library.label(root) ?? library.gameName(root) ?? SaveInfo.tidy(file)
+        let name = library.label(root) ?? library.gameName(root) ?? SaveInfo.tidy(file)
+        return SaveInfo.isBackup(file) ? name + ", PS5 Backup" : name
     }
 }
 
@@ -81,7 +82,7 @@ struct WorkPage: View {
     private func row(_ item: WorkItem) -> some View {
         let state = state(item)
         return HStack(alignment: .firstTextBaseline, spacing: 14) {
-            mark(state).frame(width: 22).accessibilityHidden(true)
+            StepMark { mark(state) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: model.workTitle(item)).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Text(verbatim: words(item, state)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(3)
@@ -144,7 +145,7 @@ struct WorkPage: View {
             Button("Stop", role: .destructive) { if let run = model.shownWork { model.stop(run.operation) } else { model.pause() } }
             if model.busy { Button("Pause") { model.pause() } }
             Button("Keep Going", role: .cancel) {}
-        } message: { Text("What is done stays. The other saves stay on this iPad as they were.") }
+        } message: { Text("What is done stays. The other saves stay on this \(Here.device) as they were.") }
     }
 }
 

@@ -1,6 +1,6 @@
 # Work by Others
 
-GarlicTransfer for iPad is licensed under the [GNU General Public License 3.0](LICENSE). It builds on the work below, which stays under its own licences.
+GarlicTransfer is licensed under the [GNU General Public License 3.0](LICENSE). It builds on the work below, which stays under its own licences.
 
 ## GarlicTransfer
 

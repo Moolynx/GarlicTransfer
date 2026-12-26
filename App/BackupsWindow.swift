@@ -45,7 +45,7 @@ struct BackupsWindow: View {
             }
             VStack(spacing: 12) {
                 PillButton(title: "Back Up Now", look: look, style: .filled, height: 48, wide: true) { model.backUpNow(copy) }.disabled(blocked || !edited)
-                if !edited { Text("This save has no edits. The untouched copy from your PS5 is on this iPad already.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if !edited { Text("This save has no edits. The untouched copy from your PS5 is on this \(Here.device) already.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
             }.frame(maxWidth: .infinity).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }
         .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))

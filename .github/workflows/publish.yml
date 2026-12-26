@@ -1,5 +1,5 @@
 name: Publish
-# Started by hand with a finished run of "iPad app": puts its IPA and the source for Feather into a release.
+# Started by hand with a finished run of "App": puts its IPA and the source for Feather into a release.
 on:
   workflow_dispatch:
     inputs:

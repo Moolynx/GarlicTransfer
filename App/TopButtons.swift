@@ -1,15 +1,17 @@
 import SwiftUI
+import GarlicCore
 
 /// The buttons at the top right, the same on the page with all games and on the page of one game.
 struct TopButtons<Lines: View>: View {
+    enum Console { case words, icon, none }
     @ObservedObject var model: Model
     let look: PadLook
     let actions: PadActions
+    var console = Console.words
     /// Icons without their words.
     var short = false
-    /// Without room for the gear, Settings is behind the dots.
-    var gear = true
-    /// What the page itself puts behind the dots.
+    /// In the narrowest windows Activity and Settings are behind dots, with `lines` above them.
+    var packed = false
     @ViewBuilder let lines: Lines
 
     private func label(_ title: LocalizedStringKey, _ symbol: String) -> some View {
@@ -24,7 +26,7 @@ struct TopButtons<Lines: View>: View {
     private var get: some View {
         Menu {
             MenuLine("Import from PS5", Text("Pick games and copy their saves here"), symbol: "gamecontroller", action: actions.library.download).disabled(!model.canDownload)
-            MenuLine("Import from Files", Text("Add a save already on this iPad"), symbol: "folder", action: actions.pickFiles).disabled(model.busy)
+            MenuLine("Import from Files", Text("Add a save already on this \(Here.device)"), symbol: "folder", action: actions.pickFiles).disabled(model.busy)
             MenuLine("Add an Encrypted Save", Text("From Files, to send as it is"), symbol: "lock", action: actions.pickEncrypted).disabled(model.busy)
         } label: { label("Get Saves", "arrow.down.to.line") }.fixedSize()
     }
@@ -35,26 +37,31 @@ struct TopButtons<Lines: View>: View {
             MenuLine("Re-sign a Save", Text("Move a save to another PSN account"), symbol: "person", action: actions.resign).disabled(model.busy)
         } label: { label("Swap / Region", "arrow.left.arrow.right") }.fixedSize()
     }
-    private var settings: some View {
-        Button { actions.go(.settings) } label: {
-            Image(systemName: "gearshape").font(.system(size: 18, weight: .regular)).foregroundStyle(Color.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text("Settings"))
-    }
     private var dots: some View {
         Menu {
             lines
             Section {
                 Button { actions.go(.activity) } label: { Label("Activity", systemImage: "clock") }
-                if !gear { Button { actions.go(.settings) } label: { Label("Settings", systemImage: "gearshape") } }
+                Button { actions.go(.settings) } label: { Label("Settings", systemImage: "gearshape") }
             }
         } label: { DotsLabel() }.accessibilityLabel(Text("More"))
     }
     var body: some View {
-        HStack(spacing: gear ? 6 : 8) {
+        HStack(spacing: 6) {
+            if console != .none { DashboardButton(model: model, look: look, short: console == .icon, actions: actions) }
             get
             swap
-            if gear { settings }
-            dots
+            if packed { dots } else {
+                HStack(spacing: 0) {
+                    IconButton(symbol: "clock", name: "Activity") { actions.go(.activity) }
+                    IconButton(symbol: "gearshape", name: "Settings") { actions.go(.settings) }
+                }
+            }
         }
+    }
+}
+extension TopButtons where Lines == EmptyView {
+    init(model: Model, look: PadLook, actions: PadActions, console: Console = .words, short: Bool = false, packed: Bool = false) {
+        self.init(model: model, look: look, actions: actions, console: console, short: short, packed: packed) { EmptyView() }
     }
 }

@@ -336,7 +336,7 @@ struct SwapPage:View {
                     }.font(.callout)
                 }
                 Label {
-                    Text("Your own saves from \(model.when(backup.date,inside:true)) are kept on this iPad. Anything you leave unticked stays yours.")
+                    Text("Your own saves from \(model.when(backup.date,inside:true)) are kept on this \(Here.device). Anything you leave unticked stays yours.")
                 } icon:{Image(systemName:"checkmark").foregroundStyle(.green)}.font(.subheadline).foregroundStyle(.secondary)
                 Button("Played Since Then? Back Up Again") {actions.library.download()}.font(.subheadline).buttonStyle(.plain).underline().disabled(!model.canDownload)
                 if backup.account==nil {Text("This backup does not say which account it belongs to. Back up again first.").font(.footnote).foregroundStyle(.orange)}

@@ -37,7 +37,7 @@ extension Model {
         try? FileManager.default.removeItem(at: logFile)
     }
 
-    var logText: String { (["GarlicTransfer \(AppBuild.display), iPadOS \(UIDevice.current.systemVersion)"] + logLines.map(\.text)).joined(separator: "\n") }
+    var logText: String { (["GarlicTransfer \(AppBuild.display), \(Here.system) \(UIDevice.current.systemVersion)"] + logLines.map(\.text)).joined(separator: "\n") }
 
     /// Everything that could unlock something.
     private var keys: [String] { [signIn?.key, signIn?.installation, signInCode?.code].compactMap { $0 } + line.items.flatMap { [$0.job?.job_id, $0.job?.job_token].compactMap { $0 } } }

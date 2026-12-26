@@ -298,7 +298,7 @@ extension Model {
                 guard let first = folders.first else { return }
                 let folder = folders.count == 1 ? first : first.deletingLastPathComponent()
                 if await openInFiles(folder) { return }
-                fileNotice = FileNotice(title: "Open the Files app", message: "Decrypted saves are in On My iPad, GarlicTransfer, Decrypted.")
+                fileNotice = FileNotice(title: "Open the Files app", message: "Decrypted saves are in On My \(Here.device), GarlicTransfer, Decrypted.")
             } catch { fileNotice = FileNotice(title: "Folder unavailable", message: error.localizedDescription) }
         }
     }

@@ -22,21 +22,40 @@ struct GetGame: Identifiable {
 
 /// What an upload is about, for its window and the bar.
 struct SendSubject {
-    let titleID: String
-    let user: String
-    /// The sizes in the order they go across.
-    let sizes: [UInt64]
-    var bytes: UInt64 { sizes.reduce(0, +) }
+    struct Game: Identifiable {
+        let id: UInt32
+        let titleID: String
+        /// The sizes in the order they go across.
+        let sizes: [UInt64]
+        var bytes: Int64 { Int64(clamping: sizes.reduce(0, +)) }
 
-    func sent(_ done: Int64) -> Int {
-        var left = done, count = 0
-        for size in sizes {
-            left -= Int64(clamping: size)
-            guard left >= 0 else { break }
-            count += 1
+        func sent(_ done: Int64) -> Int {
+            var left = done, count = 0
+            for size in sizes {
+                left -= Int64(clamping: size)
+                guard left >= 0 else { break }
+                count += 1
+            }
+            return count
         }
-        return count
     }
+    let games: [Game]
+    let user: String
+    /// The PS5 takes the games in an order of its own.
+    var order: [UInt32] = []
+
+    /// How much of one game went across.
+    func done(_ game: Game, of total: Int64) -> Int64 {
+        guard let place = order.firstIndex(of: game.id) else { return 0 }
+        let before = order.prefix(place).reduce(Int64(0)) { sum, id in sum + (games.first { $0.id == id }?.bytes ?? 0) }
+        return Swift.min(game.bytes, Swift.max(0, total - before))
+    }
+    /// The one that is on its way.
+    var now: String {
+        let game = games.first { $0.id == order.last } ?? games.first
+        return game.map { GameTitles.name($0.titleID) } ?? ""
+    }
+    var all: String { games.count == 1 ? now : "\(games.count) games" }
 }
 
 /// How many bytes went across, how fast, and how long it will still take. Separate
@@ -109,7 +128,7 @@ struct TransferBarText {
         case .send:
             switch sendPhase {
             case .ready: return TransferBarText(title: sendConnected ? "Your PS5 is connected" : "Waiting for your PS5", detail: sendConnected ? transferStep : "Tap for the steps", calls: !sendConnected)
-            case .sending: return TransferBarText(title: "Uploading to your PS5", detail: sendSubject.map { GameTitles.name($0.titleID) } ?? "")
+            case .sending: return TransferBarText(title: "Uploading to your PS5", detail: sendSubject?.now ?? "")
             case .idle, .preparing, .sent: return TransferBarText(title: "Getting your saves ready", detail: transferStep)
             }
         case .get:
@@ -124,7 +143,7 @@ struct TransferBarText {
             if getPhase == .arrived, count > 0 {
                 return TransferBarText(title: count == 1 ? "1 save arrived" : "\(count) saves arrived", detail: "Tap to pick what to decrypt", over: true, calls: true)
             }
-            if sendPhase == .sent { return TransferBarText(title: "Sent to your PS5", detail: sendSubject.map { GameTitles.name($0.titleID) } ?? "", over: true) }
+            if sendPhase == .sent { return TransferBarText(title: "Sent to your PS5", detail: sendSubject?.all ?? "", over: true) }
             return nil
         }
     }
@@ -170,7 +189,7 @@ struct TransferBarText {
         if switches.inBackground {
             transferTime.begin { [weak self] in self?.log("Background", $0) } ranOut: { [weak self] in
                 guard let self, transferring else { return }
-                log("Background", "iPadOS ended the time in the background during a transfer.")
+                log("Background", "\(Here.system) ended the time in the background during a transfer.")
                 transferTask?.cancel()
             }
             transferTime.show(title, "Waiting for your PS5", 0)
@@ -185,7 +204,7 @@ struct TransferBarText {
             } catch is CancellationError {
                 tell("[App] Stopped.")
                 if !transferStopped {
-                    transferProblem = PlainProblem(title: "The transfer stopped", advice: "iPadOS ended it because the app was in the background for too long. Keep the app open and try again.", canRetry: true, technical: "")
+                    transferProblem = PlainProblem(title: "The transfer stopped", advice: "\(Here.system) ended it because the app was in the background for too long. Keep the app open and try again.", canRetry: true, technical: "")
                 }
             } catch {
                 tell("[App] " + error.localizedDescription)
@@ -425,7 +444,7 @@ struct TransferBarText {
         }
     }
 
-    func startUpload(_ set: SendSet, title: String) {
+    func startUpload(_ sets: [SendSet]) {
         guard canTransfer, knowsPS5, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
         dismissTransfer()
         // From now on the doors belong to the upload.
@@ -433,7 +452,7 @@ struct TransferBarText {
         self.porch = nil
         // If they are still being opened, the upload does that itself.
         porch?.cancel()
-        let record = set.record
+        let record = sets.record
         sendConnected = false
         sendPhase = .preparing
         transfer(.send) { [self] in
@@ -453,7 +472,7 @@ struct TransferBarText {
             let progress: TransferProgress = { [weak self] done, _ in await self?.sentBytes(done) }
             let prepare: @Sendable () async throws -> UploadPackage = { [weak self] in
                 guard let self else { throw CancellationError() }
-                return try await packUpload(set, title: title)
+                return try await packUpload(sets)
             }
             await before?.value
             let open = await porch?.value
@@ -469,15 +488,16 @@ struct TransferBarText {
 
     /// Packs and checks the saves while GarlicSaves is asked whether it can help. The
     /// PS5 can already find this iPad, but it gets nothing before this is done.
-    private func packUpload(_ set: SendSet, title: String) async throws -> UploadPackage {
+    private func packUpload(_ sets: [SendSet]) async throws -> UploadPackage {
         let service = Task { try await checkGarlicSaves { message in self.tell("[GarlicSaves] " + message) } }
         defer { service.cancel() }
-        let package = try await prepareUpload(set, title: title)
+        let package = try await prepareUpload(sets)
         uploadFolder = package.folder
         try Task.checkCancellation()
-        tell("[App] Prepared \(package.sizes.count) files, \(package.bytes) bytes.")
+        let games = package.upload.games
+        tell("[App] Prepared \(package.upload.files.count) files of \(games.count == 1 ? "1 game" : "\(games.count) games"), \(package.bytes) bytes.")
         try await withTaskCancellationHandler { try await service.value } onCancel: { service.cancel() }
-        sendSubject = SendSubject(titleID: package.game, user: package.user, sizes: package.sizes)
+        sendSubject = SendSubject(games: zip(package.games, games).map { id, game in SendSubject.Game(id: game.entry, titleID: id, sizes: game.files.map(\.size)) }, user: package.user)
         transferCounter.begin(Int64(clamping: package.bytes))
         sendPhase = .ready
         return package
@@ -487,7 +507,10 @@ struct TransferBarText {
         tell(message)
         if message.hasPrefix("Your PS5 is connected") { sendConnected = true }
         if message.hasPrefix("Your PS5 has been quiet") { callWindow() }
-        if message.hasPrefix("[PS5] Saves are on their way") { sendPhase = .sending }
+        if message.hasPrefix("[PS5] Saves are on their way"), let entry = message.split(separator: " ").last.flatMap({ UInt32($0) }) {
+            sendPhase = .sending
+            sendSubject?.order.append(entry)
+        }
     }
 
     private func sentBytes(_ done: Int64) {

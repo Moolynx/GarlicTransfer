@@ -22,6 +22,8 @@ struct PadActions {
     let signIn:()->Void
     /// The dashboard hangs below its button on the Games page.
     let dashboard:Binding<Bool>
+    /// The window that looks at everything a transfer needs.
+    let checkSetup:()->Void
     /// The window of what the PS5 is doing.
     let showTransfer:()->Void
     /// The window of what the app decrypts or encrypts.
@@ -30,10 +32,8 @@ struct PadActions {
     let pickFiles:()->Void
     /// Pick saves that are encrypted already and go to the PS5 as they are.
     let pickEncrypted:()->Void
-    /// Send a game's saves to the PS5. The window asks which copy when there are several.
-    let sendGame:(String)->Void
-    /// The same with one copy of the game.
-    let sendVersion:(GameVersion)->Void
+    /// Send the saves of these games to the PS5. The window asks which copy when there are several.
+    let send:(SendChoice)->Void
     let encryptOnly:(Set<UUID>)->Void
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
@@ -41,8 +41,30 @@ struct PadActions {
     let backups:(SaveEntry)->Void
     /// Ask before deleting.
     let ask:(DeleteQuestion)->Void
-    /// The next step of every save that has one. Nothing goes to the PS5 yet.
-    let advance:(NextSteps)->Void
+}
+/// A line of a list with something to wait for in front: the mark sits in the middle of the first line of its text.
+struct StepMark<Content:View>:View {
+    @ViewBuilder let content:()->Content
+    /// Half as high as a capital letter of the text beside it.
+    @ScaledMetric(relativeTo:.callout) private var middle:CGFloat=5.6
+    var body:some View {
+        content().frame(width:22).alignmentGuide(.firstTextBaseline) {$0[VerticalAlignment.center]+middle}.accessibilityHidden(true)
+    }
+}
+/// Beside the name of a save that the PS5 made by itself.
+struct BackupTag:View {
+    let look:PadLook
+    var body:some View {
+        Text("PS5 Backup").font(.caption.weight(.medium)).foregroundStyle(Color.secondary).lineLimit(1).fixedSize()
+            .padding(.horizontal,8).padding(.vertical,3).background(Capsule().fill(look.soft))
+    }
+}
+/// The grey line below a list, for what cannot be seen.
+struct ListHint:View {
+    let text:LocalizedStringKey
+    var body:some View {
+        Text(text).font(.footnote).foregroundStyle(Color.secondary).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.vertical,24)
+    }
 }
 
 /// A rounded button. The filled one is the step the page is about.
@@ -130,6 +152,8 @@ struct EntryStatus:View {
     let work:EntryWork?
     /// Say when, where the row has no date of its own.
     var dated=false
+    /// A few words, for the list.
+    var brief=false
     private func running(_ work:EntryWork)->String {
         let step=progress.step(work.job)
         let percent=step.map{Int(($0.jobShare*100).rounded(.down))} ?? 0
@@ -153,10 +177,11 @@ struct EntryStatus:View {
     }
     private func resting()->String {
         switch entry.step {
-        case .decrypt:return "Downloaded"
-        case .edit:return "Decrypted, no changes yet"
+        case .decrypt:return "Encrypted"
+        case .edit:return brief ? "Decrypted" : "Decrypted, no changes yet"
+        case .encrypt where brief:return entry.changes==1 ? "Edited, 1 file" : "Edited, \(entry.changes) files"
         case .encrypt:return (entry.changes==1 ? "Edited, 1 file changed" : "Edited, \(entry.changes) files changed")
-        case .upload:return "Encrypted, ready to upload"
+        case .upload:return brief ? "Ready to upload" : "Encrypted, ready to upload"
         case .done:return "Sent to your PS5"
         }
     }
@@ -171,7 +196,7 @@ struct EntryStatus:View {
     }
     var body:some View {
         if let work {Text(verbatim:running(work)).monospacedDigit()}
-        else if dated,let date {Text(verbatim:resting()+" · "+model.when(date))}
+        else if dated,let date {Text(verbatim:resting()+", "+model.when(date,inside:true))}
         else {Text(verbatim:resting())}
     }
 }
@@ -202,7 +227,7 @@ struct PadNotices:View {
         if work.operation == .decrypt {
             PillButton(title:"Show in Files",look:look,style:.plain) {model.showInFiles(work.saves)}
         } else if let version=model.version(with:work.saves) {
-            PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.sendVersion(version)}.disabled(!model.canDownload)
+            PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.send(SendChoice(version))}.disabled(!model.canDownload)
         }
         if let game=model.librarySaves().first(where:{work.saves.contains($0.id)})?.gameID,game != here {
             PillButton(title:"Open",look:look,style:.plain) {actions.go(.game(game))}

@@ -14,41 +14,49 @@ import GarlicCore
     }
     var ready: Bool { found && paired }
     var dot: Color { (ready ? Color.green : Color.orange).opacity(0.85) }
-    /// The few words at the top of the Games page.
+    /// The few words at the top of the pages.
     var short: LocalizedStringKey {
-        if !found { return searching ? "Locating PS5…" : "Find your PS5" }
-        return paired ? "PS5 ready" : "Pair your PS5"
+        if !found { return searching ? "Looking…" : "PS5 is off" }
+        return paired ? "PS5 ready" : "Pair PS5"
     }
+    static let words: [LocalizedStringKey] = ["Looking…", "PS5 is off", "PS5 ready", "Pair PS5"]
     var detail: LocalizedStringKey {
         if !found { return searching ? "Looking on your network" : "Not found on your network" }
         return paired ? "Paired, on the same network" : "Found, not paired yet"
     }
 }
 
-/// The PS5 at the top of the Games page. Tapping it opens the dashboard just below.
+/// The PS5 at the top of the pages. Tapping it opens the dashboard just below.
 @MainActor struct DashboardButton: View {
     @ObservedObject var model: Model
     let look: PadLook
-    @Binding var open: Bool
-    let pair: () -> Void
-    let signIn: () -> Void
+    /// Only the console and its light.
+    let short: Bool
+    let actions: PadActions
     @Environment(\.horizontalSizeClass) private var width
 
     private func label(_ state: ConsoleState) -> some View {
         HStack(spacing: 8) {
-            Circle().fill(state.dot).frame(width: 7, height: 7)
-            Text(state.short).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
+            ConsoleIcon(light: state.dot, ground: look.soft)
+            if !short {
+                // As wide as the longest words, so nothing beside it moves when they change.
+                ZStack(alignment: .leading) {
+                    ForEach(ConsoleState.words.indices, id: \.self) { Text(ConsoleState.words[$0]).hidden() }
+                    Text(state.short)
+                }.font(.subheadline.weight(.medium)).lineLimit(1)
+            }
         }
-        // Always the same width, so nothing beside it moves when the words change.
-        .padding(.horizontal, 10).frame(width: 142).frame(minHeight: 44).contentShape(Rectangle())
+        .foregroundStyle(Color.primary).padding(.leading, short ? 0 : 14).padding(.trailing, short ? 0 : 16).frame(minWidth: 44, minHeight: 44)
+        .background(Capsule().fill(look.soft)).contentShape(Capsule())
+        .accessibilityElement(children: .ignore).accessibilityLabel(Text(state.short))
     }
     var body: some View {
-        Button { open = true } label: { label(ConsoleState(model)) }
-            .buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the dashboard"))
+        Button { actions.dashboard.wrappedValue = true } label: { label(ConsoleState(model)) }
+            .buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the dashboard")).fixedSize()
             // Without room beside it, the system shows it as a window.
-            .popover(isPresented: $open, arrowEdge: .top) {
-                DashboardWindow(model: model, look: look, hangs: width == .regular, pair: pair, signIn: signIn) { open = false }.presentationBackground(look.raised)
+            .popover(isPresented: actions.dashboard, arrowEdge: .top) {
+                DashboardWindow(model: model, look: look, hangs: width == .regular, pair: { actions.go(.console) }, signIn: actions.signIn, check: actions.checkSetup) { actions.dashboard.wrappedValue = false }
+                    .presentationBackground(look.raised)
             }
     }
 }
@@ -61,6 +69,7 @@ import GarlicCore
     let hangs: Bool
     let pair: () -> Void
     let signIn: () -> Void
+    let check: () -> Void
     let close: () -> Void
     @State private var height: CGFloat = 560
     @AppStorage("privacyMode") private var privacyMode = false
@@ -96,7 +105,12 @@ import GarlicCore
     }
     private func consoleRow(_ state: ConsoleState) -> some View {
         StateRow(dot: state.dot, name: consoleName, detail: state.detail, stacked: typeSize.isAccessibilitySize) {
-            PillButton(title: "Look Again", look: look, style: .plain) { lookAgain() }.disabled(!model.canManageConsoles)
+            if state.found, !state.paired {
+                PillButton(title: "Pair", look: look, style: .plain) {
+                    close()
+                    pair()
+                }
+            } else { PillButton(title: "Look Again", look: look, style: .plain) { lookAgain() }.disabled(!model.canManageConsoles) }
         }
     }
 
@@ -136,10 +150,6 @@ import GarlicCore
 
     // MARK: Numbers
 
-    private var columns: [GridItem] {
-        let column = GridItem(.flexible(), spacing: 20, alignment: .topLeading)
-        return Array(repeating: column, count: typeSize.isAccessibilitySize ? 1 : 2)
-    }
     private func figure(_ value: String?, _ name: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(verbatim: value ?? "–").font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1)
@@ -147,15 +157,25 @@ import GarlicCore
                 .accessibilityLabel(Text(verbatim: value ?? "Not known"))
             Text(name).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        .padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
-    private var figures: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
-            figure(model.numbers?.priorityWaiting?.formatted(), "Priority jobs waiting")
-            figure(model.numbers?.priorityRunning?.formatted(), "Priority jobs running")
-            figure(model.numbers?.workers.formatted(), "Workers online")
-            figure(model.numbers?.all.flatMap(DashboardWords.success), "Jobs that succeed")
-        }.padding(.vertical, 6)
+    private func pair<One: View, Two: View>(_ one: One, _ two: Two) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            one
+            Rectangle().fill(look.line).frame(width: 1)
+            two.padding(.leading, 20)
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+    @ViewBuilder private var figures: some View {
+        let waiting = figure(model.numbers?.priorityWaiting?.formatted(), "Priority jobs waiting")
+        let running = figure(model.numbers?.priorityRunning?.formatted(), "Priority jobs running")
+        let workers = figure(model.numbers?.workers.formatted(), "Workers online")
+        let share = figure(model.numbers?.all.flatMap(DashboardWords.success), "Jobs that succeed")
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: 0) { waiting; line; running; line; workers; line; share }
+        } else {
+            VStack(spacing: 0) { pair(waiting, running); line; pair(workers, share) }
+        }
     }
 
     // MARK: Window
@@ -167,16 +187,16 @@ import GarlicCore
             Text(verbatim: DashboardWords.updated(
                 model.numbers?.date, now: context.date, loading: model.askingNumbers, old: model.numbersFailed))
         }
-        .font(.footnote).foregroundStyle(Color.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        .font(.footnote).foregroundStyle(Color.secondary).frame(maxWidth: .infinity)
     }
-    private func footer(_ state: ConsoleState) -> some View {
-        RoomStack(narrow: typeSize.isAccessibilitySize, below: 0, beside: 12) {
-            updated
-            PillButton(title: state.paired ? "Pair Another PS5" : "Pair Your PS5", look: look, style: .plain) {
+    private var footer: some View {
+        VStack(spacing: 14) {
+            PillButton(title: "Check My Setup", look: look, wide: true) {
                 close()
-                pair()
-            }.layoutPriority(1)
-        }.padding(.vertical, 2)
+                check()
+            }
+            updated
+        }.padding(.top, 16).padding(.bottom, 10)
     }
     private var content: some View {
         let state = ConsoleState(model)
@@ -192,7 +212,7 @@ import GarlicCore
                 JobBars(jobs: jobs)
                 line
             }
-            footer(state)
+            footer
         }
     }
     var body: some View {

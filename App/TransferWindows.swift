@@ -64,8 +64,9 @@ struct SendSet {
     var bytes:Int64 {parts.reduce(Int64(0)){$0+$1.bytes}}
     /// The PS5 takes no more than this in one go. A part of a game must never go alone.
     var tooBig:Bool {!PS5Record.fits(bytes)}
-    /// The game all of them are for, when the app knows it.
-    var title:String? {GameID.isPS5(game.id) ? game.id : nil}
+    /// The game all of them are for. The files from outside do not always say it, so somebody may have to choose.
+    var chosen:String?
+    var title:String? {GameID.isPS5(game.id) ? game.id : chosen}
     var toEncrypt:Set<UUID> {Set(parts.filter{$0.state == .edited}.compactMap{$0.entry.editable?.id})}
     var results:[WorkItem] {parts.filter{$0.state != .untouched}.compactMap(\.result)}
     var originals:[PS5File] {parts.filter{$0.state == .untouched}.compactMap(\.file)}
@@ -78,8 +79,34 @@ struct SendSet {
     /// Who the saves belong to, as far as the app knows.
     var accounts:Set<String> {
         let made=Set(results.map{$0.account.lowercased()})
-        return made.isEmpty ? Set(originals.compactMap(\.account)) : made
+        return made.isEmpty ? Set(originals.compactMap{$0.account?.lowercased()}) : made
     }
+}
+/// What somebody wants to send. Kept outside the window, so nothing is lost while it is hidden.
+struct SendChoice:Equatable {
+    /// The games, in the order they were ticked.
+    var games:[String]=[]
+    /// By game, the copy of it. Without one the window asks, or takes the newest one of several games.
+    var versions:[String:String]=[:]
+    /// By game, the saves that go as the PS5 made them, although they were edited here.
+    var back:[String:Set<String>]=[:]
+    /// The game of saves that do not say it themselves.
+    var title:String?
+    init() {}
+    init(_ game:String) {games=[game]}
+    init(_ version:GameVersion) {games=[version.game];versions=[version.game:version.id]}
+}
+/// One upload can take several games, as long as they are for the same user.
+extension Array where Element==SendSet {
+    var saves:Int {reduce(0){$0+$1.parts.count}}
+    var bytes:Int64 {reduce(Int64(0)){$0+$1.bytes}}
+    var tooBig:Bool {!PS5Record.fits(bytes)}
+    var toEncrypt:Set<UUID> {reduce(into:Set<UUID>()){$0.formUnion($1.toEncrypt)}}
+    var record:Set<UUID> {reduce(into:Set<UUID>()){$0.formUnion($1.record)}}
+    var accounts:Set<String> {reduce(into:Set<String>()){$0.formUnion($1.accounts)}}
+    /// The users of the PS5 they were copied from.
+    var owners:Set<String> {Set(filter{$0.version.source == .console}.map(\.version.owner))}
+    var severalUsers:Bool {count>1 && (accounts.count>1 || owners.count>1)}
 }
 extension Model {
     /// Sort out one version of a game for sending. `back` names the saves that go as
@@ -125,25 +152,32 @@ extension Model {
     }
     /// Copies the saves into one package, as the PS5 expects them. Everything is
     /// checked again. Nothing goes to the PS5 here.
-    func prepareUpload(_ set: SendSet, title: String) async throws -> UploadPackage {
+    func prepareUpload(_ sets: [SendSet]) async throws -> UploadPackage {
         guard let console = selectedConsole else { throw GarlicError.told("Your PS5 was not found on the network.") }
-        guard !set.parts.isEmpty, set.toEncrypt.isEmpty else { throw GarlicError.told("Some saves are not encrypted yet.") }
-        guard !set.tooBig else { throw GarlicError.told("These saves are more than 4 GB together.") }
-        guard set.accounts.count <= 1 else { throw GarlicError.told("These saves are for different accounts. Send them one account at a time.") }
-        let saves = try set.parts.map { part -> UploadSave in
-            if set.version.source == .console, part.state == .untouched {
-                guard let file = part.file else { throw GarlicError.told("The copy of \(part.entry.title) is missing.") }
-                return UploadSave(file: url(of: file), original: file, untouched: true)
+        guard !sets.isEmpty, sets.allSatisfy({ !$0.parts.isEmpty }), sets.toEncrypt.isEmpty else { throw GarlicError.told("Some saves are not encrypted yet.") }
+        guard !sets.tooBig else { throw GarlicError.told("These saves are more than 4 GB together.") }
+        guard sets.accounts.count <= 1 else { throw GarlicError.told("These saves are for different accounts. Send them one account at a time.") }
+        let games = try sets.map { set -> (game: UploadGame, manifests: Set<URL>) in
+            guard let title = set.title else { throw GarlicError.told("Choose the game these saves are for.") }
+            let saves = try set.parts.map { part -> UploadSave in
+                if set.version.source == .console, part.state == .untouched {
+                    guard let file = part.file else { throw GarlicError.told("The copy of \(part.entry.title) is missing.") }
+                    return UploadSave(file: url(of: file), original: file, untouched: true)
+                }
+                guard let item = part.result, let result = result(of: item) else { throw GarlicError.told("The encrypted copy of \(part.entry.title) is missing.") }
+                return UploadSave(file: result, original: set.version.source == .console ? part.file : nil)
             }
-            guard let item = part.result, let result = result(of: item) else { throw GarlicError.told("The encrypted copy of \(part.entry.title) is missing.") }
-            return UploadSave(file: result, original: set.version.source == .console ? part.file : nil)
+            return (UploadGame(id: title, saves: saves), Set(saves.compactMap { $0.original.map { manifest(of: $0) } }))
         }
-        let account = set.accounts.first, memory = try PS5Memory.load(console.host, in: ps5Folder), root = home.appendingPathComponent("Upload", isDirectory: true)
-        // How the PS5 closed the list of files, when all of them came in one go.
-        let manifests = Set(saves.compactMap { $0.original.map { manifest(of: $0) } })
+        let account = sets.accounts.first, memory = try PS5Memory.load(console.host, in: ps5Folder), root = home.appendingPathComponent("Upload", isDirectory: true)
         return try await aside {
-            let end = manifests.count == 1 ? try? JSONDecoder().decode(PS5Transfers.Manifest.self, from: Data(contentsOf: manifests.first!)).end : nil
-            return try UploadPackage.make(saves, game: title, account: account, memory: memory, end: end, in: root)
+            // How the PS5 closed the list of files, when all saves of a game came in one go.
+            let ready = games.map { game, manifests -> UploadGame in
+                var game = game
+                if manifests.count == 1, let file = manifests.first { game.end = try? JSONDecoder().decode(PS5Transfers.Manifest.self, from: Data(contentsOf: file)).end }
+                return game
+            }
+            return try UploadPackage.make(ready, account: account, memory: memory, in: root)
         }
     }
 }
@@ -167,13 +201,7 @@ struct ConsoleGameTile:View {
                 CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:12,picture:model.library.pictures[entry.game])
                     .aspectRatio(0.8,contentMode:.fit)
                     .overlay {RoundedRectangle(cornerRadius:12).strokeBorder(on ? look.accent : Color.clear,lineWidth:3)}
-                    .overlay(alignment:.topTrailing) {
-                        ZStack {
-                            Circle().fill(on ? look.accent : Color.black.opacity(0.35))
-                            if on {Image(systemName:"checkmark").font(.system(size:12,weight:.bold)).foregroundStyle(look.onButton)}
-                            else {Circle().strokeBorder(Color.white.opacity(0.75),lineWidth:1.5)}
-                        }.frame(width:26,height:26).padding(10)
-                    }
+                    .overlay(alignment:.topLeading) {TickMark(state:on ? .on : .off,look:look,onPicture:true).padding(10)}
                 Text(verbatim:entry.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading).padding(.top,7)
                 Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }.contentShape(Rectangle())

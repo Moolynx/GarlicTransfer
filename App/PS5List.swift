@@ -125,39 +125,58 @@ struct PS5List {
 
     private static func id(_ row: SmallDatabase.Row) -> String? { PS5User(id: row["user_id"].text, name: nil, uuid: nil, account: nil)?.id }
 
-    /// The list an upload brings along: the PS5's own one, with nothing in it but this game and this user.
-    /// - Returns: the number the game has in it, and the name the user signs in with.
-    static func only(_ game: String, of user: PS5User, size: UInt64, spare: UInt64, in file: URL, now: Date = Date()) throws -> (entry: UInt32, login: String) {
-        let list = try SmallDatabase(file, change: true), folder = PS5Record.folder(user: user.id, game: game), size = Int64(clamping: size), spare = Int64(clamping: spare)
+    /// How much of one game goes, and how much of it are the copies the PS5 makes by itself.
+    struct Load {
+        let game: String
+        let size: UInt64
+        let spare: UInt64
+    }
+
+    /// The list an upload brings along: the PS5's own one, with nothing in it but these games and this user.
+    /// - Returns: the numbers the games have in it, and the name the user signs in with.
+    static func only(_ loads: [Load], of user: PS5User, in file: URL, now: Date = Date()) throws -> (entries: [UInt32], login: String) {
+        let list = try SmallDatabase(file, change: true)
         // The order of the columns is the same on every PS5, but not what they are called.
         guard var person = try list.run("SELECT * FROM user_info_tbl").first(where: { id($0) == user.id }), person.values.count == 14 else {
             throw GarlicError.told("This user is not on your PS5 any more. Get a save from it to refresh its users.")
         }
-        let old = try list.run("SELECT * FROM dir_entry_info_tbl WHERE target_type = 3").first { row in
-            row["path"].text.map { ($0.hasSuffix("/") ? String($0.dropLast()) : $0).lowercased() == folder.lowercased() } ?? false
-        }
-        let totals = try list.run("SELECT * FROM users_savedata_tbl WHERE user_id = ? AND upper(title_id) = ?", [person["user_id"], .text(game)]).first
-
         // Signed in, the main user, and saves may go both ways.
         for (column, value) in [(7, SmallDatabase.Value.text("np")), (8, .number(1)), (9, .number(1)), (10, .number(0)), (12, .number(1)), (13, .number(1))] { person.values[column] = value }
-        var entry = old ?? SmallDatabase.Row(names: ["id", "path", "partition", "target_type", "target_subtype", "title_id", "content_id", "actual_size", "transfer_size", "required_size", "required_zone_size"],
-                                             values: [.number(0x10000), .text(folder + "/"), .number(1), .number(3), .number(0), .text(""), .text(""), .none, .none, .none, .number(0)])
-        for name in ["actual_size", "transfer_size", "required_size"] {
-            guard let column = entry.names.firstIndex(of: name) else { throw SmallDatabase.unreadable }
-            entry.values[column] = .number(size)
+
+        let known = try list.run("SELECT * FROM dir_entry_info_tbl WHERE target_type = 3")
+        var used = Set(known.compactMap { $0["id"].number }), rows: [(table: String, values: [SmallDatabase.Value])] = [("user_info_tbl", person.values)], entries: [UInt32] = []
+        for load in loads {
+            let folder = PS5Record.folder(user: user.id, game: load.game), size = SmallDatabase.Value.number(Int64(clamping: load.size))
+            let old = known.first { row in row["path"].text.map { ($0.hasSuffix("/") ? String($0.dropLast()) : $0).lowercased() == folder.lowercased() } ?? false }
+            var entry: SmallDatabase.Row
+            if let old { entry = old } else {
+                // A game this PS5 has no saves of gets a number nobody has.
+                var free: Int64 = 0x10000
+                while used.contains(free) { free += 1 }
+                used.insert(free)
+                entry = SmallDatabase.Row(names: ["id", "path", "partition", "target_type", "target_subtype", "title_id", "content_id", "actual_size", "transfer_size", "required_size", "required_zone_size"],
+                                          values: [.number(free), .text(folder + "/"), .number(1), .number(3), .number(0), .text(""), .text(""), .none, .none, .none, .number(0)])
+            }
+            for name in ["actual_size", "transfer_size", "required_size"] {
+                guard let column = entry.names.firstIndex(of: name) else { throw SmallDatabase.unreadable }
+                entry.values[column] = size
+            }
+            let totals = try list.run("SELECT * FROM users_savedata_tbl WHERE user_id = ? AND upper(title_id) = ?", [person["user_id"], .text(load.game)]).first
+            var total = totals?.values ?? [person["user_id"], .text(load.game), .text(load.game), .none, .none, .number(1), .number(1), .number(0), .number(Int64(now.timeIntervalSince1970))]
+            guard total.count == 9, let number = entry["id"].number.flatMap({ UInt32(exactly: $0) }) else { throw SmallDatabase.unreadable }
+            total[3] = size
+            total[4] = .number(Int64(clamping: load.spare))
+            rows += [("users_savedata_tbl", total), ("dir_entry_info_tbl", entry.values)]
+            entries.append(number)
         }
-        var total = totals?.values ?? [person["user_id"], .text(game), .text(game), .none, .none, .number(1), .number(1), .number(0), .number(Int64(now.timeIntervalSince1970))]
-        guard total.count == 9, let number = entry["id"].number.flatMap({ UInt32(exactly: $0) }) else { throw SmallDatabase.unreadable }
-        total[3] = .number(size)
-        total[4] = .number(spare)
 
         try list.run("BEGIN IMMEDIATE")
         for table in ["user_info_tbl", "users_savedata_tbl", "dir_entry_info_tbl", "app_info_tbl", "app_service_ac_tbl", "app_service_fgc_tbl", "capture_info_tbl"] { try list.run("DELETE FROM " + table) }
-        for (table, values) in [("user_info_tbl", person.values), ("users_savedata_tbl", total), ("dir_entry_info_tbl", entry.values)] {
+        for (table, values) in rows {
             try list.run("INSERT INTO \(table) VALUES (\(values.map { _ in "?" }.joined(separator: ", ")))", values)
         }
         try list.run("COMMIT")
         guard try list.run("PRAGMA integrity_check").first?.values == [.text("ok")] else { throw SmallDatabase.unreadable }
-        return (number, person.values[4].text ?? "")
+        return (entries, person.values[4].text ?? "")
     }
 }

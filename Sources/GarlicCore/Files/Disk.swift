@@ -41,7 +41,7 @@ public enum Disk {
     static func write(_ file: URL, _ fill: (FileHandle) throws -> Void) throws {
         let files = FileManager.default
         guard !files.fileExists(atPath: file.path), files.createFile(atPath: file.path, contents: nil, attributes: unlockedOnce) else {
-            throw GarlicError.told("This iPad could not make a new file. Check its free space.")
+            throw GarlicError.told("This \(Here.device) could not make a new file. Check its free space.")
         }
         do {
             let writer = try FileHandle(forWritingTo: file)
@@ -70,7 +70,7 @@ public enum Disk {
     public static func check(_ file: URL, size: UInt64, sha256: String) throws {
         let found = try LinkFile.read(file)
         guard found.size == size, found.sha256 == sha256.lowercased() else {
-            throw GarlicError.told("The untouched copy on this iPad is damaged. Get this save from your PS5 again.")
+            throw GarlicError.told("The untouched copy on this \(Here.device) is damaged. Get this save from your PS5 again.")
         }
     }
 

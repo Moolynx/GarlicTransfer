@@ -101,7 +101,7 @@ final class LinkFileWriter: @unchecked Sendable {
         attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
         #endif
         guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: attributes) else {
-            throw LinkError.declined("There is no room for this save on the iPad.")
+            throw LinkError.declined("There is no room for this save on this \(Here.device).")
         }
         file = try FileHandle(forWritingTo: url)
     }
@@ -168,7 +168,7 @@ final class LinkFileReader: @unchecked Sendable {
                 let part = Result { () throws -> (record: Data, count: Int) in
                     let count = Int(min(UInt64(LinkCipher.block), left))
                     guard let data = try file.read(upToCount: count), data.count == count, LinkChecksum.quick(data) == block else {
-                        throw LinkError.declined("A save changed on this iPad while it was being sent.")
+                        throw LinkError.declined("A save changed on this \(Here.device) while it was being sent.")
                     }
                     left -= UInt64(count)
                     return (try seal(data), count)

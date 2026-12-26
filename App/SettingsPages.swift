@@ -229,7 +229,7 @@ private struct OutsideMark: View {
 
     @ViewBuilder private var waiting: some View {
         if let code = model.signInCode {
-            Text("Open the page and approve this iPad. It should show the same code. The page closes by itself when you are done.").font(.callout)
+            Text("Open the page and approve this \(Here.device). It should show the same code. The page closes by itself when you are done.").font(.callout)
             if privacyMode && !showsCode {
                 PillButton(title: "Show the Code", look: look) { showsCode = true }
             } else {
@@ -250,7 +250,7 @@ private struct OutsideMark: View {
     @ViewBuilder private var start: some View {
         let signedIn = model.signedIn
         if !signedIn {
-            Text("GarlicSaves decrypts, encrypts and re-signs your saves. You sign in once and this iPad stays signed in.").font(.callout)
+            Text("GarlicSaves decrypts, encrypts and re-signs your saves. You sign in once and this \(Here.device) stays signed in.").font(.callout)
         }
         PillButton(title: signedIn ? "Sign In Again" : "Sign In to GarlicSaves", look: look, style: signedIn ? .soft : .filled) { model.startSignIn() }
             .disabled(model.working)
@@ -431,7 +431,7 @@ private struct OutsideMark: View {
             Text(verbatim: status).font(.callout.weight(.medium))
         }
         if !model.searching, model.consoles.isEmpty {
-            Text("Turn your PS5 on and make sure this iPad is on the same network. If it is, allow this app to use the local network.")
+            Text("Turn your PS5 on and make sure this \(Here.device) is on the same network. If it is, allow this app to use the local network.")
                 .font(.footnote).foregroundStyle(.secondary)
             PillButton(title: "Open This App's Permissions", look: look) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -547,7 +547,7 @@ private struct OutsideMark: View {
             Button("Forget", role: .destructive) { model.forget(console) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("You have to pair it again before you can get or send saves. Your saves and accounts stay on this iPad.")
+            Text("You have to pair it again before you can get or send saves. Your saves and accounts stay on this \(Here.device).")
         }
     }
 }
@@ -574,7 +574,7 @@ private struct OutsideMark: View {
                     }.pickerStyle(.segmented).labelsHidden()
                 }
                 link("Themes", model.looks.name, to: .themes)
-                SettingRow(title: "Game Covers", detail: "From PlayStation, kept on this iPad", look: look) { Toggle("Game Covers", isOn: $covers).labelsHidden() }
+                SettingRow(title: "Game Covers", detail: "From PlayStation, kept on this \(Here.device)", look: look) { Toggle("Game Covers", isOn: $covers).labelsHidden() }
                 SettingRow(title: "New Pictures", detail: "Gets every cover again", look: look) {
                     RefreshCoversButton(model: model).labelStyle(.titleOnly).font(.subheadline)
                 }
@@ -714,10 +714,10 @@ private struct OutsideMark: View {
         SettingsColumn(title: "Background Work", look: look) {
             SettingCard(look: look) {
                 row("Keep the Screen On", "While the app is working", first: true, $model.switches.keepAwake)
-                row("Go On in the Background", "When you leave the app or lock the iPad", $model.switches.inBackground).disabled(model.working)
+                row("Go On in the Background", "When you leave the app or lock the \(Here.device)", $model.switches.inBackground).disabled(model.working)
                 row("Tell Me When It's Done", "With a notification, when you are in another app", $model.switches.notify)
             }
-            SettingNote("iPadOS decides how long an app may go on in the background. Keep this app open while saves go to or from your PS5.")
+            SettingNote("\(Here.system) decides how long an app may go on in the background. Keep this app open while saves go to or from your PS5.")
             SettingCard(look: look) {
                 row("Start Right Away", "Begin as soon as you choose what to decrypt or encrypt", first: true, $model.switches.startAtOnce)
                 row("Carry On After an Interruption", "Finish what was left when you open the app again", $model.switches.carryOn)
@@ -824,7 +824,7 @@ extension Model {
         Credit(name: "earthonion and contributors", work: "GarlicTransfer, which this app is built on, and its icon", address: "https://github.com/earthonion/GarlicTransfer"),
         Credit(name: "GarlicSaves", work: "Decrypts, encrypts and re-signs the saves", address: "https://garlicsaves.com"),
         Credit(name: "Rival99900", work: "The idea for how pairing works", address: "https://github.com/earthonion/GarlicTransfer/pull/113"),
-        Credit(name: "NotHGM", work: "The idea for how the PS5 finds this iPad sooner, from Save Garage", address: "https://github.com/NotHGM/save-garage"),
+        Credit(name: "NotHGM", work: "The idea for how the PS5 finds this \(Here.device) sooner, from Save Garage", address: "https://github.com/NotHGM/save-garage"),
         Credit(name: "m2k7m", work: "The idea for changing a save's region, from ReRegion", address: "https://github.com/m2k7m/re-region-web")
     ]
     private static let resources = [

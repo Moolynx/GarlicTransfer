@@ -1,4 +1,4 @@
-# GarlicTransfer for iPad
+# GarlicTransfer
 
 A companion app for [GarlicSaves](https://garlicsaves.com).
 

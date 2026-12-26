@@ -11,6 +11,8 @@ struct SaveEntry:Identifiable {
     let owner:String
     let gameID:String
     let game:String
+    /// A copy the PS5 made by itself, in case the save breaks.
+    var isBackup:Bool {SaveInfo.isBackup(slot)}
     /// Newest first.
     let copies:[LibrarySave]
     let step:SaveNextStep
@@ -82,16 +84,6 @@ struct GameEntries:Identifiable {
         }
         return left.isEmpty ? nil : GameEntries(id:id,name:name,versions:left)
     }
-}
-/// What several saves are waiting for. Sending is not among it: that goes by game.
-struct NextSteps {
-    let decrypt:Set<UUID>
-    let encrypt:Set<UUID>
-    init(_ entries:[SaveEntry]) {
-        decrypt=Set(entries.filter{$0.step == .decrypt}.compactMap(\.original).filter{$0.blocked==nil}.map(\.id))
-        encrypt=Set(entries.filter{$0.step == .encrypt}.compactMap{$0.editable?.id})
-    }
-    var isEmpty:Bool {decrypt.isEmpty && encrypt.isEmpty}
 }
 /// How the games are sorted, in both views.
 enum GameSort:String,CaseIterable {
@@ -206,9 +198,11 @@ extension Model {
             else if group.source == .console {latest=users.insert(group.owner).inserted}
             else if let newest {latest=group.date>newest}
             else {latest=index==0}
+            // A backup stands right below the save it is of.
             let list=group.entries.sorted {(a:SaveEntry,b:SaveEntry)->Bool in
-                let order=a.slot.localizedStandardCompare(b.slot)
-                return order == .orderedSame ? a.original==nil && b.original != nil : order == .orderedAscending
+                let order=SaveInfo.plain(a.slot).localizedStandardCompare(SaveInfo.plain(b.slot))
+                if order != .orderedSame {return order == .orderedAscending}
+                return a.isBackup==b.isBackup ? a.original==nil && b.original != nil : b.isBackup
             }
             return GameVersion(id:item.key,game:game,source:group.source,date:group.date,owner:group.owner,user:group.user,latest:latest,entries:list)
         }

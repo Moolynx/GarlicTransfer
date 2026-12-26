@@ -257,7 +257,7 @@ private final class Squeezer {
     init() throws {
         stream.initialize(to: z_stream())
         guard deflateInit2_(stream, Self.level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-            throw GarlicError.told("This iPad has too little memory to pack your save.")
+            throw GarlicError.told("This \(Here.device) has too little memory to pack your save.")
         }
     }
 

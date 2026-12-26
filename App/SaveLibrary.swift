@@ -86,6 +86,12 @@ struct SaveToolRequest:Identifiable,Equatable {
     var opened=Set<UUID>()
     /// Which transfers are open in the lists. Kept here, so it stays the same on every page.
     @Published var groups=OpenGroups()
+    /// The same for the games in the list.
+    @Published var closedGames=Set<String>()
+    /// Where the page with all games was left, to go back to the same place.
+    var place:GamesPlace?
+    /// The save that was tapped in the list. The page of its game shows it.
+    var wanted:UUID?
     @Published private(set) var parts:[StoredPart]=[]
     /// The picture some games keep inside their saves, by game.
     @Published private(set) var pictures:[String:URL]=[:]

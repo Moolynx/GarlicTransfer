@@ -224,21 +224,25 @@ final class PS5LinkTests: XCTestCase {
         let ready: @Sendable () async throws -> LinkUpload
     }
 
-    private func setup(sizes: [Int] = [4_700_000, 300], user: Data = Fake.user, preparing: TimeInterval = 0, known: Bool = false) throws -> Setup {
+    private func setup(sizes: [Int] = [4_700_000, 300], second: [Int] = [], user: Data = Fake.user, preparing: TimeInterval = 0, known: Bool = false) throws -> Setup {
         let folder = try Fake.folder(), heard = Heard(), seen = Counted()
         var ports = LinkPorts()
         ports.command = try freePort()
         ports.data = try freePort()
         ports.search = try freePort(datagram: true)
-        var files: [LinkFile] = [], contents: [String: Data] = [:]
-        for (index, size) in sizes.enumerated() {
-            let bytes = Fake.bytes(size, seed: UInt8(index)), url = folder.appendingPathComponent("\(index)"), path = inside + "/save\(index)"
-            try bytes.write(to: url)
-            let read = try LinkFile.read(url)
-            files.append(LinkFile(path: path, name: "save\(index)", size: UInt64(size), sha256: read.sha256, record: Fake.record(44, path, size), url: url, blocks: known ? read.blocks : nil))
-            contents[path] = bytes
+        var games: [LinkUpload.Game] = [], contents: [String: Data] = [:]
+        for (entry, name, sizes) in [(44, "One", sizes), (45, "Two", second)] as [(UInt32, String, [Int])] where !sizes.isEmpty {
+            var files: [LinkFile] = []
+            for (index, size) in sizes.enumerated() {
+                let bytes = Fake.bytes(size, seed: UInt8(index) + UInt8(entry - 44) * 9), url = folder.appendingPathComponent("\(entry)-\(index)"), path = inside + (entry == 44 ? "" : "2") + "/save\(index)"
+                try bytes.write(to: url)
+                let read = try LinkFile.read(url)
+                files.append(LinkFile(path: path, name: "save\(index)", size: UInt64(size), sha256: read.sha256, record: Fake.record(entry, path, size), url: url, blocks: known ? read.blocks : nil))
+                contents[path] = bytes
+            }
+            games.append(LinkUpload.Game(name: name, entry: entry, files: files, end: LinkFileRecord.end(of: entry)))
         }
-        let upload = LinkUpload(catalogue: Fake.list, entry: 44, userID: 0x1A2B_3C4D, login: "me", country: Data("AU\0".utf8), files: files, end: LinkFileRecord.end(of: 44))
+        let upload = LinkUpload(catalogue: Fake.list, games: games, userID: 0x1A2B_3C4D, login: "me", country: Data("AU\0".utf8))
         let ready: @Sendable () async throws -> LinkUpload = {
             try await Task.sleep(nanoseconds: UInt64(preparing * 1_000_000_000))
             return upload
@@ -248,7 +252,7 @@ final class PS5LinkTests: XCTestCase {
         source.farewell = 1
         // When something goes wrong, the test says so instead of waiting for a quarter of an hour.
         source.patience = 60
-        return Setup(source: source, console: FakeReceiver(ports), heard: heard, files: contents, seen: seen, urls: files.map(\.url), ready: ready)
+        return Setup(source: source, console: FakeReceiver(ports), heard: heard, files: contents, seen: seen, urls: upload.files.map(\.url), ready: ready)
     }
 
     func testAPS5FetchesEverything() async throws {
@@ -289,7 +293,7 @@ final class PS5LinkTests: XCTestCase {
             }
             XCTAssertTrue(try console.fetch(3, over: data).files.isEmpty)
             XCTAssertEqual(try console.fetch(44, kind: 3, over: data).files.keys.count, 2)
-            XCTAssertFalse(setup.heard.all.contains(.underway))
+            XCTAssertFalse(setup.heard.all.contains(.underway(44)))
             let result = try console.fetch(44, over: data)
             XCTAssertEqual(result.files, setup.files)
             XCTAssertEqual(result.end, LinkFileRecord.end(of: 44))
@@ -298,7 +302,49 @@ final class PS5LinkTests: XCTestCase {
         }
         try await work.value
         XCTAssertEqual(setup.seen.last?.0, 4_700_300)
-        XCTAssertTrue(setup.heard.all.contains(.underway))
+        XCTAssertTrue(setup.heard.all.contains(.underway(44)))
+    }
+
+    /// Two games go in one transfer. The PS5 asks for each of them, over one connection or two.
+    func testTwoGamesGoTogether() async throws {
+        for again in [false, true] {
+            let setup = try setup(second: [2_300_000, 40, 7], known: true), console = setup.console
+            let work = Task { try await setup.source.run() }
+            try await console.stop.run {
+                let command = try console.call(console.ports.command)
+                try console.approve(command)
+                var data = try console.call(console.ports.data), wait = LinkWait(5)
+                let second = try console.fetch(45, over: data)
+                XCTAssertEqual(second.end, LinkFileRecord.end(of: 45))
+                if again {
+                    data.socket.close()
+                    data = try console.call(console.ports.data)
+                }
+                let first = try console.fetch(44, over: data)
+                XCTAssertEqual(first.files.count, 2)
+                XCTAssertEqual(first.files.merging(second.files) { one, _ in one }, setup.files)
+                let end = try data.ask(0xB3, Data(), &wait)
+                XCTAssertEqual(try data.answer(to: 0xB3, end, limit: 0, &wait).result, 0)
+            }
+            try await work.value
+            XCTAssertEqual(setup.seen.last?.0, 7_000_347)
+        }
+    }
+
+    /// The PS5 already has the saves of one game, so it only takes the other one.
+    func testSaysWhichGameThePS5DidNotTake() async throws {
+        let setup = try setup(second: [40]), console = setup.console
+        let work = Task { try await setup.source.run() }
+        _ = try? await console.stop.run {
+            let command = try console.call(console.ports.command)
+            try console.approve(command)
+            let data = try console.call(console.ports.data)
+            _ = try console.fetch(44, over: data)
+            var wait = LinkWait(5)
+            let end = try data.ask(0xB3, Data(), &wait)
+            _ = try data.answer(to: 0xB3, end, limit: 0, &wait)
+        }
+        do { try await work.value; XCTFail("one is missing") } catch LinkError.declined(let why) { XCTAssertTrue(why.contains("everything but the saves of Two"), why) }
     }
 
     /// The PS5 finds this device at once and may even choose it. It gets nothing before the saves are ready.
@@ -392,7 +438,7 @@ final class PS5LinkTests: XCTestCase {
         let work = Task { try await setup.source.run() }
         _ = try? await console.stop.run { _ = try console.fetch(44, over: console.call(console.ports.data)) }
         do { try await work.value; XCTFail("not approved") } catch LinkError.declined {}
-        XCTAssertFalse(setup.heard.all.contains(.underway))
+        XCTAssertFalse(setup.heard.all.contains(.underway(44)))
     }
 
     func testABreakInTheMiddleIsAnError() async throws {
@@ -508,59 +554,22 @@ final class PS5LinkTests: XCTestCase {
 
     // MARK: Being found
 
-    /// A PS5 that searches from this port, but whose call never gets through.
-    private func deaf() throws -> LinkSocket { try LinkSocket.mailbox(on: Fake.home, port: 0, stop: LinkStop()) }
-
-    private func porch(_ guesses: ClosedRange<UInt16>) throws -> (LinkPorch, LinkPorts) {
+    /// A PS5 that is told twice shows two entries, so there is one answer to each question and nothing else.
+    func testAnswersOnlyWhenAsked() async throws {
+        let ps5 = try LinkSocket.mailbox(on: Fake.home, port: 0, stop: LinkStop()), heard = Heard()
+        defer { ps5.close() }
         var ports = LinkPorts()
         ports.command = try freePort()
         ports.data = try freePort()
         ports.search = try freePort(datagram: true)
         let porch = LinkPorch(console: Fake.console, route: Fake.route, name: "GarlicTransfer", ports: ports)
-        porch.beat = 0.05
-        porch.quiet = 0.3
-        porch.guesses = guesses
-        return (porch, ports)
-    }
-
-    func testSpeaksUpWhenThePS5sCallGetsLost() async throws {
-        let ps5 = try deaf(), (porch, _) = try porch(ps5.port - 200...ps5.port + 200)
-        defer { ps5.close() }
         try porch.open()
-        let early = try await porch.stop.run { try ps5.message(LinkWait(0.2)) }
-        XCTAssertNil(early, "the PS5's own search comes first")
-        let words = try await porch.stop.run { try ps5.message(LinkWait(3)) }
-        XCTAssertTrue(try XCTUnwrap(words).text.contains("host-name:GarlicTransfer\n"))
-        XCTAssertEqual(words?.port, porch.ports.search)
-        await porch.shut()
-    }
-
-    func testRepeatsItselfWhereThePS5ListensAndRestsWhileItIsConnected() async throws {
-        let ps5 = try deaf(), (porch, ports) = try porch(1...1), heard = Heard()
-        defer { ps5.close() }
-        try porch.open()
-        ps5.post(Data("SRCH * HTTP/1.1\n".utf8), to: .v4(Fake.home), port: ports.search)
-        for _ in 0..<5 {
-            let words = try await porch.stop.run { try ps5.message(LinkWait(2)) }
-            XCTAssertNotNil(words)
-        }
-        porch.talk(true)
-        try await Task.sleep(nanoseconds: 200_000_000)
-        while try await porch.stop.run({ try ps5.message(LinkWait(0.02)) }) != nil {}
-        let silence = try await porch.stop.run { try ps5.message(LinkWait(0.4)) }
-        XCTAssertNil(silence)
-        porch.talk(false)
-        let again = try await porch.stop.run { try ps5.message(LinkWait(2)) }
-        XCTAssertNotNil(again)
-        porch.rest(60)
-        try await Task.sleep(nanoseconds: 200_000_000)
-        while try await porch.stop.run({ try ps5.message(LinkWait(0.02)) }) != nil {}
-        let quiet = try await porch.stop.run { try ps5.message(LinkWait(0.4)) }
-        XCTAssertNil(quiet, "the PS5 gets ready and looks for nobody")
-        ps5.post(Data("SRCH * HTTP/1.1\n".utf8), to: .v4(Fake.home), port: ports.search)
         for _ in 0..<2 {
+            let early = try await porch.stop.run { try ps5.message(LinkWait(0.5)) }
+            XCTAssertNil(early, "nobody asked")
+            ps5.post(Data("SRCH * HTTP/1.1\n".utf8), to: .v4(Fake.home), port: ports.search)
             let words = try await porch.stop.run { try ps5.message(LinkWait(2)) }
-            XCTAssertNotNil(words, "it looks again after all")
+            XCTAssertTrue(try XCTUnwrap(words).text.contains("host-name:GarlicTransfer\n"))
         }
         // Whoever comes later hears of it, too.
         porch.attend({ news, _ in heard.reporter(.detail("\(news)")) })

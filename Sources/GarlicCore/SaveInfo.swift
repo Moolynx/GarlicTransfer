@@ -39,11 +39,22 @@ public enum SaveInfo {
         }
         return nil
     }
+    private static let spare="sce_bu_"
+    /// The PS5 keeps a second copy of many saves, with "sce_bu_" in front of the name.
+    public static func isBackup(_ slot:String)->Bool {
+        let text=slot.lowercased()
+        return text.hasPrefix(spare) || text.hasPrefix("sdimg_"+spare)
+    }
+    /// The file name without what the PS5 puts in front of it.
+    public static func plain(_ slot:String)->String {
+        var text=slot
+        for start in ["sdimg_",spare] where text.lowercased().hasPrefix(start) {text=String(text.dropFirst(start.count))}
+        return text
+    }
     /// "sdimg_StoryProgression" reads as "Story Progression". Only for showing:
     /// the slot itself keeps its name everywhere else.
     public static func tidy(_ slot:String)->String {
-        var text=slot
-        if text.lowercased().hasPrefix("sdimg_") {text=String(text.dropFirst(6))}
+        var text=plain(slot)
         // Codes are not words. Leave them alone.
         guard !text.isEmpty,text.count<=48,text.range(of:"^[0-9A-Fa-f]{12,}$",options:.regularExpression)==nil else{return slot}
         text=text.replacingOccurrences(of:"[_-]+",with:" ",options:.regularExpression)

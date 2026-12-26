@@ -25,9 +25,7 @@ private struct OwnTextSize: ViewModifier {
 /// The windows that open over the pages. There is one at a time; the next one waits
 /// until the last one is gone.
 private enum AppWindow: Identifiable {
-    case get, region, work
-    /// One game, and one copy of it when that is known.
-    case send
+    case get, send, region, work, setup
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
     case resignFiles, encryptedFiles
@@ -41,6 +39,7 @@ private enum AppWindow: Identifiable {
         case .send: return "send"
         case .region: return "region"
         case .work: return "work"
+        case .setup: return "setup"
         case .account(let draft): return "account" + draft.id.uuidString
         case .resignFiles: return "resign"
         case .encryptedFiles: return "encrypted"
@@ -103,8 +102,8 @@ private enum AppWindow: Identifiable {
         }
     }
     private func closed() {
-        // The upload window forgets its game only when nothing is on its way.
-        if window == nil, !model.working, model.transferProblem == nil, !comeBack, nextWindow == nil { sendGame = nil; sendVersion = nil }
+        // The upload window forgets its games only when nothing is on its way.
+        if window == nil, !model.working, model.transferProblem == nil, !comeBack, nextWindow == nil { choice = SendChoice() }
         guard !covered, let next = nextWindow else { return }
         nextWindow = nil
         // By now the PS5 may be done without help.
@@ -129,26 +128,23 @@ private enum AppWindow: Identifiable {
 
     // MARK: One job after the other
 
-    private enum Job { case encrypt(Set<UUID>, String), decrypt(Set<UUID>) }
-    /// What still has to run for the saves that were ticked.
-    @State private var jobs: [Job] = []
+    /// What still has to be encrypted, and for whom.
+    @State private var jobs: [(saves: Set<UUID>, account: String)] = []
     /// Open the upload window with these once every save is ready.
     @State private var uploadAfter = false
     @State private var uploadReady: Set<UUID> = []
     /// The upload window was hidden while its saves were being encrypted.
     @State private var comeBack = false
-    @State private var sendGame: String?
-    @State private var sendVersion: String?
+    @State private var choice = SendChoice()
 
-    /// Encrypts for the account each save came from, then decrypts the others.
-    private func carryOut(decrypt: Set<UUID>, encrypt: Set<UUID>) {
+    /// Encrypts for the account each save came from.
+    private func encryptForOwners(_ ids: Set<UUID>) {
         guard model.canDecrypt else { return }
         var accounts: [String: Set<UUID>] = [:], unknown = Set<UUID>()
-        for id in encrypt {
+        for id in ids {
             if let account = model.originalAccount(of: [id]) { accounts[account, default: []].insert(id) } else { unknown.insert(id) }
         }
-        jobs = accounts.keys.sorted().map { (account: String) -> Job in .encrypt(accounts[account] ?? [], account) }
-        if !decrypt.isEmpty { jobs.append(.decrypt(decrypt)) }
+        jobs = accounts.sorted { $0.key < $1.key }.map { (saves: $0.value, account: $0.key) }
         uploadReady = []
         uploadAfter = false
         // Without a known account, ask who the save is for.
@@ -163,11 +159,8 @@ private enum AppWindow: Identifiable {
     private func runNext() {
         guard !model.busy else { return }
         guard !jobs.isEmpty else { return finishJobs() }
-        switch jobs.removeFirst() {
-        case .encrypt(let ids, let account):
-            model.encrypt(Array(ids), for: account, start: true)
-        case .decrypt(let ids): model.decrypt(ids, start: true)
-        }
+        let job = jobs.removeFirst()
+        model.encrypt(Array(job.saves), for: job.account, start: true)
         // Not started and not waiting for the PS5 either: there is nothing to come back for.
         if !model.busy, model.waitingForPS5.isEmpty { forget() }
     }
@@ -176,7 +169,7 @@ private enum AppWindow: Identifiable {
         guard uploadAfter, !uploadReady.isEmpty else { return }
         let ready = uploadReady
         forget()
-        if let version = model.version(with: ready) { send(version) }
+        if let version = model.version(with: ready) { send(SendChoice(version)) }
     }
     private func workEnded() {
         // The last results may arrive in the same update as this change.
@@ -195,23 +188,20 @@ private enum AppWindow: Identifiable {
     /// The page stays where it is.
     private func encryptOnly(_ ids: Set<UUID>) {
         guard ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) else { return open(.account(HandoffDraft(operation: .encrypt, scopedIDs: ids))) }
-        carryOut(decrypt: [], encrypt: ids)
+        encryptForOwners(ids)
     }
 
     // MARK: Uploading
 
-    /// The window asks for the version when there are several and none is given.
-    private func send(_ game: String, _ version: String?) {
+    private func send(_ next: SendChoice) {
         if model.sendPhase == .sent { model.dismissTransfer() }
-        sendGame = game
-        sendVersion = version
+        choice = next
         open(.send)
     }
-    private func send(_ version: GameVersion) { send(version.game, version.id) }
     /// Edited saves are encrypted from the upload window, which goes on afterwards.
     /// If nobody knows who they are for, that is asked first.
     private func prepare(_ ids: Set<UUID>) {
-        if ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) { carryOut(decrypt: [], encrypt: ids) }
+        if ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) { encryptForOwners(ids) }
         else { open(.account(HandoffDraft(operation: .encrypt, scopedIDs: ids, thenUpload: true))) }
     }
     // MARK: Pages
@@ -250,11 +240,10 @@ private enum AppWindow: Identifiable {
                        uploadAfter = true
                        model.swap(slots, title: title, game: game, backup: backup)
                        page = .game(game)
-                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, showTransfer: { showTransfer() }, showWork: { open(.work) },
+                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) }, pickEncrypted: { open(.encryptedFiles) },
-                   sendGame: { send($0, nil) }, sendVersion: { send($0) }, encryptOnly: { encryptOnly($0) },
-                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 },
-                   advance: { steps in carryOut(decrypt: steps.decrypt, encrypt: steps.encrypt) })
+                   send: { send($0) }, encryptOnly: { encryptOnly($0) },
+                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
         switch page {
@@ -274,8 +263,10 @@ private enum AppWindow: Identifiable {
         switch window {
         case .get: GetWindow(model: model, library: library, look: look) { self.window = nil }
         case .send:
-            UploadWindow(model: model, look: look, gameID: sendGame ?? "", firstVersion: sendVersion, encrypt: { prepare($0) }, hidWhilePreparing: { comeBack = true })
+            UploadWindow(model: model, look: look, choice: $choice, encrypt: { prepare($0) }, hidWhilePreparing: { comeBack = true })
         case .work: WorkWindow(model: model, look: look) { self.window = nil }
+        case .setup:
+            SetupWindow(model: model, look: look, signIn: { self.window = nil; openSettings(.garlicSaves) }, pair: { self.window = nil; openSettings(.console) }) { self.window = nil }
         case .region: RegionWindow(model: model, look: look) { self.window = nil }
         case .account(let draft):
             ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in

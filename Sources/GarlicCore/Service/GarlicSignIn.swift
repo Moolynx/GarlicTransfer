@@ -73,7 +73,7 @@ extension GarlicSaves {
     public func signInCode() async throws -> SignInCode {
         let tooMany = GarlicError.told("GarlicSaves gave out too many codes. Try again in an hour.")
         guard await rests.left(.codes) == nil else { throw tooMany }
-        let asked = Date(), answer = try await ask(request("api/v1/device/code", json: ["name": "GarlicTransfer for iPad"]), patience: 20)
+        let asked = Date(), answer = try await ask(request("api/v1/device/code", json: ["name": "GarlicTransfer"]), patience: 20)
         if answer.status == 429 {
             await rests.rest(.codes, for: answer.rest ?? 3600)
             throw tooMany

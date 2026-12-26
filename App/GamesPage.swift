@@ -2,7 +2,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 import GarlicCore
 
-/// The first iPad page: every game as covers, or as a compact list.
+/// How big the posters are, from many small ones to a few big ones.
+enum PosterSize:Int {
+    case small,medium,large,huge
+    var bigger:PosterSize? {PosterSize(rawValue:rawValue+1)}
+    var smaller:PosterSize? {PosterSize(rawValue:rawValue-1)}
+    /// How wide a poster is at least, and the room beside it.
+    func grid(_ width:CGFloat,narrow:Bool)->(least:CGFloat,gap:CGFloat) {
+        switch self {
+        case .small:return (narrow ? 78 : 112,narrow ? 14 : 18)
+        case .medium:return (narrow ? 96 : 156,narrow ? 16 : 22)
+        case .large:return (narrow ? max(100,min(140,(width-60)/2)) : 210,narrow ? 18 : 24)
+        case .huge:return (narrow ? min(260,width-40) : 300,narrow ? 20 : 28)
+        }
+    }
+}
+
+/// The first page: every game as covers, or as a compact list.
 struct GamesPage:View {
     @ObservedObject var model:Model
     @ObservedObject var library:SaveLibraryStore
@@ -13,17 +29,18 @@ struct GamesPage:View {
     @AppStorage("gamesSort") private var sort:GameSort = .saved
     @AppStorage("gamesSortTurned") private var turned=false
     @State private var search=""
-    /// Without room for the field, a button opens it.
-    @State private var searchOpen=false
-    /// The game the list starts with, when it was opened from a cover.
-    @State private var first:String?
+    @AppStorage("posterSize") private var size:PosterSize = .large
+    /// How far two fingers were apart when the posters last changed their size.
+    @State private var pinched:CGFloat=1
+    @StateObject private var pull=PullStore()
     @State private var picking=false
     @State private var picked:Set<UUID>=[]
     @State private var dropTarget=false
     @State private var width:CGFloat=1000
     @FocusState private var searching:Bool
+    @AppStorage("downloadGameCovers") private var coversOn=true
     @ObservedObject private var regions=GameRegions.shared
-    /// A phone, or a small part of the screen.
+    /// A small part of the screen.
     private var narrow:Bool {width<560}
 
     private func matches(_ entry:SaveEntry,_ words:[Substring])->Bool {
@@ -41,8 +58,7 @@ struct GamesPage:View {
         Text("Games").font(.title.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
     }
     private func show(list:Bool) {
-        asList=list;first=nil
-        if !list {picking=false}
+        asList=list
     }
     private func half(_ name:LocalizedStringKey,_ symbol:String,_ list:Bool)->some View {
         Button {show(list:list)} label:{
@@ -56,15 +72,24 @@ struct GamesPage:View {
         HStack(spacing:0) {half("Covers","square.grid.2x2",false);half("List","list.bullet",true)}
             .padding(3).background(RoundedRectangle(cornerRadius:13).fill(look.raised)).fixedSize()
     }
+    private func resize(_ next:PosterSize?) {if let next {withAnimation(.snappy) {size=next}}}
     private func choose(_ value:GameSort) {
         // The same one again turns the order around.
         if sort==value {turned.toggle()} else {sort=value;turned=false}
     }
-    private var sortLines:some View {
-        ForEach(GameSort.allCases,id:\.self) {value in
-            Button {choose(value)} label:{
-                Text(value.title);Text(value.detail(sort==value && turned))
-                if sort==value {Image(systemName:"checkmark")}
+    @ViewBuilder private var sortLines:some View {
+        Section {
+            ForEach(GameSort.allCases,id:\.self) {value in
+                Button {choose(value)} label:{
+                    Text(value.title);Text(value.detail(sort==value && turned))
+                    if sort==value {Image(systemName:"checkmark")}
+                }
+            }
+        }
+        if !asList {
+            Section {
+                Button {resize(size.smaller)} label:{Label("Smaller Posters",systemImage:"minus.magnifyingglass")}.disabled(size.smaller==nil)
+                Button {resize(size.bigger)} label:{Label("Bigger Posters",systemImage:"plus.magnifyingglass")}.disabled(size.bigger==nil)
             }
         }
     }
@@ -84,136 +109,126 @@ struct GamesPage:View {
                 Label("List",systemImage:"list.bullet").tag(true)
             }.pickerStyle(.inline).labelsHidden()
             Menu {sortLines} label:{Label("Sort",systemImage:"arrow.up.arrow.down")}
+            Button(action:select) {Label("Select",systemImage:"checkmark.circle")}
         }
     }
-    /// The same buttons as on the page of one game.
-    private func buttons(short:Bool,gear:Bool=true,views:Bool=false)->some View {
-        TopButtons(model:model,look:look,actions:actions,short:short,gear:gear) {
-            if views {viewLines}
-            Section {
-                Button {show(list:true);picking=true;picked=[]} label:{Label("Select",systemImage:"checkmark.circle")}
-                RefreshCoversButton(model:model)
-            }
-        }
+    private func select() {picking=true;picked=[]}
+    private func select(_ game:GameEntries) {picking=true;picked=Set(game.tops.map(\.id))}
+    private var selectButton:some View {
+        Button(action:select) {Text("Select").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).padding(.horizontal,8).frame(minHeight:44).contentShape(Rectangle())}
+            .buttonStyle(.plain).hoverEffect(.highlight).fixedSize()
     }
     /// Only while saves are being ticked.
     private func pickButtons(_ all:Set<UUID>)->some View {
         HStack(spacing:22) {
-            PillButton(title:picked==all ? "Select None" : "Select All",look:look,style:.plain) {picked=picked==all ? [] : all}
+            PillButton(title:picked.isSuperset(of:all) ? "Select None" : "Select All",look:look,style:.plain) {picked=picked.isSuperset(of:all) ? [] : picked.union(all)}
             PillButton(title:"Done",look:look,style:.plain) {picking=false;picked=[]}
-        }
+        }.fixedSize()
     }
-    private var dashboard:some View {DashboardButton(model:model,look:look,open:actions.dashboard,pair:{actions.go(.console)},signIn:actions.signIn)}
     /// Always asks for the same width, so typing does not change the page.
     private var searchField:some View {
         SearchField(text:$search,focus:$searching,look:look).frame(minWidth:150,idealWidth:150,maxWidth:.infinity)
     }
-    private func openSearch() {
-        searchOpen=true
-        // The field has to be on screen before it can be typed in.
-        Task {@MainActor in
-            try? await Task.sleep(nanoseconds:50_000_000)
-            searching=true
-        }
-    }
-    private func closeSearch() {searching=false;searchOpen=false;search=""}
-
     /// Everything in one row.
-    private func wideHeader(empty:Bool,all:Set<UUID>)->some View {
+    private func wideHeader(empty:Bool,all:Set<UUID>,console:TopButtons<EmptyView>.Console)->some View {
         HStack(spacing:6) {
             title.fixedSize().padding(.trailing,10);toggle
+            if !empty {sortMenu}
             if picking {Spacer(minLength:10);pickButtons(all)}
             else {
-                if !empty {sortMenu}
+                if !empty {selectButton}
                 Spacer(minLength:6)
-                if !empty {SearchField(text:$search,focus:$searching,look:look).frame(width:180)}
-                dashboard
-                buttons(short:false)
+                if !empty {SearchField(text:$search,focus:$searching,look:look).frame(minWidth:130,idealWidth:130,maxWidth:200)}
+                TopButtons(model:model,look:look,actions:actions,console:console)
             }
         }
     }
-    private func twoRows(empty:Bool,all:Set<UUID>,short:Bool)->some View {
+    private func twoRows(empty:Bool,all:Set<UUID>,console:TopButtons<EmptyView>.Console,short:Bool)->some View {
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:6) {
                 title.fixedSize().padding(.trailing,8);toggle
                 Spacer(minLength:8)
-                if picking {pickButtons(all)} else {buttons(short:short)}
+                if picking {pickButtons(all)} else {TopButtons(model:model,look:look,actions:actions,console:console,short:short)}
             }
-            if !picking {
+            if !empty {
                 HStack(spacing:6) {
-                    if !empty {searchField;sortMenu}
-                    dashboard
+                    searchField;sortMenu
+                    if !picking {selectButton}
                 }
-            }
-        }
-    }
-    /// Beside the PS5 there is only room for a search field from this width on.
-    private var fieldFits:Bool {width-padding*2>=310}
-    @ViewBuilder private var searchRow:some View {
-        if fieldFits {
-            HStack(spacing:6) {searchField;dashboard}
-        } else if searchOpen || !search.isEmpty {
-            HStack(spacing:14) {searchField;PillButton(title:"Cancel",look:look,style:.plain,action:closeSearch).fixedSize()}
-        } else {
-            HStack(spacing:6) {
-                dashboard.padding(.leading,-10)
-                Spacer(minLength:0)
-                IconButton(symbol:"magnifyingglass",name:"Search",background:look.raised,action:openSearch)
             }
         }
     }
     /// For narrow windows. What has no room is behind the dots.
     private func narrowHeader(empty:Bool,all:Set<UUID>)->some View {
         VStack(alignment:.leading,spacing:8) {
-            HStack(spacing:8) {
+            HStack(spacing:6) {
                 title.minimumScaleFactor(0.6)
                 Spacer(minLength:0)
                 if picking {pickButtons(all)}
-                else {buttons(short:true,gear:false,views:!empty)}
+                else {TopButtons(model:model,look:look,actions:actions,console:.icon,short:true,packed:true) {if !empty {viewLines}}}
             }
-            if !picking {
-                if empty {dashboard.padding(.leading,-10)} else {searchRow}
-            }
+            if !empty {searchField}
         }
     }
     private func header(empty:Bool,all:Set<UUID>)->some View {
         ViewThatFits(in:.horizontal) {
-            wideHeader(empty:empty,all:all)
-            twoRows(empty:empty,all:all,short:false)
-            twoRows(empty:empty,all:all,short:true)
+            wideHeader(empty:empty,all:all,console:.words)
+            wideHeader(empty:empty,all:all,console:.icon)
+            twoRows(empty:empty,all:all,console:.words,short:false)
+            twoRows(empty:empty,all:all,console:.icon,short:false)
+            twoRows(empty:empty,all:all,console:.icon,short:true)
             narrowHeader(empty:empty,all:all)
         }
     }
 
     // MARK: Covers
-    /// Two covers side by side, even in the narrowest window.
-    private var columns:[GridItem] {
-        let smallest:CGFloat=narrow ? max(100,min(140,(width-60)/2)) : 210
-        return [GridItem(.adaptive(minimum:smallest,maximum:320),spacing:narrow ? 18 : 24,alignment:.top)]
-    }
-    /// Saves are ticked in the list, so that opens with the saves of this game ticked.
-    private func select(_ game:GameEntries) {
-        show(list:true)
-        first=game.id;picking=true;picked=Set(game.tops.map(\.id))
-    }
+    private var grid:(least:CGFloat,gap:CGFloat) {size.grid(width,narrow:narrow)}
+    private var columns:[GridItem] {[GridItem(.adaptive(minimum:grid.least,maximum:.infinity),spacing:grid.gap,alignment:.top)]}
     private func tile(_ game:GameEntries,_ work:[UUID:EntryWork])->some View {
-        GameTile(model:model,game:game,working:game.entries.contains{work[$0.id]?.running == true},narrow:narrow,look:look,actions:actions,
-                 picture:library.pictures[game.id],select:{select(game)}) {actions.go(.game(game.id))}
+        let ids=Set(game.tops.map(\.id))
+        return GameTile(model:model,game:game,working:game.entries.contains{work[$0.id]?.running == true},size:size,narrow:narrow,look:look,actions:actions,picture:library.pictures[game.id],
+                        ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil,select:{select(game)}) {
+            if picking {picked=SaveTicks.toggled(ids,ticked:picked,available:ids)}
+            else {library.place = .scrolled(pull.offset);actions.go(.game(game.id))}
+        }
+    }
+    /// Two fingers make the posters bigger or smaller, one step at a time.
+    private var pinch:some Gesture {
+        MagnifyGesture(minimumScaleDelta:0.05).onChanged {value in
+            let change=value.magnification/pinched
+            if change>1.28,size.bigger != nil {pinched=value.magnification;resize(size.bigger)}
+            else if change<0.78,size.smaller != nil {pinched=value.magnification;resize(size.smaller)}
+        }.onEnded {_ in pinched=1}
     }
     private func covers(_ all:[GameEntries],_ games:[GameEntries],_ work:[UUID:EntryWork])->some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:narrow ? 18 : 26) {
-                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
-                if !narrow,search.isEmpty,let entry=unfinishedEntry(all.flatMap(\.entries)),work[entry.id]==nil,
-                   let version=all.lazy.flatMap(\.versions).first(where:{$0.entries.contains{$0.id==entry.id}}) {
-                    ContinueStrip(model:model,entry:entry,version:version,look:look,actions:actions,picture:library.pictures[entry.gameID])
-                }
-                LazyVGrid(columns:columns,alignment:.leading,spacing:narrow ? 20 : 28) {
-                    ForEach(games) {game in tile(game,work)}
-                }
-                if games.isEmpty {ContentUnavailableView.search(text:search)}
-            }.padding(.horizontal,padding).padding(.top,14).padding(.bottom,28)
-        }.refreshable {await model.lookAgain()}
+            VStack(spacing:0) {
+                PullRoom(store:pull)
+                VStack(alignment:.leading,spacing:narrow ? 18 : 26) {
+                    if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
+                    if !narrow,search.isEmpty,let entry=unfinishedEntry(all.flatMap(\.entries)),work[entry.id]==nil,
+                       let version=all.lazy.flatMap(\.versions).first(where:{$0.entries.contains{$0.id==entry.id}}) {
+                        // It stays where it is, so the posters do not move while they are ticked.
+                        ContinueStrip(model:model,entry:entry,version:version,look:look,actions:actions,picture:library.pictures[entry.gameID])
+                            .disabled(picking).opacity(picking ? 0.35 : 1)
+                    }
+                    LazyVGrid(columns:columns,alignment:.leading,spacing:grid.gap+(size == .small ? 0 : 4)) {
+                        ForEach(games) {game in tile(game,work)}
+                    }
+                    if games.isEmpty {ContentUnavailableView.search(text:search)}
+                }.padding(.horizontal,padding).padding(.top,14).padding(.bottom,28)
+            }
+        }
+        .overlay(alignment:.top) {PullWords(store:pull,look:look)}
+        .simultaneousGesture(pinch).sensoryFeedback(.selection,trigger:size)
+        .onAppear {
+            if case .scrolled(let offset)?=library.place {pull.back=offset}
+            library.place=nil
+        }
+    }
+    private func lookAgain(_ covers:Bool) async->String? {
+        await model.lookAgain()
+        return covers ? GameCovers.shared.pulled(model.librarySaves().map(\.gameID)+model.gamesOnPS5) : nil
     }
 
     // MARK: Page
@@ -229,7 +244,10 @@ struct GamesPage:View {
         ZStack {
             Button("Covers") {show(list:false)}.keyboardShortcut("1",modifiers:.command)
             Button("List") {show(list:true)}.keyboardShortcut("2",modifiers:.command)
-            Button("Search") {if fieldFits {searching=true} else {openSearch()}}.keyboardShortcut("f",modifiers:.command)
+            Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command)
+            Button("Smaller Posters") {resize(size.smaller)}.keyboardShortcut("-",modifiers:.command)
+            Button("Bigger Posters") {resize(size.bigger)}.keyboardShortcut("+",modifiers:.command)
+            Button("Bigger Posters") {resize(size.bigger)}.keyboardShortcut("=",modifiers:.command)
             Button("Settings") {actions.go(.settings)}.keyboardShortcut(",",modifiers:.command)
         }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
     }
@@ -239,19 +257,19 @@ struct GamesPage:View {
             StartPage(model:model,look:look,style:style,actions:actions,narrow:narrow)
         } else if asList {
             EntryList(model:model,library:library,games:games,work:work,look:look,style:style,actions:actions,
-                      searching:!search.isEmpty,sort:sort,turned:turned,choose:choose,select:{picking=true;picked=[]},first:first,picking:picking,picked:$picked)
+                      searching:!search.isEmpty,sort:sort,turned:turned,choose:choose,select:select,picking:picking,picked:$picked,pull:pull)
         } else {covers(all,games,work)}
     }
     private var padding:CGFloat {width<700 ? 20 : 40}
     var body:some View {
         let all=model.gameEntries()
-        let entries=all.flatMap(\.entries),visible=Set(found(all).flatMap(\.entries).map(\.id))
+        let entries=all.flatMap(\.entries),visible=Set(found(all).flatMap(\.tops).map(\.id))
         VStack(spacing:0) {
             VStack(spacing:0) {
                 header(empty:all.isEmpty,all:visible).padding(.horizontal,padding).padding(.top,narrow ? 16 : 22).padding(.bottom,6)
                 content(all)
             }
-            if picking {PickedBar(model:model,entries:entries.filter{picked.contains($0.id)},look:look,actions:actions,narrow:narrow) {picking=false;picked=[]}}
+            if picking {PickedBar(model:model,entries:entries.filter{picked.contains($0.id)},games:all,look:look,actions:actions,narrow:narrow) {picking=false;picked=[]}}
         }
         // The width of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)
@@ -264,6 +282,8 @@ struct GamesPage:View {
         .task {await model.forgetRemovedFolders();model.refreshLibrary()}
         .task {await regions.read()}
         .onChange(of:model.busy) {_,busy in if busy {picked=[]}}
+        .onChange(of:coversOn,initial:true) {_,on in pull.hasCovers=on}
+        .onAppear {pull.refresh={covers in await lookAgain(covers)}}
     }
 }
 /// The save that was being worked on, with its next step.
@@ -293,7 +313,7 @@ private struct ContinueStrip:View {
             }.buttonStyle(.plain)
             Group {
                 if entry.step == .edit {PillButton(title:"Open",look:look,style:.filled,height:40) {actions.go(.game(entry.gameID))}}
-                else {PillButton(title:"Upload to PS5",look:look,style:.filled,height:40) {actions.sendVersion(version)}.disabled(model.working)}
+                else {PillButton(title:"Upload to PS5",look:look,style:.filled,height:40) {actions.send(SendChoice(version))}.disabled(model.working)}
             }.layoutPriority(1)
         }
         .padding(.leading,12).padding(.trailing,16).frame(minHeight:72)
@@ -305,77 +325,69 @@ private struct GameTile:View {
     @ObservedObject var model:Model
     let game:GameEntries
     let working:Bool
+    let size:PosterSize
     let narrow:Bool
     let look:PadLook
     let actions:PadActions
     let picture:URL?
+    /// While games are being ticked.
+    let ticked:SaveTicks.State?
     let select:()->Void
-    let open:()->Void
+    let tap:()->Void
     @ObservedObject private var regions=GameRegions.shared
-    private func count(_ step:SaveNextStep)->Int {game.tops.filter{$0.step==step}.count}
-    private var waiting:Bool {working || count(.encrypt)>0 || count(.upload)>0}
     private var headline:String {
         if working {return "Working on it"}
-        return gameHeadline(game,model:model,resting:true)
+        return gameHeadline(game,model:model)
     }
+    private var waiting:Bool {working || !game.waiting.isEmpty}
+    private var small:Bool {size == .small}
+    private var corner:CGFloat {small ? 9 : narrow || size == .medium ? 12 : 14}
+    private var isOn:Bool {ticked == .on || ticked == .partial}
     private var cover:some View {
-        CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:narrow ? 12 : 14,picture:picture)
+        CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:corner,picture:picture)
             .aspectRatio(0.8,contentMode:.fit)
+            .overlay {if isOn {RoundedRectangle(cornerRadius:corner).strokeBorder(look.accent,lineWidth:3)}}
+            .overlay(alignment:.topLeading) {if let ticked {TickMark(state:ticked,look:look,size:small ? 22 : 28,onPicture:true).padding(small ? 7 : 10)}}
             .overlay(alignment:.topTrailing) {
-                LockCount(game:game,color:.white).padding(.horizontal,10).frame(minHeight:30)
-                    .background(Capsule().fill(Color.black.opacity(0.62))).padding(8)
+                if !small {
+                    LockCount(game:game,color:.white).padding(.horizontal,10).frame(minHeight:30)
+                        .background(Capsule().fill(Color.black.opacity(0.62))).padding(8)
+                }
             }.contentShape(Rectangle())
     }
-    private var name:some View {
-        Text(verbatim:game.name).font(.system(narrow ? .subheadline : .callout, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
-            .frame(maxWidth:.infinity,minHeight:32,alignment:.leading).contentShape(Rectangle())
-    }
-    private var status:some View {
-        HStack(spacing:7) {
-            if waiting {Circle().fill(look.accent).frame(width:7,height:7)}
-            Text(verbatim:headline).lineLimit(1)
-        }
-    }
+    private var status:some View {Text(verbatim:headline).foregroundStyle(waiting ? look.accent : Color.secondary).lineLimit(1)}
     /// How it stands and which version it is. Without room for all of it the ID goes, then the flag.
-    @ViewBuilder private var facts:some View {
-        if narrow {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:7) {status;GameBadge(id:game.id,short:true)}
-                status
-            }
-        } else {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:7) {status;GameBadge(id:game.id)}
-                HStack(spacing:7) {status;GameBadge(id:game.id,short:true)}
-                status
-            }
+    private var facts:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:7) {status;GameBadge(id:game.id)}
+            HStack(spacing:7) {status;GameBadge(id:game.id,short:true)}
+            status
         }
+    }
+    private var words:some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(verbatim:game.name).font(.system(small ? .caption : narrow || size == .medium ? .subheadline : .callout,weight:.medium)).foregroundStyle(.primary)
+                .lineLimit(small ? 2 : 1).multilineTextAlignment(.leading)
+            // The smallest posters only have room for the name.
+            if !small {facts.font(.system(narrow || size == .medium ? .footnote : .subheadline)).foregroundStyle(.secondary)}
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,small ? 7 : 10)
     }
     private var spoken:String {[game.name,headline,regions.words(game.id)].filter{!$0.isEmpty}.joined(separator:", ")}
     var body:some View {
-        VStack(alignment:.leading,spacing:0) {
-            Button(action:open) {cover}.buttonStyle(.plain).hoverEffect(.lift).accessibilityHidden(true)
-            HStack(spacing:4) {
-                Button(action:open) {name}.buttonStyle(.plain).accessibilityLabel(Text(verbatim:spoken))
-                // The dots are taller than the line they are in.
-                Menu {GameMenu(model:model,game:game,actions:actions,select:select)} label:{DotsLabel()}
-                    .accessibilityLabel(Text(verbatim:"Menu for "+game.name)).padding(.vertical,-6).padding(.trailing,-12)
-            }.padding(.top,6).zIndex(1)
-            Button(action:open) {
-                facts.font(.system(narrow ? .footnote : .subheadline)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityHidden(true)
-        }
-        .contextMenu {GameMenu(model:model,game:game,actions:actions,select:select)}
+        Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
+            .buttonStyle(.plain).hoverEffect(.lift)
+            .contextMenu {if ticked==nil {GameMenu(model:model,game:game,actions:actions,select:select)}}
+            .accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:spoken))
+            .accessibilityAddTraits(isOn ? [.isButton,.isSelected] : .isButton).accessibilityValue(ticked.map{Text(TickMark.words($0))} ?? Text(verbatim:""))
     }
 }
 /// What a game needs, in a few words.
-@MainActor func gameHeadline(_ game:GameEntries,model:Model,resting:Bool)->String {
-    let edited=game.entries.filter{$0.step == .encrypt}.count,ready=game.entries.filter{$0.step == .upload}.count,tops=game.tops,total=tops.count
+@MainActor func gameHeadline(_ game:GameEntries,model:Model)->String {
+    let edited=game.entries.filter{$0.step == .encrypt}.count,ready=game.entries.filter{$0.step == .upload}.count,total=game.tops.count
     if edited>0 {return "\(edited) edited"}
     if ready>0 {return "\(ready) ready to upload"}
-    if tops.allSatisfy({$0.step == .done}) {return "Sent to your PS5"}
-    if resting {return (total==1 ? "1 save" : "\(total) saves")}
-    return (tops.allSatisfy{$0.editable==nil} ? "Downloaded" : "Decrypted")
+    if game.tops.allSatisfy({$0.step == .done}) {return "Sent to your PS5"}
+    return total==1 ? "1 save" : "\(total) saves"
 }
 /// How many saves are open for editing and how many are still locked.
 struct LockCount:View {
@@ -423,7 +435,7 @@ private struct StartPage:View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 PadNotices(model:model,look:look,style:style,actions:actions)
-                step(1,"Pair Your PS5","So saves can move between your PS5 and this iPad.",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
+                step(1,"Pair Your PS5","So saves can move between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
                 step(2,"Sign in to GarlicSaves","GarlicSaves decrypts and encrypts your saves.",done:model.signedIn,next:model.isPaired && !model.signedIn,"Sign In",actions.signIn)
                 step(3,"Get Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Get Saves",enabled:model.canDownload,actions.library.download)
                 Text("Already have save files? Drop them anywhere on this page.").font(.subheadline).foregroundStyle(.secondary).padding(.top,6)

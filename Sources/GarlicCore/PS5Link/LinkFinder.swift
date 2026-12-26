@@ -59,7 +59,7 @@ public struct LinkFinder: Sendable {
     ///   - patience: how long to wait for late answers.
     public func find(only: UInt32? = nil, first: UInt32? = nil, patience: TimeInterval = 3) async throws -> [LinkConsole] {
         let routes = LinkNetwork.routes()
-        guard !routes.isEmpty else { throw LinkError.unreachable("connect this iPad to the same Wi-Fi as your PS5") }
+        guard !routes.isEmpty else { throw LinkError.unreachable("connect this \(Here.device) to the same Wi-Fi as your PS5") }
         return try await withTaskCancellationHandler {
             if let only {
                 guard let route = routes.first(where: { $0.reaches(only) }) else {
@@ -102,7 +102,7 @@ public struct LinkFinder: Sendable {
                 } else { sent += 1 }
                 if index % 16 == 15 { try collect(0.01) }
             }
-            if sent == 0 { throw LinkError.unreachable("allow Local Network for this app in the iPad's Settings") }
+            if sent == 0 { throw LinkError.unreachable("allow Local Network for this app in this \(Here.device)'s Settings") }
             try collect(targets.count == 1 ? 0.6 : round == 0 ? min(1, patience) : max(0, patience - 1))
             if !found.isEmpty { break }
         }

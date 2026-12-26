@@ -59,7 +59,7 @@ public enum LinkNetwork {
 
     public static func route(to console: UInt32) throws -> LinkRoute {
         guard let route = routes().first(where: { $0.reaches(console) }) else {
-            throw LinkError.unreachable("this iPad and the PS5 are not on the same network")
+            throw LinkError.unreachable("this \(Here.device) and the PS5 are not on the same network")
         }
         return route
     }

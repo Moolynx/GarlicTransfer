@@ -119,6 +119,17 @@ private actor CoverStore {
         return image
     }
 
+    /// A long pull on the page with all games. PlayStation is not asked more than once an hour this way.
+    /// - Returns: what to say about it.
+    func pulled(_ games: [String]) -> String {
+        let key = "coversPulled", last = UserDefaults.standard.double(forKey: key), now = Date().timeIntervalSince1970
+        guard !refreshing else { return "Cover art is on its way" }
+        guard now - last >= 3600 || now < last else { return "Cover art is up to date" }
+        UserDefaults.standard.set(now, forKey: key)
+        refresh(games)
+        return "Cover art is on its way"
+    }
+
     /// The old covers stay until the new ones are here.
     func refresh(_ games: [String]) {
         let games = Set(games.filter(GameID.isPS5))

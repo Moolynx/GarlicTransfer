@@ -20,12 +20,12 @@ struct Secrets {
         entry[kSecValueData] = secret
         entry[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let answer = SecItemAdd(entry as CFDictionary, nil)
-        guard answer == errSecSuccess else { throw GarlicError.told("The Keychain of this iPad did not keep it (\(answer)).") }
+        guard answer == errSecSuccess else { throw GarlicError.told("The Keychain of this \(Here.device) did not keep it (\(answer)).") }
     }
 
     func forget(_ name: String) throws {
         let answer = SecItemDelete(place(name) as CFDictionary)
-        guard answer == errSecSuccess || answer == errSecItemNotFound else { throw GarlicError.told("The Keychain of this iPad did not let go of it (\(answer)).") }
+        guard answer == errSecSuccess || answer == errSecItemNotFound else { throw GarlicError.told("The Keychain of this \(Here.device) did not let go of it (\(answer)).") }
     }
 }
 

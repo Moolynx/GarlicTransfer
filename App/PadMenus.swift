@@ -79,7 +79,7 @@ extension Model {
             answers.append(.init(title:(entry.edited==nil ? "Delete the Decrypted Copy" : "Delete My Edits"),detail:"Keeps the untouched copy from your PS5",final:false) {[weak self] in self?.remove(made)})
         }
         answers.append(.init(title:(answers.isEmpty ? "Delete" : "Delete Everything"),
-                             detail:(entry.original==nil ? "There is no untouched copy of this save on this iPad" : "The untouched copy goes too, for good"),final:true) {[weak self] in self?.remove(all)})
+                             detail:(entry.original==nil ? "There is no untouched copy of this save on this \(Here.device)" : "The untouched copy goes too, for good"),final:true) {[weak self] in self?.remove(all)})
         return DeleteQuestion(title:"Delete \(entry.title)?",message:message,answers:answers)
     }
     func question(deleting version:GameVersion)->DeleteQuestion {
@@ -88,7 +88,7 @@ extension Model {
     func question(deleting entries:[SaveEntry],named name:String)->DeleteQuestion {
         let ids=deletable(entries),count=entries.count
         let bytes=size(entries.reduce(Int64(0)){$0+$1.bytes})
-        return DeleteQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this iPad." : "\(count) saves, \(bytes) on this iPad.")+" "+kept,answers:[
+        return DeleteQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+" "+kept,answers:[
             .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies go too, for good",final:true) {[weak self] in self?.remove(ids)}])
     }
     func question(deleting file:SaveFile,of copy:UUID)->DeleteQuestion {
@@ -241,7 +241,7 @@ struct VersionMenu:View {
         let entries=version.entries,count=entries.count
         let originals=Set(entries.compactMap{$0.original?.id}),copies=Set(entries.compactMap{$0.editable?.id})
         Section {
-            MenuLine("Upload to PS5",count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.sendVersion(version)}.disabled(model.working)
+            MenuLine("Upload to PS5",count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(version))}.disabled(model.working)
             OpenAndLock(model:model,entries:entries,actions:actions)
         }
         Section {
@@ -266,7 +266,7 @@ struct GameMenu:View {
     private var folders:Set<UUID> {Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id))}
     @ViewBuilder private var steps:some View {
         let count=game.entries.count
-        if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.sendGame(game.id)}.disabled(model.working)}
+        if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(game.id))}.disabled(model.working)}
         OpenAndLock(model:model,entries:game.tops,actions:actions)
     }
     @ViewBuilder private var more:some View {

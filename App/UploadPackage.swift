@@ -11,17 +11,24 @@ struct UploadSave: Sendable {
     var untouched = false
 }
 
-/// All saves of one game for one user, checked and complete, the way the PS5 wants
-/// them. Nothing in here talks to a PS5.
+/// All saves of one game that go.
+struct UploadGame: Sendable {
+    let id: String
+    let saves: [UploadSave]
+    /// How the PS5 closed the list of files when it sent these saves.
+    var end: Data?
+}
+
+/// The saves of one user, for one game or several, checked and complete, the way the PS5
+/// wants them. Nothing in here talks to a PS5.
 struct UploadPackage: Sendable {
     /// Holds copies of everything, so nobody can change it while it is on its way.
     let folder: URL
     let upload: LinkUpload
-    let game: String
+    let games: [String]
     let user: String
 
-    var sizes: [UInt64] { upload.files.map(\.size) }
-    var bytes: UInt64 { sizes.reduce(0, +) }
+    var bytes: UInt64 { upload.files.reduce(0) { $0 + $1.size } }
 
     /// Copies the PS5 makes by itself, in case a save breaks. It counts them separately, too.
     private static func isSpare(_ name: String) -> Bool { name.hasPrefix("sdimg_sce_bu_") || (name.hasPrefix("sce_bu_") && name.hasSuffix(".bin")) }
@@ -29,34 +36,41 @@ struct UploadPackage: Sendable {
     /// - Parameters:
     ///   - account: whose saves these are. Only when nothing was changed, the folder on the PS5 says it, too.
     ///   - memory: what the PS5 said about itself.
-    ///   - end: how the PS5 closed the list of files when it sent these saves.
-    static func make(_ saves: [UploadSave], game: String, account: String?, memory: PS5Memory, end: Data? = nil, in root: URL, now: Date = Date()) throws -> UploadPackage {
-        guard !saves.isEmpty, saves.count <= 512, GameID.isPS5(game) else { throw GarlicError.told("Choose the saves of one PS5 game.") }
+    static func make(_ games: [UploadGame], account: String?, memory: PS5Memory, in root: URL, now: Date = Date()) throws -> UploadPackage {
+        let saves = games.flatMap(\.saves), ids = games.map(\.id)
+        guard !games.isEmpty, games.allSatisfy({ !$0.saves.isEmpty && $0.saves.count <= 512 && GameID.isPS5($0.id) }), Set(ids).count == ids.count else { throw GarlicError.told("Choose the saves of PS5 games.") }
         let originals = saves.compactMap(\.original)
-        guard originals.allSatisfy({ $0.game == game && $0.user == originals[0].user }) else { throw GarlicError.told("These saves belong to more than one game or user.") }
+        guard games.allSatisfy({ game in game.saves.allSatisfy { $0.original.map { $0.game == game.id } ?? true } }) else { throw GarlicError.told("These saves belong to more than one game.") }
+        guard Set(originals.map(\.user)).count <= 1 else { throw GarlicError.told("These saves belong to more than one user.") }
         guard account != nil || saves.allSatisfy(\.untouched) else { throw GarlicError.told("Choose the account these saves are for.") }
 
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try Disk.makeFolder(folder)
         do {
             let user = try user(account, home: originals.first?.user, PS5List(memory.list).users)
-            let ready = try saves.enumerated().map { index, save in try copy(save, to: folder.appendingPathComponent("\(index)")) }
-            guard Set(ready.map { $0.name.lowercased() }).count == ready.count else { throw GarlicError.told("Two of these saves have the same place on the PS5.") }
-            let size = ready.reduce(0) { $0 + $1.size }
-            guard PS5Record.fits(Int64(clamping: size)) else { throw GarlicError.told("These saves are more than 4 GB together. A PS5 does not take that much at once.") }
+            let ready = try games.enumerated().map { place, game -> [Ready] in
+                let ready = try game.saves.enumerated().map { index, save in try copy(save, to: folder.appendingPathComponent("\(place)-\(index)")) }
+                guard Set(ready.map { $0.name.lowercased() }).count == ready.count else { throw GarlicError.told("Two of these saves have the same place on the PS5.") }
+                return ready
+            }
+            guard PS5Record.fits(Int64(clamping: ready.joined().reduce(0) { $0 + $1.size })) else { throw GarlicError.told("These saves are more than 4 GB together. A PS5 does not take that much at once.") }
 
             let file = folder.appendingPathComponent("list")
             try memory.list.write(to: file)
-            let (entry, login) = try PS5List.only(game, of: user, size: size, spare: ready.reduce(0) { $0 + (isSpare($1.name) ? $1.size : 0) }, in: file, now: now)
-            let place = PS5Record.folder(user: user.id, game: game)
-            let files = try ready.map { save in
-                let path = place + "/" + save.name, record: Data
-                if let original = save.original { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
-                return LinkFile(path: path, name: save.name, size: save.size, sha256: save.sha256, record: record, url: save.file, blocks: save.blocks)
+            let loads = zip(ids, ready).map { id, saves in PS5List.Load(game: id, size: saves.reduce(0) { $0 + $1.size }, spare: saves.reduce(0) { $0 + (isSpare($1.name) ? $1.size : 0) }) }
+            let (entries, login) = try PS5List.only(loads, of: user, in: file, now: now)
+            let parts = try games.indices.map { index -> LinkUpload.Game in
+                let game = games[index], entry = entries[index], place = PS5Record.folder(user: user.id, game: game.id)
+                let files = try ready[index].map { save in
+                    let path = place + "/" + save.name, record: Data
+                    if let original = save.original { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
+                    return LinkFile(path: path, name: save.name, size: save.size, sha256: save.sha256, record: record, url: save.file, blocks: save.blocks)
+                }
+                return LinkUpload.Game(name: GameTitles.name(game.id), entry: entry, files: files, end: game.end.flatMap { PS5Record.isEnd($0, of: entry) ? $0 : nil } ?? PS5Record.end(of: entry))
             }
             guard let number = UInt32(user.id, radix: 16) else { throw SmallDatabase.unreadable }
-            let upload = LinkUpload(catalogue: try Data(contentsOf: file), entry: entry, userID: number, login: login, country: memory.countries[user.id], files: files, end: end.flatMap { PS5Record.isEnd($0, of: entry) ? $0 : nil } ?? PS5Record.end(of: entry))
-            return UploadPackage(folder: folder, upload: upload, game: game, user: user.name)
+            let upload = LinkUpload(catalogue: try Data(contentsOf: file), games: parts, userID: number, login: login, country: memory.countries[user.id])
+            return UploadPackage(folder: folder, upload: upload, games: ids, user: user.name)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -90,7 +104,7 @@ struct UploadPackage: Sendable {
         let read = try LinkFile.read(file), own = save.file.lastPathComponent
         if let original = save.original {
             if save.untouched {
-                guard read.size == original.size, read.sha256 == original.sum else { throw GarlicError.told("The untouched copy of “\(original.name)” on this iPad is damaged. Get it from your PS5 again.") }
+                guard read.size == original.size, read.sha256 == original.sum else { throw GarlicError.told("The untouched copy of “\(original.name)” on this \(Here.device) is damaged. Get it from your PS5 again.") }
             } else {
                 // With or without "sdimg_" in front, it is the same save.
                 guard SharedSaves.key(own) == SharedSaves.key(original.name), PS5Image.isImage(file) else { throw GarlicError.told("“\(own)” does not belong in the place of “\(original.name)”.") }

@@ -74,8 +74,8 @@ extension GarlicSaves: SessionKeyMaker {
 enum PS5Transfers {
     typealias Report = @Sendable (String) async -> Void
 
-    /// What the PS5 shows while it looks for this iPad.
-    static let uploadName = "GarlicTransfer iPad"
+    /// What the PS5 shows while it looks for another PS5.
+    static let uploadName = "GarlicTransfer"
 
     // MARK: Pairing
 
@@ -260,7 +260,7 @@ enum PS5Transfers {
                 switch event {
                 case .news(.step(let words)): await report(words)
                 case .news(.detail(let words)): await report("[PS5] " + words)
-                case .news(.underway): await report("[PS5] Saves are on their way.")
+                case .news(.underway(let entry)): await report("[PS5] Saves are on their way: \(entry)")
                 case .moved(let done, let total): await progress(Int64(clamping: done), Int64(clamping: total))
                 }
             }

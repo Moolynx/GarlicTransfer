@@ -71,7 +71,7 @@ extension Model {
         Task {
             guard let folder = await backupShelf.place(of: backup.id)?.deletingLastPathComponent() else { return }
             if await openInFiles(folder) { return }
-            fileNotice = FileNotice(title: "Open the Files app", message: "Backups are in On My iPad, GarlicTransfer, Backups.")
+            fileNotice = FileNotice(title: "Open the Files app", message: "Backups are in On My \(Here.device), GarlicTransfer, Backups.")
         }
     }
 

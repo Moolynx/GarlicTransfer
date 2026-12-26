@@ -248,7 +248,7 @@ import GarlicCore
                 try Task.checkCancellation()
                 worked = true
             } catch is CancellationError {
-                self?.status = self?.timeRanOut == true ? "iPadOS ended the time in the background. Nothing is lost." : "Paused"
+                self?.status = self?.timeRanOut == true ? "\(Here.system) ended the time in the background. Nothing is lost." : "Paused"
             } catch {
                 self?.status = error.localizedDescription
                 if self?.problem == nil { self?.problem = PlainProblem.general(error) }

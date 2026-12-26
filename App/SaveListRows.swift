@@ -1,27 +1,22 @@
 import SwiftUI
 import GarlicCore
 
-/// Shared pieces for the compact save lists.
-struct SaveTickButton:View {
+/// A round tick, on a row or on a poster.
+struct TickMark:View {
     let state:SaveTicks.State
-    let name:String
-    let tint:Color
-    let action:()->Void
-    private var symbol:String {
-        switch state {
-        case .unavailable,.off:return "square"
-        case .partial:return "minus.square.fill"
-        case .on:return "checkmark.square.fill"
-        }
+    let look:PadLook
+    var size:CGFloat=26
+    /// On a picture the empty circle needs something dark behind it.
+    var onPicture=false
+    private var full:Bool {state == .on || state == .partial}
+    var body:some View {
+        ZStack {
+            Circle().fill(full ? look.accent : onPicture ? Color.black.opacity(0.45) : Color.clear)
+            if full {Image(systemName:state == .on ? "checkmark" : "minus").font(.system(size:size*0.46,weight:.bold)).foregroundStyle(look.onButton)}
+            else {Circle().strokeBorder(onPicture ? Color.white.opacity(0.9) : Color.secondary.opacity(state == .off ? 0.9 : 0.35),lineWidth:1.6)}
+        }.frame(width:size,height:size)
     }
-    private var color:Color {
-        switch state {
-        case .unavailable:return Color.secondary.opacity(0.4)
-        case .off:return Color.secondary
-        case .partial,.on:return tint
-        }
-    }
-    private var value:LocalizedStringKey {
+    static func words(_ state:SaveTicks.State)->LocalizedStringKey {
         switch state {
         case .unavailable:return "Unavailable"
         case .off:return "Not selected"
@@ -29,16 +24,15 @@ struct SaveTickButton:View {
         case .on:return "Selected"
         }
     }
+}
+struct SaveTickButton:View {
+    let state:SaveTicks.State
+    let name:String
+    let look:PadLook
+    let action:()->Void
     var body:some View {
-        Button(action:action) {
-            Image(systemName:symbol).font(.title3).foregroundStyle(color)
-                .frame(width:32,height:28).contentShape(Rectangle().inset(by:-8))
-        }
-        .buttonStyle(.borderless)
-        .disabled(state == .unavailable)
-        .accessibilityLabel(Text(verbatim:name))
-        .accessibilityValue(Text(value))
+        Button(action:action) {TickMark(state:state,look:look,size:22).frame(width:32,height:28).contentShape(Rectangle().inset(by:-8))}
+            .buttonStyle(.borderless).disabled(state == .unavailable)
+            .accessibilityLabel(Text(verbatim:name)).accessibilityValue(Text(TickMark.words(state)))
     }
 }
-
-

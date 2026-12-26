@@ -1,29 +1,22 @@
 import SwiftUI
 import GarlicCore
 
-/// Sending one version of a game to the PS5: choosing it, getting it ready, the
-/// steps at the PS5, and how far it is.
+/// Sending games to the PS5, each in one version: choosing them, getting them ready, the
+/// steps at the PS5, and how far they are.
 @MainActor struct UploadWindow: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @ObservedObject var model: Model
     let look: PadLook
-    let gameID: String
-    /// Known already when the upload was started from one group of saves.
-    var firstVersion: String?
+    @Binding var choice: SendChoice
     /// Encrypts these, and asks who they are for when nobody knows.
     let encrypt: (Set<UUID>) -> Void
     /// Closed while the saves were still being made ready, so the app has to come back.
     let hidWhilePreparing: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var picked: String?
-    /// The saves that go as the PS5 made them, although they were edited here.
-    @State private var back: Set<String> = []
-    /// The game of saves that do not say it themselves.
-    @State private var chosenGame: String?
     @State private var choosingGame = false
     @State private var moreCopies = false
-    /// The list of versions was opened again after one was picked.
-    @State private var changing = false
+    /// The game whose versions are listed again after one was picked.
+    @State private var changing: String?
     /// The button was pressed, and edited saves are being encrypted.
     @State private var preparing = false
     @State private var lookingAtPS5 = false
@@ -44,23 +37,33 @@ import GarlicCore
 
     // MARK: What goes
 
-    private var game: GameEntries? { model.gameEntries().first { $0.id == gameID } }
+    private var games: [GameEntries] {
+        let all = model.gameEntries()
+        return choice.games.compactMap { id in all.first { $0.id == id } }
+    }
     private func version(_ game: GameEntries) -> GameVersion? {
         if game.versions.count == 1 { return game.versions[0] }
-        let key = picked ?? firstVersion
-        return game.versions.first { $0.id == key }
+        if let known = choice.versions[game.id], let version = game.versions.first(where: { $0.id == known }) { return version }
+        // Of several games the newest copies go, unless somebody picks others.
+        return choice.games.count > 1 ? game.current.first ?? game.versions.first : nil
     }
-    private var plan: SendSet? {
-        guard let game, let version = version(game) else { return nil }
-        return model.sendSet(game, version, back: back)
+    private func plan(_ game: GameEntries) -> SendSet? {
+        guard let version = version(game) else { return nil }
+        var set = model.sendSet(game, version, back: choice.back[game.id] ?? [])
+        set.chosen = choice.title
+        return set
     }
-    private func title(_ set: SendSet) -> String? { set.title ?? chosenGame }
+    /// Nil while a version still has to be picked.
+    private var plans: [SendSet]? {
+        let games = games, sets = games.compactMap { plan($0) }
+        return games.isEmpty || sets.count < games.count ? nil : sets
+    }
 
     // MARK: What is still missing
 
-    private func accountKey(_ set: SendSet?) -> AccountKey? {
-        guard let set, model.isPaired, model.knowsPS5, let host = model.selectedConsole?.host,
-              set.accounts.count == 1, let account = set.accounts.first, AccountID.belongsToSomebody(account) else { return nil }
+    private func accountKey(_ sets: [SendSet]?) -> AccountKey? {
+        guard let sets, model.isPaired, model.knowsPS5, let host = model.selectedConsole?.host,
+              sets.accounts.count == 1, let account = sets.accounts.first, AccountID.belongsToSomebody(account) else { return nil }
         return AccountKey(host: host, account: account, looks: looks)
     }
     private func checking(_ key: AccountKey?) -> Bool { key != nil && check?.key != key }
@@ -83,31 +86,29 @@ import GarlicCore
         model.isPaired && model.canDownload && model.queueObstacle == nil && (!model.knowsPS5 || accountProblem(key) != nil)
     }
     /// The first thing in the way, in words.
-    private func reason(_ set: SendSet, _ key: AccountKey?) -> String? {
+    private func reason(_ sets: [SendSet], _ key: AccountKey?) -> String? {
         if model.searching { return "Looking for your PS5…" }
         guard let host = model.selectedConsole?.host else { return "Your PS5 was not found on your network." }
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = model.queueObstacle { return obstacle }
         if model.working { return "Wait until the other work is done." }
-        if set.parts.contains(where: { $0.file.map { $0.console != host } ?? false }) {
+        if sets.contains(where: { $0.parts.contains { $0.file.map { $0.console != host } ?? false } }) {
             return "These saves came from another PS5. They can only go back to that one."
         }
-        if title(set) == nil { return "Choose the game these saves are for." }
+        if sets.severalUsers { return "These games belong to different users of your PS5. Send them one user at a time." }
+        if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "Some saves don't say which game they are for. Send those on their own." }
         if !model.knowsPS5 { return "The app has to look at your PS5 once before it can send saves." }
         return accountProblem(key)
     }
 
     // MARK: Going on
 
-    private func go(_ set: SendSet) {
+    private func go(_ sets: [SendSet]) {
         model.dismissProblem()
-        guard !set.toEncrypt.isEmpty else {
-            if let title = title(set) { model.startUpload(set, title: title) }
-            return
-        }
+        guard !sets.toEncrypt.isEmpty else { return model.startUpload(sets) }
         preparing = true
-        encrypt(set.toEncrypt)
+        encrypt(sets.toEncrypt)
         Task {
             // If the work could not even start, do not wait for it.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -120,10 +121,10 @@ import GarlicCore
         try? await Task.sleep(nanoseconds: 700_000_000)
         guard preparing, !model.busy else { return }
         for _ in 0..<80 {
-            guard let set = plan, set.toEncrypt.isEmpty, model.problem == nil else { break }
-            let key = accountKey(set)
+            guard let sets = plans, sets.toEncrypt.isEmpty, model.problem == nil else { break }
+            let key = accountKey(sets)
             if !checking(key) {
-                if reason(set, key) == nil { preparing = false; go(set); return }
+                if reason(sets, key) == nil { preparing = false; go(sets); return }
                 break
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -157,8 +158,8 @@ import GarlicCore
 
     private func choice(_ version: GameVersion, _ game: GameEntries, on: Bool) -> some View {
         Button {
-            if !on { picked = version.id; back = [] }
-            changing = false
+            if !on { choice.versions[game.id] = version.id; choice.back[game.id] = nil }
+            changing = nil
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.system(size: 21)).foregroundStyle(on ? Color.primary : Color.secondary).accessibilityHidden(true)
@@ -179,7 +180,7 @@ import GarlicCore
     }
     /// The version that was picked. The others make room for its saves.
     private func pickedVersion(_ version: GameVersion, _ game: GameEntries) -> some View {
-        Button { changing = true } label: {
+        Button { changing = game.id } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: model.moment(version.date)).font(.callout.weight(.medium)).foregroundStyle(Color.primary)
@@ -224,26 +225,29 @@ import GarlicCore
                 .padding(.horizontal, 12).frame(minWidth: 76, minHeight: 36).background { if on { RoundedRectangle(cornerRadius: 9).fill(look.soft) } }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
-    private func which(_ part: SendSet.Part) -> some View {
+    private func which(_ part: SendSet.Part, _ game: String) -> some View {
         HStack(spacing: 0) {
-            half("Edited", !part.back) { back.remove(part.id) }
-            half("Original", part.back) { back.insert(part.id) }
+            half("Edited", !part.back) { choice.back[game]?.remove(part.id) }
+            half("Original", part.back) { choice.back[game, default: []].insert(part.id) }
         }
         .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(look.ground.opacity(0.6))).fixedSize().disabled(preparing || model.working)
         .accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: part.entry.title))
     }
-    private func row(_ part: SendSet.Part) -> some View {
+    private func row(_ part: SendSet.Part, _ game: String) -> some View {
         RoomStack(narrow: narrow && part.choice, below: 8, beside: 14) {
             HStack(spacing: 14) {
                 Image(systemName: part.entry.editable == nil || part.back ? "lock" : "lock.open").font(.system(size: 15, weight: .medium))
                     .foregroundStyle(part.entry.editable == nil || part.back ? Color.secondary : Color.primary).frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: part.entry.title).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 8) {
+                        Text(verbatim: part.entry.title).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                        if part.entry.isBackup { BackupTag(look: look) }
+                    }
                     Text(state(part)).font(.footnote).foregroundStyle(part.state.waiting ? look.accent : Color.secondary)
                 }
                 Spacer(minLength: 0)
             }
-            if part.choice { which(part).padding(.leading, narrow ? 34 : 0) }
+            if part.choice { which(part, game).padding(.leading, narrow ? 34 : 0) }
             else { Text(verbatim: model.size(part.bytes)).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
         }.padding(.vertical, 8).frame(minHeight: 60)
     }
@@ -265,21 +269,37 @@ import GarlicCore
         heading("These go together").padding(.bottom, 8)
         line
         ForEach(set.parts) { part in
-            row(part)
+            row(part, set.game.id)
             line
         }
-        setting("For", user(set))
-        line
-        if set.title == nil {
+        if choice.games.count == 1 {
+            setting("For", user(set))
+            line
+        }
+        if set.game.id != set.title {
             Button { choosingGame = true } label: {
                 HStack(spacing: 8) {
                     Text("Game").foregroundStyle(Color.primary)
                     Spacer(minLength: 12)
-                    Text(verbatim: chosenGame.map { GameTitles.name($0) + ", " + $0 } ?? "Choose").foregroundStyle(chosenGame == nil ? look.accent : Color.secondary).lineLimit(1)
+                    Text(verbatim: set.title.map { GameTitles.name($0) + ", " + $0 } ?? "Choose").foregroundStyle(set.title == nil ? look.accent : Color.secondary).lineLimit(1)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 }.font(.subheadline).frame(minHeight: 56).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(model.working)
             line
+        }
+    }
+    private func trouble(_ sets: [SendSet], _ key: AccountKey?) -> some View {
+        Group {
+            if !preparing {
+                if model.porchNews == .chosen, reason(sets, key) == nil { WindowNote(text: Text("Your PS5 is waiting for these saves. Press Upload to PS5."), look: look) }
+                if let reason = reason(sets, key), !sets.tooBig { Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                if model.transferProblem != nil || model.transferStopped {
+                    TransferTrouble(model: model, look: look)
+                    TransferDetails(model: model, look: look)
+                } else if let problem = model.problem {
+                    WindowNote(text: Text(verbatim: problem.title), look: look)
+                }
+            }
         }
     }
     @ViewBuilder private func notes(_ set: SendSet, _ game: GameEntries, _ key: AccountKey?) -> some View {
@@ -296,17 +316,55 @@ import GarlicCore
             if !game.versions.contains(where: { $0.source == .console }) {
                 WindowNote(text: Text("There is no copy of your own saves of this game here. Get them from your PS5 first, so you can go back."), look: look)
             }
-            if !preparing {
-                if model.porchNews == .chosen, reason(set, key) == nil { WindowNote(text: Text("Your PS5 is waiting for these saves. Press Upload to PS5."), look: look) }
-                if let reason = reason(set, key), !set.tooBig { Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
-                if model.transferProblem != nil || model.transferStopped {
-                    TransferTrouble(model: model, look: look)
-                    TransferDetails(model: model, look: look)
-                } else if let problem = model.problem {
-                    WindowNote(text: Text(verbatim: problem.title), look: look)
-                }
-            }
+            if choice.games.count == 1 { trouble([set], key) }
         }.padding(.top, 16)
+    }
+
+    // MARK: Several games
+
+    private func words(_ set: SendSet) -> String {
+        let count = set.parts.count, edited = set.parts.filter { $0.state == .edited }.count, ready = set.parts.filter { $0.state == .ready }.count
+        let saves = count == 1 ? "1 save" : "\(count) saves"
+        return saves + (edited > 0 ? ", \(edited) edited" : ready > 0 ? ", \(ready) ready to upload" : ", no edits")
+    }
+    /// One of several games: which version goes, and a way to leave it out.
+    private func line(_ game: GameEntries, _ set: SendSet?) -> some View {
+        let can = game.versions.count > 1 || set?.parts.contains(where: \.choice) == true
+        return HStack(spacing: 16) {
+            CoverPicture(titleID: game.id, accent: look.accent, enabled: look.covers, width: 48, height: 60, corner: 7, picture: model.library.pictures[game.id])
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: game.name).font(.callout.weight(.medium)).lineLimit(narrow ? 2 : 1)
+                if let set {
+                    Text(verbatim: "Version from " + model.when(set.version.date, inside: true)).font(.subheadline)
+                    Text(verbatim: words(set) + ", " + model.size(set.bytes)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }.lineLimit(1)
+            Spacer(minLength: 0)
+            if can { PillButton(title: "Change", look: look, style: .plain) { changing = game.id }.fixedSize() }
+            IconButton(symbol: "xmark", name: "Leave Out") {
+                // Those that stay keep the version they show.
+                for other in games { if let version = version(other) { choice.versions[other.id] = version.id } }
+                choice.games.removeAll { $0 == game.id }
+                changing = nil
+            }.padding(.trailing, -12)
+        }
+        .disabled(preparing || model.working).padding(.vertical, 12).overlay(alignment: .top) { line }.accessibilityElement(children: .contain)
+    }
+    private func together(_ games: [GameEntries], _ sets: [SendSet], _ key: AccountKey?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: "\(games.count) games, \(sets.saves) saves, \(model.size(sets.bytes))").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 14)
+            ForEach(games) { game in line(game, sets.first { $0.game.id == game.id }) }
+            line
+            VStack(alignment: .leading, spacing: 12) {
+                if sets.tooBig { WindowNote(text: Text("These games are more than 4 GB together. The PS5 can't take that in one go. Leave one out and send it afterwards."), look: look) } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Image(systemName: "info.circle").font(.system(size: 15)).accessibilityHidden(true)
+                        Text("\(games.count == 2 ? "Both go" : "All go") in one transfer, so your PS5 only restarts once.\(sets.toEncrypt.isEmpty ? "" : " Your edits are encrypted first.")").fixedSize(horizontal: false, vertical: true)
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                }
+                trouble(sets, key)
+            }.padding(.top, 16)
+        }
     }
     private func footer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 14) { content() }.frame(maxWidth: .infinity).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
@@ -314,14 +372,16 @@ import GarlicCore
     private func small(_ text: LocalizedStringKey) -> some View {
         Text(text).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
     }
-    @ViewBuilder private func button(_ set: SendSet?, _ key: AccountKey?) -> some View {
-        if let set, !changing {
+    @ViewBuilder private func button(_ sets: [SendSet]?, _ key: AccountKey?) -> some View {
+        if changing != nil, choice.games.count > 1 {
+            PillButton(title: "Done", look: look, height: 50, wide: true) { changing = nil }
+        } else if let sets, changing == nil {
             let waiting = checking(key)
             if mustLook(key), !preparing {
                 PillButton(title: "Look at My PS5", look: look, style: .filled, height: 50, wide: true) { model.dismissTransfer(); lookingAtPS5 = true }
             } else {
-                PillButton(title: "Upload to PS5", look: look, style: .filled, height: 50, wide: true) { go(set) }
-                    .disabled(preparing || waiting || set.tooBig || set.parts.isEmpty || reason(set, key) != nil)
+                PillButton(title: sets.count == 1 ? "Upload to PS5" : "Upload \(sets.count) Games to PS5", look: look, style: .filled, height: 50, wide: true) { go(sets) }
+                    .disabled(preparing || waiting || sets.tooBig || sets.contains { $0.parts.isEmpty } || reason(sets, key) != nil)
             }
             if waiting { HStack(spacing: 10) { ProgressView().controlSize(.small); small("Checking your PS5…") } } else { small("Nothing is sent until every save is ready.") }
         } else {
@@ -329,40 +389,48 @@ import GarlicCore
             small("Pick a version first.")
         }
     }
+    /// One game with its versions and saves.
+    @ViewBuilder private func single(_ game: GameEntries, _ key: AccountKey?) -> some View {
+        let set = plan(game), listing = changing == game.id && choice.games.count == 1
+        head(game.name, game.id, set.map { amount($0) } ?? Text("\(game.versions.count) versions on this \(Here.device)")).padding(.bottom, 20)
+        if game.versions.count > 1 {
+            // Several games come here to change the version, so their versions are all there at once.
+            if let version = set?.version, !listing, choice.games.count == 1 { pickedVersion(version, game) } else { versions(game, set?.version) }
+        }
+        if let set, !listing {
+            saves(set)
+            notes(set, game, key)
+        }
+    }
     @ViewBuilder private var review: some View {
-        if let game {
-            let set = plan, key = accountKey(set)
+        let games = games
+        if games.isEmpty { Text("These saves are not on this \(Here.device) any more.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) } else {
+            let sets = plans, key = accountKey(sets)
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        head(game.name, game.id, set.map { amount($0) } ?? Text("\(game.versions.count) versions on this iPad")).padding(.bottom, 20)
-                        if game.versions.count > 1 {
-                            if let version = set?.version, !changing { pickedVersion(version, game) } else { versions(game, set?.version) }
-                        }
-                        if let set, !changing {
-                            saves(set)
-                            notes(set, game, key)
-                        }
-                    }.padding(.horizontal, 26).padding(.vertical, 8)
+                        if let game = games.count == 1 ? games[0] : games.first(where: { $0.id == changing }) { single(game, key) } else { together(games, sets ?? [], key) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.vertical, 8)
                 }
-                footer { button(set, key) }
+                footer { button(sets, key) }
             }
-        } else { Text("These saves are not on this iPad any more.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
     }
 
     // MARK: On the way
 
     /// The PS5 finds this iPad while the saves are still being made ready.
     private var early: Text {
-        if model.porchNews == .chosen { return Text("Your PS5 chose this iPad already. It goes on when your saves are ready. If it gives up before that, choose this iPad there once more.") }
-        return Text("Your PS5 can find this iPad already. Choose it there when this window says that your saves are ready.")
+        if model.porchNews == .chosen { return Text("Your PS5 chose this \(Here.device) already. It goes on when your saves are ready. If it gives up before that, choose this \(Here.device) there once more.") }
+        return Text("Your PS5 can find this \(Here.device) already. Choose it there when this window says that your saves are ready.")
     }
 
-    private func step(_ number: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+    private func step<Extra: View>(_ number: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
         HStack(alignment: .top, spacing: 16) {
             Text(number, format: .number).font(.footnote.weight(.medium)).frame(width: 28, height: 28).background(Circle().fill(look.soft))
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.callout.weight(.medium))
+                extra()
                 Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.top, 4)
             Spacer(minLength: 0)
@@ -388,14 +456,26 @@ import GarlicCore
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Your saves are checked and waiting on this iPad.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
+                    let titles = model.sendSubject?.games.map(\.titleID) ?? []
+                    Text("\(titles.count > 1 ? "\(titles.count) games are" : "Your saves are") checked and waiting on this \(Here.device).").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
                     step(1, "Sign in on the PS5 as \(owner)", "The saves belong to this user. For anybody else the PS5 does not take them.")
-                    step(2, "Delete this game's saves on the PS5", "Settings, Saved Data and Game/App Settings, Saved Data (PS5), Upload or Delete from Console Storage. If they stay, the PS5 says that there is nothing to transfer. Your untouched copies are safe on this iPad.")
+                    step(2, titles.count > 1 ? "Delete the saves of these \(titles.count) games on the PS5" : "Delete this game's saves on the PS5", "Settings, Saved Data and Game/App Settings, Saved Data (PS5), Upload or Delete from Console Storage. If they stay, the PS5 says that there is nothing to transfer. Your untouched copies are safe on this \(Here.device).") {
+                        if titles.count > 1 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(titles, id: \.self) { id in
+                                    HStack(spacing: 10) {
+                                        CoverPicture(titleID: id, accent: look.accent, enabled: look.covers, width: 24, height: 30, corner: 4, picture: model.library.pictures[id])
+                                        Text(verbatim: GameTitles.name(id)).font(.subheadline)
+                                    }
+                                }
+                            }.padding(.vertical, 6)
+                        }
+                    }
                     step(3, "Open Data Transfer", "Settings, System, System Software, Data Transfer")
-                    step(4, "Choose \(PS5Transfers.uploadName)", "When the PS5 asks for the power button of the other PS5, just wait. This iPad presses it for you. If it asks what to transfer, leave only Saved Data ticked.")
+                    step(4, "Choose \(PS5Transfers.uploadName)", "Your PS5 searches for about half a minute first. When it asks for the power button of the other PS5, just wait. This \(Here.device) presses it for you. If it asks what to transfer, leave only Saved Data ticked.")
                     line
-                    HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
+                    HStack(spacing: 16) {
+                        ProgressView().controlSize(.small).frame(width: 28)
                         Text(verbatim: model.shown(model.transferStep, privacy: privacyMode)).font(.subheadline).foregroundStyle(.secondary)
                     }.frame(minHeight: 52)
                     line
@@ -410,10 +490,12 @@ import GarlicCore
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     CounterMeter(counter: model.transferCounter, look: look).padding(.top, 4).padding(.bottom, 16)
-                    if let subject = model.sendSubject { SendingGame(counter: model.transferCounter, subject: subject, picture: model.library.pictures[subject.titleID], look: look) }
+                    if let subject = model.sendSubject {
+                        ForEach(subject.games) { game in SendingGame(counter: model.transferCounter, subject: subject, game: game, picture: model.library.pictures[game.titleID], look: look) }
+                    }
                     line
                     TransferDetails(model: model, look: look)
-                    Text("Keep this iPad on and near your router. You can hide this window.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Keep this \(Here.device) on and near your router. You can hide this window.").font(.footnote).foregroundStyle(.secondary)
                 }.padding(.horizontal, 26)
             }
             TransferFooter(model: model, look: look) { dismiss() }
@@ -424,7 +506,7 @@ import GarlicCore
             VStack(spacing: 12) {
                 Image(systemName: "checkmark").font(.system(size: 30, weight: .medium)).foregroundStyle(.green).accessibilityHidden(true)
                 Text("Sent to your PS5").font(.title3.weight(.semibold))
-                Text("Load the save in the game before you delete anything here.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(model.sendSubject.map { $0.games.count > 1 } == true ? "Load the saves in each game before you delete anything here." : "Load the save in the game before you delete anything here.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }.padding(.horizontal, 40).frame(maxHeight: .infinity)
             footer { PillButton(title: "Done", look: look, style: .filled, height: 50, wide: true) { model.dismissTransfer(); dismiss() } }
         }
@@ -462,7 +544,7 @@ import GarlicCore
             }
             switch page {
             case .review: review
-            case .game: GameChoice(model: model, look: look) { id in chosenGame = id; choosingGame = false }
+            case .game: GameChoice(model: model, look: look) { id in choice.title = id; choosingGame = false }
             case .getting: WorkPage(model: model, work: model.workProgress, look: look, hide: { dismiss() }, note: early)
             case .checking: checkingSaves
             case .steps: steps
@@ -474,7 +556,7 @@ import GarlicCore
         .onGeometryChange(for: Bool.self) { space in space.size.width < 480 } action: { value in narrow = value }
         .sheet(isPresented: $lookingAtPS5, onDismiss: { looks += 1 }) { GetWindow(model: model, library: model.library, look: look) { lookingAtPS5 = false } }
         .task { await model.refreshNumbers() }
-        .task(id: accountKey(plan)) { await checkAccount(accountKey(plan)) }
+        .task(id: accountKey(plans)) { await checkAccount(accountKey(plans)) }
         .task(id: model.busy) { await afterEncrypting() }
         .onAppear { model.wantsPorch = true }
         .onChange(of: model.selectedConsole?.host) { _, _ in model.tendPorch() }
@@ -486,22 +568,25 @@ import GarlicCore
     }
 }
 
-/// The game that is on its way, and how many of its saves are across.
+/// A game that is on its way, and how many of its saves are across.
 private struct SendingGame: View {
     @ObservedObject var counter: TransferCounter
     let subject: SendSubject
+    let game: SendSubject.Game
     let picture: URL?
     let look: PadLook
 
     var body: some View {
-        let count = subject.sizes.count, sent = subject.sent(counter.now?.done ?? 0)
+        let count = game.sizes.count, begun = subject.order.contains(game.id), sent = game.sent(subject.done(game, of: counter.now?.done ?? 0))
         HStack(spacing: 14) {
-            CoverPicture(titleID: subject.titleID, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: picture)
+            CoverPicture(titleID: game.titleID, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: picture)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: GameTitles.name(subject.titleID)).font(.callout.weight(.medium)).lineLimit(1)
-                (count == 1 ? Text("1 save") : Text("\(count) saves, \(sent) of \(count) sent")).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                Text(verbatim: GameTitles.name(game.titleID)).font(.callout.weight(.medium)).lineLimit(1)
+                (count == 1 ? Text("1 save") : begun ? Text("\(count) saves, \(sent) of \(count) sent") : Text("\(count) saves")).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            if sent == count { Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green).accessibilityLabel(Text("Done")) }
+            else if !begun, subject.games.count > 1 { Text("Next").font(.subheadline).foregroundStyle(.secondary) }
         }.frame(minHeight: 60).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
     }
 }

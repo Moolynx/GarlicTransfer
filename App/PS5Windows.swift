@@ -115,13 +115,13 @@ struct TransferStep: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Group {
+            StepMark {
                 switch state {
                 case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(.green)
                 case .now: ProgressView().controlSize(.small)
                 case .next: Circle().fill(Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                 }
-            }.frame(width: 22).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.callout.weight(.medium)).foregroundStyle(state == .next ? Color.secondary : Color.primary)
                 if let detail, state == .now { detail.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }

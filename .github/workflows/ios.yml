@@ -1,4 +1,4 @@
-name: iPad app
+name: App
 # Started by hand: checks the app, then makes an IPA that has to be signed before it can be installed.
 on:
   workflow_dispatch:

@@ -38,21 +38,21 @@ struct SetupFact: Identifiable {
         let routes = LinkNetwork.routes(), route = known.flatMap(LinkNetwork.parse).flatMap { console in routes.first { $0.reaches(console) } } ?? routes.first
 
         await check("network", "Looking at your network") {
-            guard let route else { return fact("network", .bad, "This iPad is not on a home network", "Connect it to the same Wi-Fi or router as your PS5.") }
-            return fact("network", .good, "This iPad is on your home network", hidden ? "" : LinkNetwork.text(route.local))
+            guard let route else { return fact("network", .bad, "This \(Here.device) is not on a home network", "Connect it to the same Wi-Fi or router as your PS5.") }
+            return fact("network", .good, "This \(Here.device) is on your home network", hidden ? "" : LinkNetwork.text(route.local))
         }
         guard route != nil else { return }
 
         var console = model.selectedConsole
         await check("ps5", "Asking your PS5") {
             // A running transfer proves it better than a question.
-            if model.transferring { return fact("ps5", .good, "Your PS5 is connected", "It is busy with this iPad right now.") }
+            if model.transferring { return fact("ps5", .good, "Your PS5 is connected", "It is busy with this \(Here.device) right now.") }
             var found: [NearbyPS5] = []
             if let known { found = (try? await PS5Finder.find(only: known, patience: 2)) ?? [] }
             if found.isEmpty { found = (try? await PS5Finder.find(first: known)) ?? [] }
             guard let answer = found.first(where: { $0.host == console?.host }) ?? found.first else {
                 console = nil
-                return fact("ps5", .bad, "No PS5 answers", "Turn your PS5 on. It has to be on the same network as this iPad, not on a guest network. If it is, allow this app to use the local network.", fix: .permissions)
+                return fact("ps5", .bad, "No PS5 answers", "Turn your PS5 on. It has to be on the same network as this \(Here.device), not on a guest network. If it is, allow this app to use the local network.", fix: .permissions)
             }
             console = answer
             return fact("ps5", .good, "Your PS5 answers", PS5Name.shown(answer.name, privacy: hidden) + (answer.version.map { ", " + $0 } ?? ""))
@@ -69,7 +69,7 @@ struct SetupFact: Identifiable {
         }
         await check("six", "Looking at your network's addresses") {
             route?.linkLocal == nil ? fact("six", .note, "Your network has no IPv6", "Most PS5s work without it. Some newer ones, such as the PS5 Pro, may not take saves back. Your router may have a setting to turn it on.")
-                : fact("six", .good, "Newer PS5s can reach this iPad too", route?.global == nil ? "Over IPv6" : "Over IPv6, in two ways")
+                : fact("six", .good, "Newer PS5s can reach this \(Here.device) too", route?.global == nil ? "Over IPv6" : "Over IPv6, in two ways")
         }
         await check("account", "Asking GarlicSaves") {
             await model.checkAccount(force: true)
@@ -95,7 +95,7 @@ struct SetupFact: Identifiable {
         }
         await check("room", "Looking at your storage") {
             let place = URL(fileURLWithPath: NSHomeDirectory()), free = (try? place.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
-            return free < 5_000_000_000 ? fact("room", .note, "Only \(model.size(free)) free on this iPad", "Every save is kept as it came, decrypted and encrypted. Big games need several times their size.")
+            return free < 5_000_000_000 ? fact("room", .note, "Only \(model.size(free)) free on this \(Here.device)", "Every save is kept as it came, decrypted and encrypted. Big games need several times their size.")
                 : fact("room", .good, "There is enough free storage", "\(model.size(free)) free")
         }
     }
@@ -107,13 +107,14 @@ struct SetupFact: Identifiable {
     }
 }
 
-@MainActor struct SetupPage: View {
+/// What was looked at so far, one below the other.
+@MainActor private struct SetupFacts: View {
     @Environment(\.openURL) private var openURL
-    @ObservedObject var model: Model
+    @ObservedObject var checker: SetupChecker
     let look: PadLook
     let signIn: () -> Void
     let pair: () -> Void
-    @StateObject private var checker = SetupChecker()
+    var inset: CGFloat = 0
 
     @ViewBuilder private func mark(_ mark: SetupFact.Mark) -> some View {
         switch mark {
@@ -132,23 +133,62 @@ struct SetupFact: Identifiable {
     }
     private func row(_ fact: SetupFact) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            mark(fact.mark).frame(width: 22).accessibilityHidden(true)
+            StepMark { mark(fact.mark) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: fact.title).font(.callout).foregroundStyle(fact.mark == .checking ? Color.secondary : Color.primary)
                 if !fact.detail.isEmpty { Text(verbatim: fact.detail).font(.footnote).foregroundStyle(.secondary) }
                 if let fix = fact.fix { button(fix).padding(.top, 6) }
             }.fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-        }.padding(.horizontal, 18).padding(.vertical, 12).frame(minHeight: 56, alignment: .center)
-            .overlay(alignment: .top) { if fact.id != checker.facts.first?.id { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 18) } }
+        }.padding(.horizontal, inset).padding(.vertical, 12).frame(minHeight: 56, alignment: .center)
+            .overlay(alignment: .top) { if fact.id != checker.facts.first?.id { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, inset) } }
     }
+    var body: some View { VStack(spacing: 0) { ForEach(checker.facts) { row($0) } } }
+}
+
+/// The check as a page of the settings.
+@MainActor struct SetupPage: View {
+    @ObservedObject var model: Model
+    let look: PadLook
+    let signIn: () -> Void
+    let pair: () -> Void
+    @StateObject private var checker = SetupChecker()
 
     var body: some View {
         SettingsColumn(title: "Check My Setup", look: look) {
             Text(verbatim: checker.running ? "Checking…" : checker.words).font(.title3.weight(.semibold)).padding(.horizontal, 4)
-            SettingCard(look: look) { ForEach(checker.facts) { row($0) } }
+            SettingCard(look: look) { SetupFacts(checker: checker, look: look, signIn: signIn, pair: pair, inset: 18) }
             PillButton(title: "Check Again", look: look) { Task { await checker.run(model) } }.disabled(checker.running)
         }
         .task { await checker.run(model) }
+    }
+}
+
+/// The same check in a window, opened from the PS5 at the top of the pages.
+@MainActor struct SetupWindow: View {
+    @ObservedObject var model: Model
+    let look: PadLook
+    let signIn: () -> Void
+    let pair: () -> Void
+    let close: () -> Void
+    @StateObject private var checker = SetupChecker()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            WindowTitle(title: "Check My Setup", close: close) {
+                IconButton(symbol: "arrow.clockwise", name: "Check Again") { Task { await checker.run(model) } }.disabled(checker.running)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: checker.running ? "Checking…" : checker.words).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 14)
+                    Rectangle().fill(look.line).frame(height: 1)
+                    SetupFacts(checker: checker, look: look, signIn: signIn, pair: pair)
+                }.padding(.horizontal, 26).padding(.bottom, 12)
+            }
+            PillButton(title: "Done", look: look, height: 50, wide: true, action: close).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
+        }
+        .background(look.raised.ignoresSafeArea())
+        .task { await checker.run(model) }
+        .modifier(WindowSize(wide: false))
     }
 }
