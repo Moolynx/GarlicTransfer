@@ -2,7 +2,7 @@ import Foundation
 
 /// The names of PS5 games. The table has a line for each: its number, a tab, its name.
 public struct GameNames: Sendable {
-    private let names: [String: String]
+    let names: [String: String]
 
     public init(table: String) {
         var names: [String: String] = [:]
@@ -24,6 +24,48 @@ public enum WordSearch {
     }
 }
 
+/// Finds any PS5 game by its name, among all the names the app knows. Made once,
+/// because taking the capitals and accents out of so many names takes a moment.
+public struct GameFinder: Sendable {
+    public struct Game: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let name: String
+    }
+    private struct Line: Sendable {
+        let game: Game
+        let words: String
+        let region: Int
+    }
+    private let lines: [Line]
+
+    static func plain(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+
+    public init(names: GameNames, regions: RegionNames) {
+        var all = names.names
+        for (id, entry) in regions.entries where all[id] == nil { all[id] = entry.name }
+        lines = all.compactMap { id, name in
+            // Music and art books have a number like a game, but no saves.
+            guard name.range(of: RegionMatch.extras, options: .regularExpression) == nil else { return nil }
+            let region = regions.entries[id].flatMap { RegionNames.Region.allCases.firstIndex(of: $0.region) } ?? RegionNames.Region.allCases.count
+            return Line(game: Game(id: id, name: name), words: Self.plain(name) + " " + id.lowercased(), region: region)
+        }
+    }
+
+    /// The games with all of these words, those that begin with them first. Versions of
+    /// the same game stand together.
+    /// - Parameter without: games that are shown already.
+    public func find(_ text: String, without: Set<String> = [], limit: Int = 60) -> [Game] {
+        let search = Self.plain(text).trimmingCharacters(in: .whitespacesAndNewlines), words = search.split(separator: " ")
+        guard search.count >= 2 else { return [] }
+        let found = lines.filter { line in !without.contains(line.game.id) && words.allSatisfy { line.words.contains($0) } }
+        return found.map { (line: $0, first: $0.words.hasPrefix(search) ? 0 : 1) }.sorted { a, b in
+            if a.first != b.first { return a.first < b.first }
+            if a.line.game.name != b.line.game.name { return a.line.game.name.localizedStandardCompare(b.line.game.name) == .orderedAscending }
+            return (a.line.region, a.line.game.id) < (b.line.region, b.line.game.id)
+        }.prefix(limit).map(\.line.game)
+    }
+}
+
 /// Which games are the same one, made for other parts of the world. The store
 /// gives them one number together, the concept. It is a good hint, but no proof
 /// that a save works in both.
@@ -41,7 +83,7 @@ public struct RegionNames: Sendable {
         public let name: String
     }
 
-    private let entries: [String: Entry]
+    let entries: [String: Entry]
     private let families: [Int: [Entry]]
 
     /// - Parameter table: number, concept, region and name in each line, with tabs between them.

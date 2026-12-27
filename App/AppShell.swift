@@ -59,7 +59,7 @@ private enum AppWindow: Identifiable {
     @AppStorage("downloadGameCovers") private var covers = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
-    @StateObject private var swap = SwapStore()
+    @StateObject private var community = CommunityStore()
     @State private var page = PadPage.games
     @State private var settingsPage = SettingsPage.appearance
     @State private var settingsPath: [SettingsPage] = []
@@ -172,7 +172,10 @@ private enum AppWindow: Identifiable {
         guard uploadAfter, !uploadReady.isEmpty else { return }
         let ready = uploadReady
         forget()
-        if let version = model.version(with: ready) { send(SendChoice(version)) }
+        guard let version = model.version(with: ready) else { return }
+        // A shared save is a save of its game now.
+        if page == .community { page = .game(version.game) }
+        send(SendChoice(version))
     }
     private func workEnded() {
         // The last results may arrive in the same update as this change.
@@ -240,11 +243,12 @@ private enum AppWindow: Identifiable {
     }
     private var actions: PadActions {
         PadActions(library: saveActions, go: { go($0) }, resign: { resign() }, region: { open(.region) },
-                   swap: { slots, title, game, backup in
+                   bring: { shared, edit in
                        forget()
-                       uploadAfter = true
-                       model.swap(slots, title: title, game: game, backup: backup)
-                       page = .game(game)
+                       if edit { model.keepShared(shared) { page = .game(shared.game) } } else {
+                           uploadAfter = true
+                           model.prepareShared(shared)
+                       }
                    }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
@@ -254,7 +258,7 @@ private enum AppWindow: Identifiable {
         switch page {
         case .games: GamesPage(model: model, library: library, look: look, style: style, actions: actions)
         case .game(let id): GamePage(model: model, library: library, gameID: id, look: look, style: style, actions: actions).id(id)
-        case .swap: SwapPage(model: model, library: library, swap: swap, look: look, actions: actions)
+        case .community: CommunityPage(model: model, library: library, store: community, look: look, style: style, actions: actions)
         case .activity: PadActivityPage(model: model, progress: model.workProgress, library: library, look: look, style: style, actions: actions)
         case .settings, .console, .storage: settings
         }

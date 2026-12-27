@@ -54,7 +54,7 @@ final class SharedSaveTests:XCTestCase {
         XCTAssertThrowsError(try unpack(slot("a/","")))
         XCTAssertThrowsError(try unpack(slot("a/","../x")))
         XCTAssertThrowsError(try unpack([("sdimg_One",Data(count:9000))]))
-        XCTAssertThrowsError(try unpack((0..<201).map{("a/\($0)",Data())}))
+        XCTAssertThrowsError(try unpack((0..<2001).map{("a/\($0)",Data())}))
     }
     func testPackingFillsInTheNewOwner()throws {
         let account="0123456789abcdef"
@@ -67,11 +67,65 @@ final class SharedSaveTests:XCTestCase {
         XCTAssertEqual(zip.files.map(\.name),["game.sav","sce_sys/keystone","sce_sys/param.sfo"])
         XCTAssertThrowsError(try SharedSaves.pack(found[0],account:"0000000000000000",to:folder.appendingPathComponent("no.zip")))
     }
+    func testManyFilesAreFine()throws {
+        XCTAssertEqual(try unpack(slot("a/","One")+(0..<360).map{("a/more/\($0)",Data(count:1))}).count,1)
+    }
+    func testAnotherRegionAndItsKey()throws {
+        let account="0123456789abcdef",key=Data(repeating:5,count:96)
+        var files=slot("a/","One",game:"PPSA21704")
+        files.append(("a/chives.json",Data(#"{"title_id":"PPSA21704","encrypted_name":"sdimg_One","original_image_size_bytes":9}"#.utf8)))
+        files.append(("a/PS5PARAM",Data(count:3)))
+        let found=try unpack(files,game:"PPSA21704"),packed=folder.appendingPathComponent("moved.zip")
+        try SharedSaves.pack(found[0],account:account,game:"PPSA21705",key:key,to:packed)
+        let zip=try ZipArchive(packed)
+        XCTAssertEqual(zip.files.map(\.name),["chives.json","game.sav","sce_sys/keystone","sce_sys/param.sfo"])
+        XCTAssertEqual(try ParamSFO(zip.data(zip.files[3])).game,"PPSA21705")
+        XCTAssertEqual(try ParamSFO(zip.data(zip.files[3])).account,account)
+        XCTAssertEqual(try zip.data(zip.files[2]),key)
+        let notes=try JSONSerialization.jsonObject(with:zip.data(zip.files[0])) as? [String:Any]
+        XCTAssertEqual(notes?["title_id"] as? String,"PPSA21705")
+        XCTAssertEqual(notes?["original_image_size_bytes"] as? Int,9)
+        // Once more for the same version changes nothing.
+        try SharedSaves.pack(found[0],account:account,game:"PPSA21705",key:key,to:folder.appendingPathComponent("again.zip"))
+    }
+    func testAWholeSaveCanBeEditedHere()throws {
+        let found=try unpack(slot("a/","One")),packed=folder.appendingPathComponent("whole.zip")
+        // Nobody knows who it is for, but the person who shared it is not named either.
+        try SharedSaves.pack(found[0],account:nil,whole:true,to:packed)
+        let save=try SaveFolder.unpack(packed,to:folder.appendingPathComponent("whole",isDirectory:true))
+        XCTAssertNil(try save.sfo().account)
+        XCTAssertEqual(save.written?.title_id,"PPSA14251")
+        XCTAssertEqual(save.written?.encrypted_name,"sdimg_One")
+    }
+    func testAPlanTakesTheWholeSave()throws {
+        let shared=try unpack(slot("a/","playline0")+slot("b/","playline4")+slot("c/","settings"))
+        let next=SharedPlan(shared,mine:["playline0","playline9","settings"])
+        XCTAssertEqual(next.replaced,["playline0"]);XCTAssertEqual(next.added,["playline4"])
+        XCTAssertTrue(next.keepsSettings);XCTAssertTrue(next.keepsOthers)
+        // Without own saves, everything goes along.
+        let first=SharedPlan(shared,mine:[])
+        XCTAssertEqual(first.parts,["playline0","playline4","settings"])
+        XCTAssertFalse(first.keepsSettings);XCTAssertFalse(first.keepsOthers)
+        let only=SharedPlan(shared.filter(\.holdsSettings),mine:["settings"])
+        XCTAssertEqual(only.replaced,["settings"]);XCTAssertFalse(only.keepsSettings)
+    }
     func testNames() {
         XCTAssertEqual(SharedSaves.readable("sdimg_playline0"),"playline0")
         XCTAssertEqual(SharedSaves.readable("UI"),"UI")
         XCTAssertEqual(SharedSaves.readable("suckerpunchUser4"),"suckerpunch User4")
         XCTAssertEqual(SharedSaves.key("SDIMG_Story"),"story")
+    }
+}
+final class GameFinderTests:XCTestCase {
+    private let finder=GameFinder(names:GameNames(table:"PPSA00001\tKingdom Come: Deliverance II\nPPSA00002\tKingdom Come: Deliverance II\nPPSA00003\tGod of War Ragnarök\nPPSA00004\tThe Kingdom\nPPSA00005\tKingdom Come Original Soundtrack"),
+                                  regions:RegionNames(table:"PPSA00001\t7\tEU\tKingdom Come\nPPSA00002\t7\tUS\tKingdom Come\nPPSA00009\t8\tJP\tKingdom Come III"))
+    func testFindsByNameAndID() {
+        XCTAssertEqual(finder.find("kingdom").map(\.id),["PPSA00009","PPSA00002","PPSA00001","PPSA00004"])
+        XCTAssertEqual(finder.find("come kingdom",without:["PPSA00002"]).map(\.id),["PPSA00009","PPSA00001"])
+        XCTAssertEqual(finder.find("ragnarok").map(\.name),["God of War Ragnarök"])
+        XCTAssertEqual(finder.find("ppsa00004").map(\.name),["The Kingdom"])
+        XCTAssertTrue(finder.find("k").isEmpty);XCTAssertTrue(finder.find("  ").isEmpty)
+        XCTAssertEqual(finder.find("kingdom",limit:1).count,1)
     }
 }
 final class SlotNameTests:XCTestCase {

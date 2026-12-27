@@ -18,7 +18,8 @@ struct PadActions {
     let go:(PadPage)->Void
     let resign:()->Void
     let region:()->Void
-    let swap:([SharedSlot],String,String,SwapBackup)->Void
+    /// Take a shared save into the app: to edit it here, or straight on to the upload.
+    let bring:(SharedImport,_ edit:Bool)->Void
     let signIn:()->Void
     /// The dashboard hangs below its button on the Games page.
     let dashboard:Binding<Bool>
@@ -186,6 +187,7 @@ struct EntryStatus:View {
         switch entry.step {
         case .decrypt:return "Encrypted"
         case .edit:return brief ? "Decrypted" : "Decrypted, no changes yet"
+        case .encrypt where entry.new:return "Not on your PS5 yet"
         case .encrypt where brief:return entry.changes==1 ? "Edited, 1 file" : "Edited, \(entry.changes) files"
         case .encrypt:return (entry.changes==1 ? "Edited, 1 file changed" : "Edited, \(entry.changes) files changed")
         case .upload:return brief ? "Ready to upload" : "Encrypted, ready to upload"

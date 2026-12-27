@@ -73,6 +73,8 @@ public enum RegionChange {
     }
 
     static func isKey(_ key: Data) -> Bool { key.count == 96 || key.count == 1024 }
+    /// What an encrypted file leaves in a decrypted save. It does not fit another version.
+    static let leftovers = ["PS5IMAGE", "PS5PARAM", "PS5KEY", "PS5PARAM_SIZE"]
 
     /// Looks into an archive without unpacking it.
     public static func sample(_ archive: URL) throws -> Sample {
@@ -108,7 +110,7 @@ public enum RegionChange {
             try key.write(to: save.url.appendingPathComponent(SaveFolder.key))
         }
         // These belong to the old encrypted file. GarlicSaves makes new ones.
-        for name in ["PS5IMAGE", "PS5PARAM", "PS5KEY", "PS5PARAM_SIZE"] { try? files.removeItem(at: save.url.appendingPathComponent(name)) }
+        for name in leftovers { try? files.removeItem(at: save.url.appendingPathComponent(name)) }
         try save.pack(to: result)
     }
 }

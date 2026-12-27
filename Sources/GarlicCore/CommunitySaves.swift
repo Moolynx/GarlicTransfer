@@ -35,8 +35,8 @@ struct CommunityPage:Decodable {
     let has_next:Bool?
 }
 extension GarlicSaves {
-    /// A shared archive holds at most 512 MiB of files.
-    static let sharedArchiveLimit=520*1024*1024
+    /// The files of a shared save may be 2 GB together. Its archive is never much bigger than they are.
+    static let sharedArchiveLimit=SharedSaves.maxBytes+16*1024*1024
 
     private func sharedRequest(_ path:String,title:String,page:Int?=nil)throws->URLRequest {
         var request=request(path)
@@ -104,13 +104,37 @@ public struct SharedSlot:Identifiable,Hashable,Sendable {
     public let bytes:Int64
     public var name:String {SharedSaves.readable(fileName)}
     /// Someone else's settings are rarely wanted.
-    public var holdsSettings:Bool {
-        ["setting","config","option","preference","keybind"].contains(where:id.contains)
+    public var holdsSettings:Bool {SharedSaves.holdsSettings(id)}
+}
+/// What of a shared save goes to the PS5, next to the saves somebody already has. It goes whole:
+/// a save often needs all of its parts. Only settings are left out when there are own ones.
+public struct SharedPlan:Equatable,Sendable {
+    /// The parts that take the place of one of the user's own saves.
+    public let replaced:[String]
+    /// The parts that are new.
+    public let added:[String]
+    /// The user has settings of their own, and keeps them.
+    public let keepsSettings:Bool
+    /// The user has other saves, which go along as they are.
+    public let keepsOthers:Bool
+    public var parts:Set<String> {Set(replaced+added)}
+    /// - Parameter mine: the slots of the user's own saves of the game, by SharedSaves.key.
+    public init(_ shared:[SharedSlot],mine:Set<String>) {
+        let settings=mine.filter(SharedSaves.holdsSettings),saves=shared.filter{!$0.holdsSettings}
+        // Nothing but settings was shared, so they are what somebody wanted.
+        let going=settings.isEmpty || saves.isEmpty ? shared : saves
+        replaced=going.map(\.id).filter(mine.contains)
+        added=going.map(\.id).filter{!mine.contains($0)}
+        keepsSettings = !settings.isEmpty && !replaced.contains(where:SharedSaves.holdsSettings)
+        keepsOthers = !mine.subtracting(settings).subtracting(replaced).isEmpty
     }
 }
 public enum SharedSaves {
-    static let maxFiles=200
-    static let maxBytes=512*1024*1024
+    static let maxFiles=2000
+    static let maxBytes=2*1024*1024*1024
+    public static func holdsSettings(_ slot:String)->Bool {
+        ["setting","config","option","preference","keybind"].contains(where:slot.contains)
+    }
     public static func key(_ name:String)->String {
         let lower=name.lowercased()
         return lower.hasPrefix("sdimg_") ? String(lower.dropFirst(6)) : lower
@@ -178,10 +202,37 @@ public enum SharedSaves {
     }
     /// One slot as GarlicSaves wants it, with the new owner already filled in, so
     /// the account of the person who shared it is never sent on.
-    public static func pack(_ slot:SharedSlot,account:String,to destination:URL)throws {
-        guard AccountID.belongsToSomebody(account) else{throw GarlicError.told("Choose the account this save is for.")}
-        let sfo=slot.folder.appendingPathComponent("sce_sys/param.sfo")
-        try ParamSFO(at:sfo).owned(by:account).bytes.write(to:sfo,options:.atomic)
+    /// - Parameters:
+    ///   - account: nil when nobody knows yet who it is for. Then it belongs to nobody.
+    ///   - game: the user's own version of the game, when the save was shared for another one.
+    ///   - key: the key of a save that this version made. Without it the save keeps its own, which many games accept.
+    ///   - whole: writes the notes a complete save has, when they are missing, so that it can be edited here.
+    public static func pack(_ slot:SharedSlot,account:String?,game:String?=nil,key:Data?=nil,whole:Bool=false,to destination:URL)throws {
+        if let account {guard AccountID.belongsToSomebody(account) else{throw GarlicError.told("Choose the account this save is for.")}}
+        let place=slot.folder.appendingPathComponent(SaveFolder.facts),notes=slot.folder.appendingPathComponent(SaveFolder.notes)
+        var sfo=try ParamSFO(at:place)
+        guard let shared=sfo.game else{throw ParamSFO.damaged}
+        let target=game ?? shared
+        if target != shared {
+            sfo=try sfo.moved(to:target)
+            // These belong to the old encrypted file. GarlicSaves makes new ones.
+            for name in RegionChange.leftovers {try? FileManager.default.removeItem(at:slot.folder.appendingPathComponent(name))}
+            if let key {
+                guard RegionChange.isKey(key) else{throw GarlicError.told("The key of the other save is damaged.")}
+                try key.write(to:slot.folder.appendingPathComponent(SaveFolder.key),options:.atomic)
+            }
+        }
+        try sfo.owned(by:account ?? "0000000000000000").bytes.write(to:place,options:.atomic)
+        let read=(try? Data(contentsOf:notes)).flatMap{try? JSONSerialization.jsonObject(with:$0) as? [String:Any]}
+        if var facts=read {
+            if facts["title_id"] != nil,facts["title_id"] as? String != target {
+                facts["title_id"]=target
+                try JSONSerialization.data(withJSONObject:facts,options:.sortedKeys).write(to:notes,options:.atomic)
+            }
+        } else if whole {
+            let facts:[String:Any]=["schema_version":1,"platform":"PS5","title_id":target,"encrypted_name":slot.fileName]
+            try JSONSerialization.data(withJSONObject:facts,options:.sortedKeys).write(to:notes,options:.atomic)
+        }
         try ZipArchive.pack(SaveFolder.parts(of:slot.folder).map{ZipArchive.Item($0.path,$0.file)},to:destination,smaller:true)
     }
 }

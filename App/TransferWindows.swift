@@ -126,7 +126,7 @@ extension Model {
             return SendSet(game:game,version:version,parts:parts)
         }
         func place(_ entry:SaveEntry)->PS5File? {
-            originals[entry.id] ?? entry.result.flatMap{jobs[$0.id]?.replaces}.flatMap{originals[$0]}
+            originals[entry.id] ?? (entry.result.flatMap{jobs[$0.id]?.replaces} ?? jobs[entry.id]?.replaces).flatMap{originals[$0]}
         }
         let saves=version.entries.map {(entry:SaveEntry)->GameSend.Save in
             let state:GameSend.State

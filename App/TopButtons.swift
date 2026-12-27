@@ -27,14 +27,14 @@ struct TopButtons<Lines: View>: View {
         Menu {
             MenuLine("Import from PS5", Text("Pick games and copy their saves here"), symbol: "gamecontroller", action: actions.library.download).disabled(!model.canDownload)
             MenuLine("Import from Files", Text("Add a save already on this \(Here.device)"), symbol: "folder", action: actions.pickFiles).disabled(model.busy)
+            MenuLine("Import from Community", Text("Saves other players shared"), symbol: "person.2") { actions.go(.community) }
         } label: { label("Get Saves", "arrow.down.to.line") }.fixedSize()
     }
-    private var swap: some View {
+    private var region: some View {
         Menu {
-            MenuLine("Swap a Save", Text("Put a shared save in place of yours"), symbol: "arrow.left.arrow.right") { actions.go(.swap) }
             MenuLine("Change Region", Text("Such as American to European"), symbol: "globe", action: actions.region).disabled(model.busy)
             MenuLine("Re-sign a Save", Text("Move a save to another PSN account"), symbol: "person", action: actions.resign).disabled(model.busy)
-        } label: { label("Swap / Region", "arrow.left.arrow.right") }.fixedSize()
+        } label: { label("Region / Re-sign", "arrow.left.arrow.right") }.fixedSize()
     }
     private var dots: some View {
         Menu {
@@ -49,7 +49,7 @@ struct TopButtons<Lines: View>: View {
         HStack(spacing: 6) {
             if console != .none { DashboardButton(model: model, look: look, short: console == .icon, actions: actions) }
             get
-            swap
+            region
             if packed { dots } else {
                 HStack(spacing: 0) {
                     IconButton(symbol: "clock", name: "Activity") { actions.go(.activity) }

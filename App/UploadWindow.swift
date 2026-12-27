@@ -227,7 +227,7 @@ import GarlicCore
     }
     private func which(_ part: SendSet.Part, _ game: String) -> some View {
         HStack(spacing: 0) {
-            half("Edited", !part.back) { choice.back[game]?.remove(part.id) }
+            half(model.line[part.entry.id]?.community == true ? "Shared" : "Edited", !part.back) { choice.back[game]?.remove(part.id) }
             half("Original", part.back) { choice.back[game, default: []].insert(part.id) }
         }
         .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(look.ground.opacity(0.6))).fixedSize().disabled(preparing || model.working)
@@ -310,10 +310,11 @@ import GarlicCore
             if set.version.source == .console, !set.version.latest {
                 WindowNote(text: Text("This is an earlier copy. The whole game goes back to how it was then."), look: look)
             }
-            if set.version.source != .console {
+            if set.version.source != .console, model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
                 WindowNote(text: Text("Only \(set.parts.count == 1 ? "this save goes" : "these saves go"). Your PS5 may remove the other saves of this game, so keep your copies."), look: look)
             }
-            if !game.versions.contains(where: { $0.source == .console }) {
+            // A game the PS5 has no saves of has nothing to go back to.
+            if !game.versions.contains(where: { $0.source == .console }), model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
                 WindowNote(text: Text("There is no copy of your own saves of this game here. Get them from your PS5 first, so you can go back."), look: look)
             }
             if choice.games.count == 1 { trouble([set], key) }

@@ -286,7 +286,7 @@ struct GamePage:View {
     }
 }
 /// Each side of the page is a card of its own.
-private struct PanelCard:ViewModifier {
+struct PanelCard:ViewModifier {
     let look:PadLook
     func body(content:Content)->some View {
         content.background(look.raised).clipShape(RoundedRectangle(cornerRadius:22))
@@ -404,9 +404,16 @@ private struct FilesPanel:View {
                 }.font(.subheadline)
                 // A long name needs the whole line.
                 if !columns,!day.isEmpty || file.state != .same {
-                    HStack(spacing:8) {
-                        FileState(file:file,look:look).lineLimit(1).layoutPriority(1)
-                        if !day.isEmpty {small(day)}
+                    // Side by side when the whole date fits, or else below each other.
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:8) {
+                            FileState(file:file,look:look)
+                            if !day.isEmpty {Text(verbatim:day).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()}
+                        }.lineLimit(1).fixedSize()
+                        VStack(alignment:.leading,spacing:3) {
+                            if file.state != .same {FileState(file:file,look:look).lineLimit(1)}
+                            if !day.isEmpty {small(day)}
+                        }
                     }.font(.footnote)
                 }
             }

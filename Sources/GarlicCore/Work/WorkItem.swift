@@ -58,6 +58,8 @@ public struct WorkItem: Codable, Identifiable, Equatable, Sendable {
     /// The save on the PS5 that this one takes the place of, or one of the same game.
     public var replaces: UUID?
     public var joins: UUID?
+    /// It is, or was made from, a save that somebody shared.
+    public var community: Bool?
 
     public init(id: UUID = UUID(), _ operation: Operation, slot: String, input: String, account: String = "", source: UUID? = nil, game: String? = nil, added: Date = Date()) {
         self.id = id

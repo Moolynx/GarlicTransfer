@@ -193,7 +193,7 @@ import GarlicCore
         try? Disk.makeFolder(home)
         // Nothing in there was ever the only copy.
         try? files.removeItem(at: stagingFolder)
-        SwapStore.removeOld()
+        CommunityStore.removeOld()
 
         logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
         openLine()

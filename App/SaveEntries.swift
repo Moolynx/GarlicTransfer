@@ -28,6 +28,8 @@ struct SaveEntry:Identifiable {
     var result:LibrarySave? {copy(.encrypted)}
     /// Changes that are not on the PS5 yet.
     var waiting:Bool {step == .encrypt || step == .upload}
+    /// A shared save that nobody has edited. It is not on the PS5 either.
+    var new:Bool {step == .encrypt && edited==nil}
     var newest:LibrarySave {copies[0]}
 }
 /// The saves of a game that came here together. They go back together too.
@@ -39,6 +41,8 @@ struct GameVersion:Identifiable {
         case files
         /// Added from the Files app, already encrypted, to be sent as it is.
         case encrypted
+        /// Shared by somebody else.
+        case community
         /// Made here for another version of the game, or for another account.
         case region,account
     }
@@ -187,7 +191,7 @@ extension Model {
             } else {
                 let item=jobs[entry.id],session=item?.picked ?? entry.id
                 key="files/"+session.uuidString
-                group=Group(source:item?.cameEncrypted == true ? .encrypted : .files,date:item?.added ?? entry.downloaded)
+                group=Group(source:item?.community == true ? .community : item?.cameEncrypted == true ? .encrypted : .files,date:item?.added ?? entry.downloaded)
             }
             key=game+"/"+key
             if let known=groups[key] {group.date=max(known.date,group.date);group.entries=known.entries} else {order.append(key)}
@@ -218,7 +222,7 @@ extension Model {
     /// The save on the PS5 that this one is, or that it takes the place of.
     private func place(of entry:SaveEntry,_ originals:[UUID:PS5File],_ jobs:[UUID:WorkItem])->PS5File? {
         if let file=originals[entry.id] {return file}
-        let made=entry.result.flatMap{jobs[$0.id]}
+        let made=entry.result.flatMap{jobs[$0.id]} ?? jobs[entry.id]
         return made?.replaces.flatMap{originals[$0]} ?? made?.joins.flatMap{originals[$0]}
     }
     /// "Today, 4:12 pm" or "23 Dec 2026, 9:02 pm": when a group came here.
@@ -234,6 +238,7 @@ extension Model {
         switch version.source {
         case .console:return user && !UserDefaults.standard.bool(forKey:"privacyMode") ? version.user : nil
         case .files:return "From Files"
+        case .community:return "From Community"
         case .encrypted:return "From Files, encrypted"
         case .region:return "Region changed"
         case .account:return "For another account"
@@ -244,7 +249,9 @@ extension Model {
         let count=version.entries.count
         var parts=[origin(of:version,user:user)].compactMap{$0}
         parts.append((count==1 ? "1 save" : "\(count) saves"))
-        if version.edited>0 {parts.append("\(version.edited) edited")}
+        let new=version.entries.filter(\.new).count,edited=version.edited-new
+        if new>0 {parts.append("\(new) new")}
+        if edited>0 {parts.append("\(edited) edited")}
         if version.ready>0 {parts.append("\(version.ready) ready to upload")}
         return parts.joined(separator:", ")
     }
@@ -253,8 +260,10 @@ extension Model {
         let editable=copies.first{$0.kind == .decrypted}
         let base=original ?? copies[copies.count-1]
         let facts=journey(of:root,in:copies)
+        // The PS5 does not have a shared save, whether somebody edits it or not.
+        let changed=facts.edited ?? (original==nil && line[root]?.community == true ? facts.decrypted : nil)
         return SaveEntry(id:root,title:title(of:base),slot:base.slot,owner:base.owner,gameID:base.gameID,game:base.game,copies:copies,
-                         step:SaveNextStep.next(decrypted:facts.decrypted,edited:facts.edited,encrypted:facts.encrypted,uploaded:facts.uploaded),
+                         step:SaveNextStep.next(decrypted:facts.decrypted,edited:changed,encrypted:facts.encrypted,uploaded:facts.uploaded),
                          saved:original?.saved ?? base.date,downloaded:base.date,edited:facts.edited,
                          changes:editable.flatMap{library.changes[$0.id]?.count} ?? 0,bytes:base.bytes)
     }
@@ -292,7 +301,8 @@ extension Model {
         }
         guard !owners.isEmpty,owners.count==ids.count,Set(owners).count==1,let owner=owners.first,
               AccountID.belongsToSomebody(owner) else{return nil}
-        guard ids.allSatisfy({cameFromConsole($0)}) || accounts.accounts.contains(where:{$0.accountID.lowercased()==owner}) else{return nil}
+        guard ids.allSatisfy({cameFromConsole($0)}) || accounts.accounts.contains(where:{$0.accountID.lowercased()==owner})
+                || consoleUsers.contains(where:{$0.account?.lowercased()==owner}) else{return nil}
         return owner
     }
     /// Everything a game takes on this device: what came from the PS5, what was made from it, and the

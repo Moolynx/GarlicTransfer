@@ -2,7 +2,7 @@ import SwiftUI
 import GarlicCore
 
 enum PadPage: Hashable {
-    case games, swap, activity, settings
+    case games, community, activity, settings
     /// Two pages of the settings that other pages lead to.
     case console, storage
     case game(String)

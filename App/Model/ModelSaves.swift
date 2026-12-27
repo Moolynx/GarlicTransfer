@@ -139,7 +139,15 @@ extension Model {
                 try save.pack(to: plain)
                 try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
             }
-            return NewSave(item: WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game), file: zip)
+            var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game)
+            // A shared save keeps its place among the user's own ones.
+            if source.community == true, region == nil, source.owner?.lowercased() == item.account {
+                item.community = true
+                item.replaces = source.replaces
+                item.joins = source.joins
+                item.picked = source.picked
+            }
+            return NewSave(item: item, file: zip)
         }
     }
 
@@ -219,32 +227,74 @@ extension Model {
 
     // MARK: Shared saves
 
-    var canSwapSaves: Bool { signedIn }
+    /// The parts of a shared save as jobs. Each knows which of the user's own saves it takes the place of.
+    private func parts(of shared: SharedImport, _ operation: GarlicCore.Operation) async throws -> [NewSave] {
+        let account = shared.owner?.account, own = shared.owner?.own?.files ?? [], together = UUID(), date = Date()
+        let key = shared.moves ? await ownKey(shared.game) : nil
+        var saves: [NewSave] = []
+        for slot in shared.slots {
+            try Task.checkCancellation()
+            let zip = try staging().appendingPathComponent("save.zip"), edit = operation == .decrypt
+            try await aside(.userInitiated) { try SharedSaves.pack(slot, account: account, game: shared.game, key: key, whole: edit, to: zip) }
+            var item = WorkItem(operation, slot: slot.fileName, input: edit ? "result/save.zip" : zip.lastPathComponent, account: edit ? "" : account ?? "", game: shared.game, added: date)
+            item.picked = together
+            item.community = true
+            if let mine = own.first(where: { SharedSaves.key($0.name) == slot.id }) { item.replaces = mine.id } else { item.joins = own.first?.id }
+            if edit {
+                item.owner = account
+                item.state = .done
+                item.output = item.input
+                item.finished = date
+            }
+            saves.append(NewSave(item: item, file: zip))
+        }
+        return saves
+    }
+    /// The key of a save that the user's own version of the game made. Some games want it.
+    private func ownKey(_ game: String) async -> Data? {
+        let made = items.filter { $0.isDone && $0.operation == .decrypt && $0.community != true && gameID(of: $0.id) == game && cameFromConsole($0.id) }.compactMap { result(of: $0) }
+        guard let newest = made.last else { return nil }
+        guard let found = try? await aside(.userInitiated, { try RegionChange.sample(newest) }), found.game == game else { return nil }
+        return found.key
+    }
+    /// The name somebody gave the save, or what the game says about each part.
+    private func name(_ saves: [NewSave], from shared: SharedImport) {
+        for save in saves {
+            let about = shared.slots.first { $0.fileName == save.item.slot }?.about ?? ""
+            library.setLabel(saves.count == 1 ? shared.title : about, for: save.item.id)
+        }
+    }
 
-    /// Encrypts the chosen parts of a shared save for the user of this backup. Nothing
-    /// goes to the PS5 here: the results wait for the upload window.
-    func swap(_ slots: [SharedSlot], title: String, game: String, backup: SwapBackup) {
-        guard !busy, !lineLost, !slots.isEmpty, let account = backup.account else { return }
+    /// Encrypts a shared save for its new owner. Nothing goes to the PS5 here: the results
+    /// wait for the upload window.
+    func prepareShared(_ shared: SharedImport) {
+        guard !busy, !lineLost, !shared.slots.isEmpty, shared.owner != nil else { return }
         launch { [self] in
             guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
-            let together = UUID()
-            var saves: [NewSave] = []
-            workProgress.begin(.encrypt, subject: GameTitles.name(game), total: slots.count)
-            for slot in slots {
-                let zip = try staging().appendingPathComponent("save.zip")
-                try await aside { try SharedSaves.pack(slot, account: account, to: zip) }
-                var item = WorkItem(.encrypt, slot: slot.fileName, input: zip.lastPathComponent, account: account.lowercased())
-                item.picked = together
-                if let mine = backup.files.first(where: { SharedSaves.key($0.name) == slot.id }) { item.replaces = mine.id } else { item.joins = backup.files.first?.id }
-                saves.append(NewSave(item: item, file: zip))
-            }
+            workProgress.begin(.encrypt, subject: GameTitles.name(shared.game), total: shared.slots.count)
+            let saves = try await parts(of: shared, .encrypt)
             try add(saves)
-            for save in saves {
-                library.setLabel(title, for: save.item.id)
-                library.setGames([save.item.id: game])
-            }
-            log("Swap", "Prepared \(slots.count) parts of a shared save.")
+            name(saves, from: shared)
+            log("Community", "Prepared \(saves.count) parts of a shared save.")
             try await run(.encrypt)
+        }
+    }
+    /// Keeps a shared save here as a decrypted one, to be edited first.
+    func keepShared(_ shared: SharedImport, then: @escaping @MainActor () -> Void) {
+        guard !busy, !lineLost, !shared.slots.isEmpty else { return }
+        launch(local: true) { [self] in
+            status = "Getting the save ready"
+            let saves = try await parts(of: shared, .decrypt)
+            try add(saves)
+            name(saves, from: shared)
+            for save in saves { await shelve(save.item) }
+            try? FileManager.default.removeItem(at: stagingFolder)
+            status = saves.count == 1 ? "Added 1 save." : "Added \(saves.count) saves."
+            log("Community", "Kept \(saves.count) parts of a shared save.")
+            // The biggest one is where the progress is. Its files are shown first.
+            library.chosen[shared.game] = saves.first?.item.id
+            refreshLibrary()
+            then()
         }
     }
 

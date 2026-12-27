@@ -22,7 +22,7 @@ GarlicSaves decrypts and encrypts your saves. It is a separate service with its 
 - the saves you decrypt or encrypt, and the PSN account ID they are meant for
 - a few random numbers when you pair or connect, from which it makes the keys for that connection. Your pairing itself stays on the iPad.
 
-If you swap a save with the community library, the app also asks GarlicSaves for the shared saves of that game, and downloads the one you pick.
+In **Import from Community**, the app asks GarlicSaves which of your games have shared saves, and the same for games you search for. It sends only the number of each game, remembers the answer for a day, and downloads the save you pick.
 
 What GarlicSaves keeps, and for how long, is up to GarlicSaves. You can sign this iPad out on its website.
 

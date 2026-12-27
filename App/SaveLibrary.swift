@@ -299,7 +299,7 @@ extension Model {
         }
         for item in items where item.isDone {
             let origin = line.origin(of: item.id), root = family(of: item.id, jobs, originals)
-            // A swapped save has no original of its own, but it has a place.
+            // A shared save has no original of its own, but it has a place.
             let source = originals[origin] ?? item.replaces.flatMap { originals[$0] }
             let owner = root != origin ? nil : source ?? item.joins.flatMap { originals[$0] }
             let game = gameID(of: item.id, originals), account = item.operation == .decrypt ? item.owner : item.account

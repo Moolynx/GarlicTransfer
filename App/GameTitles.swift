@@ -11,6 +11,9 @@ enum GameTitles {
     /// The list inside the app, or a newer one from the internet.
     static var regions: RegionNames { RegionTable.shared.value }
 
+    /// Finds any game by its name. It is made with the first search.
+    static let finder = GameFinder(names: names, regions: regions)
+
     static func name(_ id: String) -> String { names[id] ?? covers[id]?.name ?? regions.entry(for: id)?.name ?? "Unknown Game" }
     /// Whether two IDs stand for the same game.
     static func compare(_ id: String, with other: String) -> RegionMatch { RegionMatch.compare(id, with: other, names: names, titles: covers) }

@@ -2,6 +2,26 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.7
+
+27 December 2026, based on GarlicTransfer 0.4.31
+
+### Import from Community
+
+- Takes the place of Swap a Save and is under **Get Saves** now. Your games are on the left, what others shared for one of them is on the right. In half a screen, the shared saves come after a tap.
+- The search finds any PS5 game by its name, also games you have no save of.
+- A shared save goes to your PS5 as a whole. Before that, the app says what it replaces and what stays. Your own settings stay.
+- A save from another region works, too: the app changes its region to yours on the way.
+- **Prepare for My PS5** goes straight on to the upload. **Import** keeps the save on your iPad, so you can edit it first.
+- You no longer need a copy of your own save. The app warns you when the only one is on your PS5.
+- Shared saves can have up to 2,000 files and 2 GB.
+- The app remembers for a day which games have shared saves.
+
+### Smaller changes
+
+- **Swap / Region** is called **Region / Re-sign**, because that is what is left in it.
+- In narrow windows, the date of an edited file is not cut off any more.
+
 ## 0.9.6
 
 27 December 2026, based on GarlicTransfer 0.4.31
