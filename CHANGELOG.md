@@ -2,6 +2,28 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 0.9.6
+
+27 December 2026, based on GarlicTransfer 0.4.31
+
+### Backups
+
+- A backup is of the whole game, like an upload. **Backup / Restore** is under **Manage** and lists every transfer with its backups. One save can still come back alone.
+- There is a backup before every upload and before every restore, or with **Back Up**. The last 10 of each game stay, and none is kept twice.
+- Backups are folders in the Files app that share their storage with the saves, so they take almost no space. Backups from earlier versions stay in the Files app, but are not listed any more.
+- **Delete Earlier Copies** keeps the copies that a backup needs, and says how much they take.
+
+### Selecting
+
+- On the page of a game, single files can be selected, too, to delete or export them. The circle in front of a save takes all of its files, and a tap on its name shows them.
+- Selected saves go to the PS5 with your edits. The others go along as they came from it.
+
+### Smaller changes
+
+- Decrypting a save from the Files app starts right away.
+- In narrow windows, **Changed** stands below the name of a file.
+- When your PS5 does not answer for five minutes, the app looks for it once a minute, to save the battery.
+
 ## 0.9.5
 
 27 December 2026, based on GarlicTransfer 0.4.31

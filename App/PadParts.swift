@@ -37,7 +37,8 @@ struct PadActions {
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
     let details:(SaveEntry)->Void
-    let backups:(SaveEntry)->Void
+    /// The backups of a game.
+    let backups:(String)->Void
     /// Ask before deleting.
     let ask:(DeleteQuestion)->Void
 }

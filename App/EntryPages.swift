@@ -50,13 +50,10 @@ struct RowSwipes {
         let question=question()
         left=[Choice(id:"Delete",kind:.delete) {actions.ask(question)}]
     }
-    /// A save, the same in both lists. A locked one has nothing to show in Files or to go back to.
+    /// A save, the same in both lists. A locked one has nothing to show in Files.
     init(_ entry:SaveEntry,model:Model,actions:PadActions) {
         self.init(delete:[entry],model.question(deleting:entry),model:model,actions:actions)
-        if let copy=entry.editable {
-            right.append(Choice(id:"Show in Files",kind:.first) {model.showInFiles([copy.id])})
-            left.append(Choice(id:"Backup / Restore",kind:.second) {actions.backups(entry)})
-        }
+        if let copy=entry.editable {right.append(Choice(id:"Show in Files",kind:.first) {model.showInFiles([copy.id])})}
         if !model.busy {right.append(Choice(id:"Export",kind:.second) {model.export(entry,entry.editable != nil ? .decrypted : entry.original != nil ? .original : .encrypted)})}
     }
     /// One file inside a decrypted save.

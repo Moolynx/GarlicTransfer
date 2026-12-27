@@ -11,7 +11,7 @@ public actor SaveShelves {
         case downloads = "Downloads"
         case decrypted = "Decrypted"
         case encrypted = "Encrypted"
-        /// Kept by SaveBackups.
+        /// Kept by GameBackups.
         case backups = "Backups"
     }
 
@@ -128,23 +128,71 @@ public actor SaveShelves {
         try put(id, SaveFolder.unpack(archive, to: fresh).url, on: .decrypted, in: folders, as: name)
     }
 
-    /// Undoes everything that was changed in a decrypted save, or brings back a backup of
-    /// it. The folder is only exchanged when the other one is complete.
-    /// - Parameter untouched: false for a backup, so that its edits are still seen as edits.
-    public func restore(_ id: UUID, from archive: URL, untouched: Bool = true) throws {
-        let folder = try folder(of: id), fresh = try stage(), old = try stage()
-        defer {
-            try? files.removeItem(at: fresh)
-            try? files.removeItem(at: old)
-        }
-        let save = try SaveFolder.unpack(archive, to: fresh)
+    /// Puts another folder in the place of a decrypted save. Only a complete one gets here.
+    private func exchange(_ folder: URL, with fresh: URL) throws {
+        let old = try stage()
+        defer { try? files.removeItem(at: old) }
         try files.moveItem(at: folder, to: old)
-        do { try files.moveItem(at: save.url, to: folder) } catch {
+        do { try files.moveItem(at: fresh, to: folder) } catch {
             try? files.moveItem(at: old, to: folder)
             throw error
         }
-        places[id]?.date = untouched ? Date() : .distantPast
+    }
+
+    /// Undoes everything that was changed in a decrypted save. Only the files that were edited
+    /// come out of the archive. The others go on sharing their room with the backups.
+    public func restore(_ id: UUID, from archive: URL) throws {
+        let folder = try folder(of: id), fresh = try stage(), staging = try stage(), filled = places[id]?.date
+        defer { for one in [fresh, staging] { try? files.removeItem(at: one) } }
+        do {
+            _ = try SaveFolder.parts(of: folder)
+            let changes = try SaveChanges.compare(archive: archive, folder: folder, extracted: filled)
+            guard !changes.isEmpty else { return }
+            try files.copyItem(at: folder, to: fresh)
+            for change in changes { try SaveFiles.restore(change.path, in: fresh, from: archive, staging: staging) }
+            guard try SaveChanges.compare(archive: archive, folder: fresh, extracted: nil).isEmpty, try SaveFolder.one(in: fresh).url == fresh else { throw GarlicError.told("Not the same") }
+            try exchange(folder, with: fresh)
+        } catch is CancellationError { throw CancellationError() } catch {
+            // Something in the folder is in the way, so all of it is made again.
+            try? files.removeItem(at: fresh)
+            try exchange(folder, with: SaveFolder.unpack(archive, to: fresh).url)
+        }
+        places[id]?.date = Date()
         try write()
+    }
+
+    /// Brings back the copy of a decrypted save that is in a backup, with its edits.
+    /// - Parameter sum: what the edits add up to. A backup that somebody changed is not used.
+    public func restore(_ id: UUID, copyOf backup: URL, sum: String, archive: URL) throws {
+        let folder = try folder(of: id), fresh = try stage()
+        defer { try? files.removeItem(at: fresh) }
+        _ = try SaveFolder.parts(of: backup)
+        try files.copyItem(at: backup, to: fresh)
+        let changes = try SaveChanges.compare(archive: archive, folder: fresh, extracted: nil)
+        guard try SaveChanges.sum(changes, in: fresh) == sum else { throw GarlicError.told("This backup was changed or damaged in the Files app, so nothing was restored.") }
+        try exchange(folder, with: fresh)
+        // The edits still have to show as edits, whatever the dates of the files are.
+        places[id]?.date = .distantPast
+        try write()
+        let now = Date()
+        guard (try? Self.markAsNewer(changes, in: folder, than: now, archive: archive)) == true else { return }
+        places[id]?.date = now
+        try write()
+    }
+
+    /// Gives the edited files of a folder a newer date than the note about it. Then the others
+    /// do not have to be read again each time somebody looks for edits.
+    /// - Returns: whether it worked.
+    private static func markAsNewer(_ changes: [SaveChange], in folder: URL, than date: Date, archive: URL) throws -> Bool {
+        Thread.sleep(forTimeInterval: 0.03)
+        let files = FileManager.default
+        for change in changes where change.kind != .removed {
+            let file = try SaveFiles.url(change.path, in: folder)
+            // The date the file has stays. That it was written down again is what counts as new.
+            guard let saved = try files.attributesOfItem(atPath: file.path)[.modificationDate] as? Date else { return false }
+            try files.setAttributes([.modificationDate: saved], ofItemAtPath: file.path)
+        }
+        return try SaveChanges.compare(archive: archive, folder: folder, extracted: date) == changes
     }
 
     // MARK: Taking away

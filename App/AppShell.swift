@@ -29,7 +29,7 @@ private enum AppWindow: Identifiable {
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
     case resignFiles, encryptedFiles(ImportQuestion)
-    case facts(SaveEntry), backups(SaveEntry)
+    case facts(SaveEntry), backups(String)
     case pickFiles, pickToResign(String)
     case replace(UUID, SaveFile)
 
@@ -44,7 +44,7 @@ private enum AppWindow: Identifiable {
         case .resignFiles: return "resign"
         case .encryptedFiles: return "encrypted"
         case .facts(let entry): return "facts" + entry.id.uuidString
-        case .backups(let entry): return "backups" + entry.id.uuidString
+        case .backups(let game): return "backups" + game
         case .pickFiles: return "pick"
         case .pickToResign: return "pick to resign"
         case .replace(let copy, let file): return copy.uuidString + file.path
@@ -290,8 +290,7 @@ private enum AppWindow: Identifiable {
                 model.add(question, .asTheyAre(target)) { ids in uploadReady = ids; uploadAfter = true }
             }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
-        case .backups(let entry):
-            if let copy = entry.editable { BackupsWindow(model: model, copy: copy.id, title: entry.title, fromConsole: entry.original != nil, look: look) { self.window = nil } }
+        case .backups(let game): BackupsWindow(model: model, library: library, game: game, look: look) { self.window = nil }
         case .pickFiles: picker { model.importPicked($0) }
         case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
         case .replace(let copy, let file): picker { if let url = $0.first { model.replaceFile(file.path, of: copy, with: url) } }

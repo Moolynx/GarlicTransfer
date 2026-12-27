@@ -1,96 +1,197 @@
 import SwiftUI
 import GarlicCore
 
-/// Making a backup of a save, and going back to one: to a backup, newest first, or to the
-/// save as it was before anybody edited it.
+/// Backups of a whole game: one card for everything that came here in one transfer, with the
+/// backups of it. The way back is a backup, one save of it, or everything as it came.
 struct BackupsWindow: View {
     @ObservedObject var model: Model
-    /// The decrypted save they belong to.
-    let copy: UUID
-    let title: String
-    /// Its first copy came from the PS5, not out of a file.
-    let fromConsole: Bool
+    @ObservedObject var library: SaveLibraryStore
+    let game: String
     let look: PadLook
     let close: () -> Void
-    private enum Question { case untouched, restore(SaveBackup), delete(SaveBackup) }
+    private enum Question {
+        case restore(GameBackup, GameVersion), one(GameBackup, GameBackup.Save, GameVersion), untouched(GameVersion), delete(GameBackup)
+    }
     @State private var asking: Question?
+    /// The backups that show what is in them. The newest one does from the start.
+    @State private var open: Set<UUID>?
+    /// Backed up since the window opened.
+    @State private var kept = Set<String>()
+    @State private var trouble: String?
     private var blocked: Bool { model.busy || model.shelving }
 
-    private func words(_ date: Date) -> String {
+    // MARK: Words
+
+    /// "Today" starts with a small letter in the middle of a sentence.
+    private func inside(_ date: Date) -> String {
         let text = model.moment(date), calendar = Calendar.current
-        // "Today" starts with a small letter in the middle of a sentence.
         return calendar.isDateInToday(date) || calendar.isDateInYesterday(date) ? text.prefix(1).lowercased() + text.dropFirst() : text
     }
-    private func row<Menu: View>(_ name: String, _ detail: String, restore: Bool, _ question: Question, @ViewBuilder _ menu: () -> Menu) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: name).font(.callout.weight(.medium)).lineLimit(1)
-                Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-            }
-            Spacer(minLength: 8)
-            PillButton(title: "Restore", look: look) { asking = question }.disabled(blocked || !restore)
-            menu().frame(width: 44)
-        }.frame(minHeight: 66).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
+    private func edited(_ version: GameVersion) -> Int { version.entries.filter { $0.edited != nil }.count }
+    private func edits(_ count: Int) -> String { count == 0 ? "no edits" : "\(count) edited" }
+    private func reason(_ backup: GameBackup) -> String {
+        switch backup.reason {
+        case .upload: return "Before an upload"
+        case .person: return "Made by you"
+        case .restore: return "Before a restore"
+        }
     }
+    private func fromPS5(_ version: GameVersion) -> Bool { version.source == .console }
+    /// How a save was before anybody edited it.
+    private func came(_ version: GameVersion, _ several: Bool) -> String {
+        let who = several ? "they" : "it"
+        return fromPS5(version) ? "\(who) came from your PS5" : "you added \(several ? "them" : "it")"
+    }
+    private func name(_ save: GameBackup.Save, _ version: GameVersion) -> String { version.entries.first { $0.id == save.id }?.title ?? save.name }
+
+    // MARK: Cards
+
+    private var line: some View { Rectangle().fill(look.line).frame(height: 1) }
+    private func texts(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title).font(.callout.weight(.medium)).lineLimit(1)
+            Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+    private func head(_ version: GameVersion) -> some View {
+        let count = version.entries.count, edited = edited(version), done = kept.contains(version.id)
+        return HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: model.moment(version.date)).font(.body.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                Text(verbatim: [model.origin(of: version, user: false), count == 1 ? "1 folder" : "\(count) folders", edits(edited)].compactMap { $0 }.joined(separator: ", "))
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            PillButton(title: done ? "Backed Up" : edited == 0 ? "Nothing to Back Up" : "Back Up", look: look, style: .filled) {
+                trouble = nil
+                model.backUpNow(version) { problem in
+                    trouble = problem
+                    if problem == nil { kept.insert(version.id) }
+                }
+            }.fixedSize().disabled(blocked || done || edited == 0)
+        }.padding(.trailing, 52).frame(minHeight: 64)
+    }
+    private func row(_ backup: GameBackup, _ version: GameVersion, _ unfolded: Set<UUID>) -> some View {
+        let shown = unfolded.contains(backup.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    var next = unfolded
+                    if next.remove(backup.id) == nil { next.insert(backup.id) }
+                    open = next
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14).accessibilityHidden(true)
+                        texts(model.moment(backup.date), reason(backup) + ", " + edits(backup.saves.count))
+                        Spacer(minLength: 0)
+                    }.foregroundStyle(Color.primary).frame(minHeight: 56).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityValue(Text(shown ? "Open" : "Closed"))
+                PillButton(title: "Restore", look: look) { asking = .restore(backup, version) }.fixedSize().disabled(blocked)
+                Menu {
+                    MenuLine("Show in Files", symbol: "folder") { model.show(backup) }
+                    MenuLine("Delete", symbol: "trash", role: .destructive) { asking = .delete(backup) }.disabled(blocked)
+                } label: { DotsLabel() }.accessibilityLabel(Text("More")).frame(width: 44)
+            }
+            if shown { inside(backup, version).padding(.leading, 26).padding(.bottom, 12) }
+        }.overlay(alignment: .top) { line }
+    }
+    @ViewBuilder private func inside(_ backup: GameBackup, _ version: GameVersion) -> some View {
+        let others = version.entries.filter { entry in !backup.saves.contains { $0.id == entry.id } }.count
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(backup.saves) { save in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: name(save, version)).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: save.files == 1 ? "Edited, 1 file" : "Edited, \(save.files) files").font(.footnote).foregroundStyle(look.accent)
+                    }
+                    Spacer(minLength: 0)
+                    if version.entries.count > 1, version.entries.contains(where: { $0.id == save.id }) {
+                        PillButton(title: "Only This One", look: look, style: .plain) { asking = .one(backup, save, version) }.fixedSize().disabled(blocked).padding(.trailing, 12)
+                    }
+                }.frame(minHeight: 48)
+            }
+            if others > 0 {
+                Text(verbatim: (others == 1 ? "The other folder is as " : "The other folders are as ") + came(version, others > 1) + " " + inside(version.date) + ".")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            }
+        }
+    }
+    private func card(_ version: GameVersion, _ unfolded: Set<UUID>) -> some View {
+        let backups = model.backups(of: version), edited = edited(version)
+        return VStack(alignment: .leading, spacing: 0) {
+            head(version)
+            ForEach(backups) { row($0, version, unfolded) }
+            // Without edits and backups it already is as it came.
+            if edited > 0 || !backups.isEmpty {
+                HStack(spacing: 8) {
+                    texts(fromPS5(version) ? "As It Came From Your PS5" : "As You Added It", "Without your edits").padding(.leading, 26)
+                    Spacer(minLength: 0)
+                    PillButton(title: "Restore", look: look) { asking = .untouched(version) }.fixedSize().disabled(blocked || edited == 0)
+                    Color.clear.frame(width: 44, height: 1)
+                }.frame(minHeight: 56).overlay(alignment: .top) { line }
+            }
+        }
+        .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 22).fill(look.soft.opacity(0.6)))
+        .accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: model.moment(version.date)))
+    }
+    private func newest(_ versions: [GameVersion]) -> Set<UUID> { Set(versions.lazy.compactMap { model.backups(of: $0).first?.id }.prefix(1)) }
+    private var versions: [GameVersion] { model.gameEntries().first { $0.id == game }?.versions ?? [] }
 
     // MARK: Questions
 
     private var question: String {
         switch asking {
-        case .untouched: return "Remove All Your Edits?"
+        case .one: return "Restore Only This Folder?"
+        case .untouched: return "Remove Your Edits?"
         case .delete: return "Delete This Backup?"
-        case .restore, nil: return "Restore This Backup?"
+        case .restore, nil: return "Restore the Whole Game?"
         }
     }
-    private func detail(_ question: Question, edited: Bool) -> String {
-        let after = (edited ? " The edits you have now get a backup first." : "") + " Nothing on your PS5 changes."
+    private func whole(_ version: GameVersion) -> String {
+        let count = version.entries.count
+        return (count == 1 ? "Your save folder from \(inside(version.date)) goes" : "All \(count) save folders from \(inside(version.date)) go") + " back to "
+    }
+    private func detail(_ question: Question) -> String {
+        func after(_ version: GameVersion) -> String { (edited(version) > 0 ? " What you have now gets a backup first." : "") + " Your PS5 only changes with the next upload." }
         switch question {
-        case .untouched: return (fromConsole ? "Your save goes back to how it came from your PS5." : "Your save goes back to how you added it.") + after
-        case .restore(let backup): return "Your save goes back to \(words(backup.date))." + after
-        case .delete(let backup): return "The backup from \(words(backup.date)) is gone for good. Your save stays as it is."
+        case .restore(let backup, let version): return whole(version) + "the backup from \(inside(backup.date))." + after(version)
+        case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other save folders stay as they are." + after(version)
+        case .untouched(let version): return whole(version) + "how \(came(version, version.entries.count > 1))." + after(version)
+        case .delete(let backup): return "The backup from \(inside(backup.date)) is gone for good. Your save folders stay as they are."
         }
     }
+    /// The window goes when the saves are back. If something went wrong, it says what.
+    private func over(_ problem: String?) { if let problem { trouble = problem } else { close() } }
     @ViewBuilder private func answers(_ question: Question) -> some View {
         switch question {
-        case .untouched: Button("Restore") { model.undoEdits(copy); close() }
-        case .restore(let backup): Button("Restore") { model.restoreBackup(backup, to: copy); close() }
-        case .delete(let backup): Button("Delete", role: .destructive) { model.deleteBackup(backup) }
+        case .restore(let backup, let version): Button("Restore") { trouble = nil; model.restore(backup, to: version, then: over) }
+        case .one(let backup, let save, let version): Button("Restore") { trouble = nil; model.restore(backup, to: version, only: save.id, then: over) }
+        case .untouched(let version): Button("Restore") { trouble = nil; model.restoreUntouched(version, then: over) }
+        case .delete(let backup): Button("Delete", role: .destructive) { model.delete([backup]) { trouble = $0 } }
         }
         Button("Cancel", role: .cancel) {}
     }
 
     var body: some View {
-        let backups = model.backups(of: copy), edited = model.library.edited[copy] != nil
+        let versions = versions, unfolded = open ?? newest(versions)
         VStack(spacing: 0) {
-            WindowTitle(title: "Backup / Restore", close: close) { EmptyView() }
+            WindowTitle(title: "Backup / Restore", close: close) { if model.busy { ProgressView().controlSize(.small).padding(.trailing, 10) } }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: title).font(.body.weight(.medium)).padding(.bottom, 6)
-                    Text("Pick what this save should go back to. The edits you have now get a backup first. The last \(SaveBackups.most) backups stay, in the Files app too.")
-                        .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
-                    ForEach(backups) { backup in
-                        row(model.moment(backup.date), model.size(backup.bytes), restore: true, .restore(backup)) {
-                            Menu {
-                                MenuLine("Show in Files", symbol: "folder") { model.show(backup) }
-                                MenuLine("Delete", symbol: "trash", role: .destructive) { asking = .delete(backup) }
-                            } label: { DotsLabel() }.accessibilityLabel(Text("More"))
-                        }
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: GameTitles.name(game)).font(.body.weight(.medium))
+                        Text("A backup is always the whole game, with your edits. Your PS5 only changes when you upload.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    if backups.isEmpty {
-                        Text("No backups yet").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
-                    }
-                }.padding(.horizontal, 26).padding(.top, 8)
+                    if let trouble { WindowNote(text: Text(verbatim: trouble), look: look) }
+                    LazyVStack(spacing: 16) { ForEach(versions) { card($0, unfolded) } }
+                    if versions.isEmpty { Text("The saves of this game are gone.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 160) }
+                }.padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 26)
             }
-            // Stays in view, however many backups there are.
-            row(fromConsole ? "As it came from your PS5" : "As you added it", edited ? "Without your edits" : "This is what you have now", restore: edited, .untouched) { Color.clear.frame(height: 1) }
-                .padding(.horizontal, 26)
-            VStack(spacing: 12) {
-                PillButton(title: "Back Up Now", look: look, style: .filled, height: 48, wide: true) { model.backUpNow(copy) }.disabled(blocked || !edited)
-                if !edited { Text("This save has no edits, so there is nothing to back up.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-            }.frame(maxWidth: .infinity).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
         .task { await model.lookForBackups() }
-        .alert(Text(verbatim: question), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { answers($0) } message: { Text(verbatim: detail($0, edited: edited)) }
+        .alert(Text(verbatim: question), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { answers($0) } message: { Text(verbatim: detail($0)) }
     }
 }

@@ -139,8 +139,6 @@ extension Model {
                 try save.pack(to: plain)
                 try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
             }
-            // The edits are still in their folder, so a missing backup is no reason to stop.
-            do { try await keepBackup(of: id, region == nil ? zip : plain) } catch is CancellationError { throw CancellationError() } catch { log("Backup", "No backup was made. " + error.localizedDescription) }
             return NewSave(item: WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game), file: zip)
         }
     }
@@ -330,15 +328,22 @@ extension Model {
     func deleteFile(_ path: String, of id: UUID) {
         change(id, "Deleting the file…", "File deleted.") { folder, _, _ in try FileManager.default.removeItem(at: SaveFiles.url(path, in: folder)) }
     }
-    /// Puts back the untouched copy of a decrypted save. The edits get a backup first.
-    func undoEdits(_ id: UUID) {
-        guard !busy, !shelving, let item = line[id], item.operation == .decrypt, let archive = result(of: item) else { return }
+    /// Several files, by decrypted copy, and then whole saves.
+    func deleteFiles(_ files: [UUID: Set<String>], and saves: Set<UUID>, _ lost: [GameBackup]) {
+        guard !busy, !shelving else { return }
         launch(local: true) { [self] in
-            status = "Restoring the untouched save…"
-            try await keepBackup(of: id)
-            try await shelves.restore(id, from: archive)
-            status = "Untouched save restored."
-            refreshLibrary()
+            status = "Deleting the files…"
+            defer { refreshLibrary() }
+            for (id, paths) in files {
+                let folder = try await shelves.folder(of: id)
+                try await aside(.userInitiated) { for path in paths { try FileManager.default.removeItem(at: SaveFiles.url(path, in: folder)) } }
+            }
+            status = "Files deleted."
+        }
+        guard !saves.isEmpty else { return }
+        Task {
+            while busy { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if problem == nil { await delete(saves, and: lost) }
         }
     }
 
@@ -402,6 +407,33 @@ extension Model {
         }
     }
 
+    /// Some files of decrypted saves in one ZIP, and whole saves with them.
+    /// - Parameter files: by decrypted copy. Nil takes all files of it.
+    func exportFiles(_ files: [(copy: UUID, paths: Set<String>?)], and originals: [UUID], name: String) {
+        guard !busy, !shelving, saveExport == nil else { return }
+        if originals.isEmpty, files.count == 1, let paths = files[0].paths, paths.count == 1 { return exportFile(paths.first!, of: files[0].copy) }
+        launch(local: true) { [self] in
+            exporting = true
+            status = "Making a ZIP of your files…"
+            defer { exporting = false }
+            await offer { [self] folder in
+                var parts: [(shelf: String, folder: URL, paths: Set<String>?)] = [], names = Set<String>()
+                func own(_ name: String) -> String {
+                    let plain = SafeName.make(name)
+                    var own = plain, number = 1
+                    while !names.insert(own.lowercased()).inserted { number += 1; own = "\(plain) \(number)" }
+                    return own
+                }
+                for (copy, paths) in files { parts.append((own(line[copy]?.slot ?? "Save") + "/", try await shelves.folder(of: copy), paths)) }
+                if parts.count == 1, originals.isEmpty { parts[0].shelf = "" }
+                let locked = downloads.filter { originals.contains($0.id) }.map { (own($0.name), url(of: $0)) }, zip = folder.appendingPathComponent(SaveExportFiles.name(name) + ".zip"), all = parts
+                try await aside(.userInitiated) { try SaveFiles.pack(all, and: locked, to: zip) }
+                return zip
+            }
+            status = "Ready"
+        }
+    }
+
     func finishExport(_ request: SaveExportRequest, done: Bool) {
         saveExport = nil
         try? FileManager.default.removeItem(at: request.folder)
@@ -418,7 +450,8 @@ extension Model {
     }
 
     /// Deletes saves with everything that was made from them. Nothing on the PS5 changes.
-    func delete(_ ids: Set<UUID>) async {
+    /// - Parameter lost: backups that are of no use without them.
+    func delete(_ ids: Set<UUID>, and lost: [GameBackup] = []) async {
         guard canManageSaves, !ids.isEmpty, ids.isSubset(of: deletable) else { return }
         busy = true
         defer { busy = false }
@@ -438,6 +471,7 @@ extension Model {
                 if (try? FileManager.default.contentsOfDirectory(atPath: batch.path)) == [PS5Transfers.Manifest.name] { try? FileManager.default.removeItem(at: batch) }
             }
             status = all.count == 1 ? "Deleted 1 save." : "Deleted \(all.count) saves."
+            if !lost.isEmpty { delete(lost) }
             measureStorage()
         } catch {
             status = "Not everything could be deleted: " + error.localizedDescription

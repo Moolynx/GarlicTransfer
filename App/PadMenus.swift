@@ -63,14 +63,14 @@ struct DeleteQuestionWindow:View {
     }
 }
 extension Model {
-    private func remove(_ ids:Set<UUID>) {Task {await delete(ids)}}
+    private func remove(_ ids:Set<UUID>,_ backups:[GameBackup]=[]) {Task {await delete(ids,and:backups)}}
     private var kept:String {"Nothing on your PS5 is touched."}
     func canDelete(_ entries:[SaveEntry])->Bool {
         let ids=deletable(entries)
         return canManageSaves && !ids.isEmpty && ids.isSubset(of:deletable)
     }
     func question(deleting entry:SaveEntry)->DeleteQuestion {
-        let made=Set(entry.copies.filter{$0.kind != .original}.map(\.id)),all=deletable([entry])
+        let made=Set(entry.copies.filter{$0.kind != .original}.map(\.id)),all=deletable([entry]),lost=backups(goingWith:[entry])
         // Something for another account or region was made from this one.
         let also=librarySaves().contains{$0.origin==entry.id && $0.root != entry.id}
         let message=also ? kept+" "+"What you made from it for another account or region goes too." : kept
@@ -79,22 +79,35 @@ extension Model {
             answers.append(.init(title:(entry.edited==nil ? "Delete the Decrypted Copy" : "Delete My Edits"),detail:"Keeps the untouched copy from your PS5",final:false) {[weak self] in self?.remove(made)})
         }
         answers.append(.init(title:(answers.isEmpty ? "Delete" : "Delete Everything"),
-                             detail:(entry.original==nil ? "There is no untouched copy of this save on this \(Here.device)" : "The untouched copy goes too, for good"),final:true) {[weak self] in self?.remove(all)})
+                             detail:(entry.original==nil ? "There is no untouched copy of this save on this \(Here.device)" : "The untouched copy goes too, for good")+words(lost),final:true) {[weak self] in self?.remove(all,lost)})
         return DeleteQuestion(title:"Delete \(entry.title)?",message:message,answers:answers)
     }
     func question(deleting version:GameVersion)->DeleteQuestion {
         question(deleting:version.entries,named:"the saves from \(when(version.date,inside:true))")
     }
-    func question(deleting entries:[SaveEntry],named name:String)->DeleteQuestion {
-        let ids=deletable(entries),count=entries.count
+    private func words(_ lost:[GameBackup])->String {lost.isEmpty ? "" : lost.count==1 ? ". 1 backup goes too." : ". \(lost.count) backups go too."}
+    /// - Parameter note: what stays although somebody might not expect it.
+    func question(deleting entries:[SaveEntry],named name:String,note:String="")->DeleteQuestion {
+        let ids=deletable(entries),count=entries.count,lost=backups(goingWith:entries)
         let bytes=size(entries.reduce(Int64(0)){$0+$1.bytes})
-        return DeleteQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+" "+kept,answers:[
-            .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies go too, for good",final:true) {[weak self] in self?.remove(ids)}])
+        return DeleteQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+note+" "+kept,answers:[
+            .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies go too, for good"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
     }
     func question(deleting file:SaveFile,of copy:UUID)->DeleteQuestion {
         let back=file.state != .added
         return DeleteQuestion(title:"Delete \(file.name)?",message:(back ? "The save may not load without it. Undo Changes brings it back." : "You added this file. It cannot be brought back."),answers:[
             .init(title:"Delete",detail:kept,final:true) {[weak self] in self?.deleteFile(file.path,of:copy)}])
+    }
+    /// Some files of decrypted saves, and whole saves with them.
+    func question(deleting files:[(copy:UUID,files:[SaveFile])],and entries:[SaveEntry])->DeleteQuestion {
+        let all=files.flatMap(\.files),count=all.count,added=all.filter{$0.state == .added}.count,lost=backups(goingWith:entries),ids=deletable(entries)
+        let what=count==1 ? "1 File" : "\(count) Files",saves=entries.count==1 ? "1 Save" : "\(entries.count) Saves",title=entries.isEmpty ? what : "\(saves) and \(what)"
+        var words=files.count==1 ? "The save may not load without \(count==1 ? "it" : "them")." : "The saves may not load without them."
+        if added<count {words+=" Undo Changes brings \(count-added==1 ? "it" : "them") back."}
+        if added>0 {words+=added==count ? " You added \(count==1 ? "it" : "them"), so nothing brings \(count==1 ? "it" : "them") back." : added==1 ? " The one you added cannot be brought back." : " The \(added) you added cannot be brought back."}
+        let paths=Dictionary(files.map{($0.copy,Set($0.files.map(\.path)))},uniquingKeysWith:{$0.union($1)})
+        return DeleteQuestion(title:"Delete \(title)?",message:words,answers:[
+            .init(title:"Delete \(title)",detail:entries.isEmpty ? kept : "The untouched copies of whole saves go too, for good"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
     }
     /// The job a save is waiting for, to pause it or take it out of the line.
     func waitingJob(of entry:SaveEntry)->WorkItem? {items.first{!$0.isDone && family(of:$0)==entry.id}}
@@ -165,7 +178,6 @@ struct SaveMenu:View {
                 if !beside {
                     if entry.copies.count==1,entry.editable==nil {MenuLine("Export",symbol:"square.and.arrow.up") {model.export(entry,entry.newest.kind)}.disabled(model.busy)}
                     else {Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{Label("Export",systemImage:"square.and.arrow.up")}.tint(.primary)}
-                    if entry.editable != nil {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(entry)}}
                 }
                 if let source=entry.result ?? entry.original {
                     MenuLine("Re-sign",symbol:"person") {actions.library.resign([source.id])}.disabled(model.busy)
@@ -203,15 +215,20 @@ struct FileMenu:View {
         }
     }
 }
-/// What can be done with all saves of a game at once. Earlier copies are left alone.
+/// What can be done with all saves of a game at once.
 struct GameMenu:View {
     @ObservedObject var model:Model
     let game:GameEntries
     let actions:PadActions
     /// Not where the button for it is right beside the menu.
     var upload=true
+    /// The copies that backups need, and their room.
+    private func stays(_ needed:[GameVersion])->String {
+        let size=model.size(model.room(of:needed))
+        return needed.count==1 ? "1 earlier copy stays, because your backups need it (\(size))." : "\(needed.count) earlier copies stay, because your backups need them (\(size))."
+    }
     var body:some View {
-        let count=game.entries.count,older=game.older,current=game.tops.count
+        let count=game.entries.count,older=model.earlierCopies(game),current=game.tops.count
         let locked=Set(game.tops.filter{$0.step == .decrypt}.compactMap(\.original).filter{$0.blocked==nil}.map(\.id))
         // The folders in the Files app, those of earlier copies too.
         let folders=Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id)),originals=Set(game.tops.compactMap{$0.original?.id})
@@ -220,14 +237,17 @@ struct GameMenu:View {
             if !locked.isEmpty {MenuLine("Decrypt All",locked.count==1 ? Text("1 save") : Text("\(locked.count) saves"),symbol:"lock.open") {model.decrypt(locked)}.disabled(!model.canDecrypt)}
         }
         Section {
+            if !folders.isEmpty {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(game.id)}}
             if !folders.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(folders)}}
             MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:game.name)}.disabled(originals.isEmpty)
         }
         Section {
-            if !older.isEmpty {
+            if !older.free.isEmpty {
                 MenuLine("Delete Earlier Copies",current==1 ? Text("Your current save stays") : Text("Your \(current) current saves stay"),symbol:"trash",role:.destructive) {
-                    actions.ask(model.question(deleting:older,named:"Earlier Copies"))
-                }.disabled(!model.canDelete(older))
+                    actions.ask(model.question(deleting:older.free,named:"Earlier Copies",note:older.needed.isEmpty ? "" : " "+stays(older.needed)))
+                }.disabled(!model.canDelete(older.free))
+            } else if !older.needed.isEmpty {
+                MenuLine("Delete Earlier Copies",Text(verbatim:"Your backups need them (\(model.size(model.room(of:older.needed))))"),symbol:"trash",role:.destructive) {}.disabled(true)
             }
             MenuLine("Delete Game",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:game.entries,named:game.name))}.disabled(!model.canDelete(game.entries))
         }

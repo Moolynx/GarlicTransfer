@@ -11,7 +11,7 @@ struct GamePage:View {
     let style:LibraryStyle
     let actions:PadActions
     @State private var picking=false
-    @State private var picked:Set<UUID>=[]
+    @State private var picks=GamePicks()
     /// The save whose files are shown.
     @State private var chosen:UUID?
     /// Without room for both, the files have the page for themselves.
@@ -50,7 +50,7 @@ struct GamePage:View {
     }
     private func choose(_ entry:SaveEntry) {
         chosen=entry.id;library.chosen[gameID]=entry.id
-        if !both,!picking {atFiles=true;searching=false}
+        if !both {atFiles=true;searching=false}
     }
     private func start(_ game:GameEntries?) {
         guard chosen==nil,let game else{return}
@@ -125,14 +125,14 @@ struct GamePage:View {
     @ViewBuilder private func buttons(_ game:GameEntries)->some View {
         let step = !game.waiting.isEmpty
         if picking {
-            let all=Set(game.entries.map(\.id)),full=picked.isSuperset(of:all)
+            let all=Set(game.entries.map(\.id)),full=picks.saves.isSuperset(of:all)
             HStack(spacing:10) {
-                PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain,height:46) {picked=full ? [] : all}.padding(.horizontal,6)
-                PillButton(title:"Done",look:look,height:46) {picking=false;picked=[]}
+                PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain,height:46) {picks=GamePicks();if !full {picks.turn(all)}}.padding(.horizontal,6)
+                PillButton(title:"Done",look:look,height:46) {picking=false;picks=GamePicks()}
             }
         } else {
             HStack(spacing:10) {
-                PillButton(title:"Select",look:look,style:.plain,height:46) {picking=true;picked=[]}.padding(.horizontal,6)
+                PillButton(title:"Select",look:look,style:.plain,height:46) {picking=true;picks=GamePicks()}.padding(.horizontal,6)
                 manage(game,upload:!step)
                 if step {PillButton(title:"Upload to PS5",look:look,style:.filled,height:46,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)}
             }
@@ -153,8 +153,16 @@ struct GamePage:View {
 
     // MARK: Saves
 
-    private func tick(_ ids:Set<UUID>,_ name:String)->some View {
-        SaveTickButton(state:SaveTicks.state(ids,ticked:picked,available:ids),name:name,look:look) {picked=SaveTicks.toggled(ids,ticked:picked,available:ids)}
+    private func tick(_ ids:Set<UUID>,_ name:String,height:CGFloat=44)->some View {
+        SaveTickButton(state:picks.state(ids),name:name,look:look,height:height) {picks.turn(ids)}
+    }
+    /// The ticked files that are still there, by save.
+    private func pickedFiles(_ game:GameEntries?)->[(entry:SaveEntry,files:[SaveFile])] {
+        (game?.entries ?? []).compactMap {entry in
+            guard let paths=picks.files[entry.id],let copy=entry.editable else{return nil}
+            let files=library.present(copy.id).filter{paths.contains($0.path)}
+            return files.isEmpty ? nil : (entry,files)
+        }
     }
     private func dayRow(_ day:Day,_ game:GameEntries)->some View {
         let version=day.version,name=model.moment(version.date),ids=Set(day.entries.map(\.id)),origin=model.origin(of:version,user:game.shared)
@@ -168,31 +176,30 @@ struct GamePage:View {
             Text(verbatim:model.size(version.bytes)).foregroundStyle(.secondary).monospacedDigit()
         }
         .font(.footnote).lineLimit(1).padding(.horizontal,12).padding(.top,6).frame(minHeight:40).contentShape(Rectangle())
-        .onTapGesture {if picking {picked=SaveTicks.toggled(ids,ticked:picked,available:ids)}}
+        .onTapGesture {if picking {picks.turn(ids)}}
         .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(.isHeader)
     }
     private func saveRow(_ entry:SaveEntry,_ work:EntryWork?,on:Bool,found:Int)->some View {
-        let wide = !both || savesWidth>=320
+        let wide = !both || savesWidth>=320,part=picks.files[entry.id]?.count ?? 0
         return HStack(spacing:11) {
-            if picking {tick([entry.id],entry.title)} else {LockMark(open:entry.editable != nil)}
+            if picking {tick([entry.id],entry.title,height:58)} else {LockMark(open:entry.editable != nil)}
             VStack(alignment:.leading,spacing:4) {
                 Text(verbatim:entry.title).font(.subheadline.weight(.medium)).truncationMode(.middle)
                 Group {
                     if looking {Text(verbatim:found==1 ? "1 file found" : "\(found) files found")}
+                    else if part>0,let copy=entry.editable {Text(verbatim:"\(part) of \(library.present(copy.id).count) files selected").foregroundStyle(look.accent)}
                     else {EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work,brief:true).foregroundStyle(entry.step == .encrypt && work==nil ? look.accent : Color.secondary)}
                 }.font(.footnote).foregroundStyle(.secondary)
                 if !wide,entry.isBackup {BackupTag(look:look)}
             }.lineLimit(1)
             Spacer(minLength:0)
             if wide,entry.isBackup {BackupTag(look:look)}
-            if !both,!picking {Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)}
+            if !both {Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)}
         }
         .padding(.horizontal,12).padding(.vertical,8).frame(minHeight:58)
         .background(RoundedRectangle(cornerRadius:14).fill(on && both ? look.soft : Color.clear)).contentShape(Rectangle())
-        .onTapGesture {
-            if picking {picked=SaveTicks.toggled([entry.id],ticked:picked,available:[entry.id])}
-            choose(entry)
-        }
+        // While selecting, only the circle ticks it.
+        .onTapGesture {choose(entry)}
         .onDrag {model.dragItem(entry.newest)}
         .contextMenu {if !picking {SaveMenu(model:model,entry:entry,work:work,actions:actions)}}
         .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(on && both ? [.isButton,.isSelected] : .isButton)
@@ -242,14 +249,14 @@ struct GamePage:View {
         .onChange(of:searching || looking,initial:true) {_,on in if on {for entry in game.entries {if let copy=entry.editable {model.listFiles(copy.id)}}}}
     }
     private func files(_ entry:SaveEntry,_ work:EntryWork?)->some View {
-        FilesPanel(model:model,library:library,entry:entry,work:work,search:search,low:searching && room.height<640,look:look,actions:actions) {searching=false}
+        FilesPanel(model:model,library:library,entry:entry,work:work,search:search,low:searching && room.height<640,look:look,actions:actions,picks:picking ? $picks : nil) {searching=false}
     }
     private func content(_ game:GameEntries)->some View {
         let alone = !both && atFiles
         return VStack(spacing:12) {
             // With the keyboard there is no room for everything.
             if !alone,!(searching && room.height<640) {header(game)}
-            SearchField(text:$search,focus:$searching,look:look,hint:alone ? "Search the files of this save" : "Search all files of this game",height:44).disabled(picking).opacity(picking ? 0.5 : 1)
+            SearchField(text:$search,focus:$searching,look:look,hint:alone ? "Search the files of this save" : "Search all files of this game",height:44)
             if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions,here:game.id)}
             panels(game)
         }.padding(.horizontal,padding).padding(.top,8).padding(.bottom,picking ? 12 : 16)
@@ -266,7 +273,7 @@ struct GamePage:View {
                     }.frame(maxHeight:.infinity)
                 }
             }
-            if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picked.contains($0.id)},games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow) {picking=false;picked=[]}}
+            if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picks.saves.contains($0.id)},files:pickedFiles(game),games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow) {picking=false;picks=GamePicks()}}
         }
         // The size of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)
@@ -274,7 +281,7 @@ struct GamePage:View {
         .onAppear {start(game);finished(model.finishedWork,game)}
         .task {await model.forgetRemovedFolders();model.refreshLibrary()}
         .background {Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true).allowsHitTesting(false)}
-        .onChange(of:model.busy) {_,busy in if busy {picked=[]}}
+        .onChange(of:model.busy) {_,busy in if busy {picks=GamePicks()}}
         .onChange(of:model.finishedWork) {_,work in finished(work,model.gameEntries().first{$0.id==gameID})}
     }
 }
@@ -297,6 +304,8 @@ private struct FilesPanel:View {
     let low:Bool
     let look:PadLook
     let actions:PadActions
+    /// What is ticked while somebody selects.
+    let picks:Binding<GamePicks>?
     /// Called before a file opens, so the keyboard does not come back afterwards.
     let leaving:()->Void
     @AppStorage("gamePageOrder") private var order=SaveOrder.saved
@@ -334,7 +343,6 @@ private struct FilesPanel:View {
             if work != nil {PillButton(title:"Show Progress",look:look,action:actions.showWork)}
             else {
                 Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{pill("Export")}.hoverEffect(.highlight)
-                if entry.editable != nil {PillButton(title:"Backup / Restore",look:look) {actions.backups(entry)}}
             }
             Menu {SaveMenu(model:model,entry:entry,work:work,actions:actions,beside:true)} label:{
                 DotsLabel().background(Circle().fill(look.soft))
@@ -362,8 +370,14 @@ private struct FilesPanel:View {
             }.lineLimit(1).fixedSize().foregroundStyle(order==value ? Color.primary : Color.secondary).frame(minHeight:38).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityHint(Text("Sorts the files")).accessibilityAddTraits(order==value ? .isSelected : [])
     }
-    private var titles:some View {
+    private func tick(_ state:SaveTicks.State,_ name:String,_ paths:[String],_ copy:UUID,height:CGFloat)->some View {
+        SaveTickButton(state:state,name:name,look:look,height:height) {turn(paths,copy)}
+    }
+    private func turn(_ paths:[String],_ copy:UUID) {picks?.wrappedValue.turn(paths,of:entry.id,all:library.present(copy).map(\.path))}
+    /// - Parameter shown: what the circle in front takes, all files or those that a search found.
+    private func titles(_ copy:UUID,_ shown:[String])->some View {
         HStack(spacing:12) {
+            if let picks {tick(picks.wrappedValue.state(shown,of:entry.id),"All Files",shown,copy,height:38)}
             title(.name)
             Spacer(minLength:0)
             title(.saved).frame(width:columns ? Self.dates : nil,alignment:.leading)
@@ -377,24 +391,36 @@ private struct FilesPanel:View {
     /// When a file was saved, or nothing when nobody knows.
     private func day(_ file:SaveFile)->String {file.date.map{model.moment($0)} ?? ""}
     private func fileRow(_ file:SaveFile,_ copy:UUID,_ all:[SaveFile])->some View {
-        let day=day(file)
+        let day=day(file),there=file.state != .removed,name=file.shown(among:all)
         return HStack(spacing:12) {
-            Image(systemName:"doc").font(.system(size:15)).foregroundStyle(.secondary).frame(width:18).accessibilityHidden(true)
+            if let picks {
+                if there {tick(picks.wrappedValue.state([file.path],of:entry.id),name,[file.path],copy,height:columns ? 46 : 54)} else {Color.clear.frame(width:32,height:1)}
+            }
+            if picks==nil || columns {Image(systemName:"doc").font(.system(size:15)).foregroundStyle(.secondary).frame(width:18).accessibilityHidden(true)}
             VStack(alignment:.leading,spacing:3) {
                 HStack(spacing:10) {
-                    Text(verbatim:file.shown(among:all)).foregroundStyle(file.state == .removed ? Color.secondary : Color.primary).lineLimit(1).truncationMode(.middle)
-                    FileState(file:file,look:look).lineLimit(1).layoutPriority(1)
+                    Text(verbatim:name).foregroundStyle(there ? Color.primary : Color.secondary).lineLimit(1).truncationMode(.middle)
+                    if columns {FileState(file:file,look:look).lineLimit(1).layoutPriority(1)}
                 }.font(.subheadline)
-                if !columns,!day.isEmpty {small(day).font(.footnote)}
+                // A long name needs the whole line.
+                if !columns,!day.isEmpty || file.state != .same {
+                    HStack(spacing:8) {
+                        FileState(file:file,look:look).lineLimit(1).layoutPriority(1)
+                        if !day.isEmpty {small(day)}
+                    }.font(.footnote)
+                }
             }
             Spacer(minLength:0)
             if columns {small(day).frame(width:Self.dates,alignment:.leading)}
             small(model.size(file.bytes)).frame(width:Self.sizes,alignment:.trailing)
         }
         .frame(minHeight:columns ? 46 : 54).contentShape(Rectangle())
-        .onTapGesture {if file.state != .removed {leaving();actions.edit(copy,file)}}
-        .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)
-        .contextMenu {FileMenu(model:model,file:file,copy:copy,actions:actions)}
+        .onTapGesture {
+            guard there else{return}
+            if picks != nil {turn([file.path],copy)} else {leaving();actions.edit(copy,file)}
+        }
+        .accessibilityElement(children:picks==nil ? .combine : .contain).accessibilityAddTraits(.isButton)
+        .contextMenu {if picks==nil {FileMenu(model:model,file:file,copy:copy,actions:actions)}}
     }
     private func systemRow(_ bytes:Int64)->some View {
         HStack(spacing:12) {
@@ -404,22 +430,30 @@ private struct FilesPanel:View {
             small(model.size(bytes))
         }.foregroundStyle(.secondary).opacity(0.75).frame(minHeight:46)
     }
+    private func footer(_ copy:UUID,_ count:Int)->String {
+        if let picks=picks?.wrappedValue {
+            let all=library.present(copy).count
+            if picks.saves.contains(entry.id) {return all==1 ? "The only file selected" : "All \(all) files selected"}
+            if let some=picks.files[entry.id]?.count {return "\(some) of \(all) files selected"}
+        }
+        return (looking ? (count==1 ? "1 file found" : "\(count) files found") : count==1 ? "1 file" : "\(count) files")+(picks==nil ? ". Tap one to edit it, hold it for more." : ". Tap the ones you want.")
+    }
     @ViewBuilder private func files(_ copy:UUID)->some View {
         if let all=library.files[copy] {
             let shown=order.sorted(library.found(search,in:copy),turned:turned),system=looking ? [] : all.filter(\.system),count=shown.count
             line
-            titles
+            titles(copy,shown.filter{$0.state != .removed}.map(\.path))
             List {
                 ForEach(shown,id:\.path) {file in
                     fileRow(file,copy,all).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
-                        .modifier(SwipedRow(swipes:RowSwipes(file,of:copy,model:model,actions:actions))).plainRow(20)
+                        .modifier(SwipedRow(swipes:picks==nil ? RowSwipes(file,of:copy,model:model,actions:actions) : nil)).plainRow(20)
                 }
                 if !system.isEmpty {systemRow(system.reduce(Int64(0)){$0+$1.bytes}).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}.plainRow(20)}
                 if shown.isEmpty,looking {Text("No file has that name.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,minHeight:80).plainRow(20)}
             }
             .modifier(PlainRows()).scrollDismissesKeyboard(.immediately).refreshable {await model.lookAgain()}
             if !low {line}
-            if !low {Text(verbatim:(looking ? (count==1 ? "1 file found" : "\(count) files found") : count==1 ? "1 file" : "\(count) files")+". Tap one to edit it, hold it for more.")
+            if !low {Text(verbatim:footer(copy,count))
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth:.infinity,minHeight:38,alignment:.leading).padding(.horizontal,20)}
         } else {
             Group {

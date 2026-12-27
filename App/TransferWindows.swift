@@ -90,6 +90,8 @@ struct SendChoice:Equatable {
     var versions:[String:String]=[:]
     /// By game, the saves that go as the PS5 made them, although they were edited here.
     var back:[String:Set<String>]=[:]
+    /// By game, the saves that were ticked. The edits of all others stay here.
+    var ticked:[String:Set<UUID>]=[:]
     /// The game of saves that do not say it themselves.
     var title:String?
     init() {}
@@ -143,6 +145,11 @@ extension Model {
                                 bytes:file.map{Int64(clamping:$0.size)} ?? entry.bytes)
         }
         return SendSet(game:game,version:version,parts:parts)
+    }
+    /// The places whose copy from the PS5 goes, because somebody ticked other saves than the edited ones there.
+    func left(_ game:GameEntries,_ version:GameVersion,_ ticked:Set<UUID>?)->Set<String>? {
+        guard let ticked,version.entries.contains(where:{ticked.contains($0.id)}) else{return nil}
+        return Set(sendSet(game,version,back:[]).parts.filter{$0.choice && !ticked.contains($0.entry.id)}.map(\.id))
     }
     /// The one group of a game these saves are in. Nil when they are not together.
     func version(with ids:Set<UUID>)->GameVersion? {

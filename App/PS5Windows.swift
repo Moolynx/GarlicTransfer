@@ -225,6 +225,7 @@ struct GetWindow: View {
         .onChange(of: model.downloadEntries.map(\.id), initial: true) { _, ids in entriesChanged(ids) }
         .onChange(of: model.getPhase, initial: true) { _, phase in if phase == .arrived { tickFirst() } }
         .modifier(WindowSize(wide: model.getPhase == .choosing))
+        .onAppear { model.lookNow() }
         .task { await model.refreshNumbers() }
     }
 

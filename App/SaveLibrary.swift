@@ -119,6 +119,8 @@ struct ImportQuestion:Identifiable {
         let own=(files[copy] ?? []).filter{!$0.system}
         return words.trimmingCharacters(in:.whitespaces).isEmpty ? own : own.filter{WordSearch.finds(words,in:[$0.name])}
     }
+    /// The files of a save that can be ticked. A deleted one only stands there to be put back.
+    func present(_ copy:UUID)->[SaveFile] {(files[copy] ?? []).filter{!$0.system && $0.state != .removed}}
     func label(_ root:UUID)->String? {stored.labels[root]}
     func gameName(_ root:UUID)->String? {stored.names[root]}
     func setLabel(_ text:String,for root:UUID) {
@@ -416,7 +418,7 @@ extension Model {
     }
     /// Older downloads of a game that can go. The newest copies of every save,
     /// and saves that were edited, named or queued, are never offered.
-    func olderDownloads(game:String,keep:Int)->(saves:Set<UUID>,bytes:Int64) {
+    func olderDownloads(game:String,keep:Int,but needed:Set<UUID>=[])->(saves:Set<UUID>,bytes:Int64) {
         let saves=librarySaves()
         let originals=saves.filter{$0.kind == .original && $0.gameID==game}
         let editedRoots=Set(saves.filter{library.edited[$0.id] != nil}.map(\.root))
@@ -424,7 +426,7 @@ extension Model {
         let queued=Set(items.filter{!$0.isDone}.compactMap(\.source))
         // A save for another account or region goes when the one it was made of goes.
         let sources=Set(saves.filter{$0.root != $0.origin}.map(\.origin))
-        let kept=editedRoots.union(sources).union(labelled).union(queued).union(Set(originals.map(\.id)).subtracting(deletable))
+        let kept=needed.union(editedRoots).union(sources).union(labelled).union(queued).union(Set(originals.map(\.id)).subtracting(deletable))
         let copies:[SaveCleanup.Copy]=originals.map {(save:LibrarySave)->SaveCleanup.Copy in
             SaveCleanup.Copy(id:save.id,slot:save.owner.lowercased()+"/"+save.slot.lowercased(),date:save.date)
         }
@@ -533,10 +535,12 @@ extension Model {
     /// The answer to an import question.
     func add(_ question:ImportQuestion,_ adding:Adding,then:@escaping @MainActor (Set<UUID>)->Void={_ in}) {
         Task {
-            addFiles(question.files,adding,then:then)
+            var added=false
+            addFiles(question.files,adding) {ids in added=true;then(ids)}
             // The import reads the copies while it runs.
-            while busy {try? await Task.sleep(nanoseconds:500_000_000)}
+            while busy {try? await Task.sleep(nanoseconds:100_000_000)}
             drop(question)
+            if added,startsAtOnce,case .decrypt=adding {start(.decrypt)}
         }
     }
     func drop(_ question:ImportQuestion) {try? FileManager.default.removeItem(at:question.folder)}

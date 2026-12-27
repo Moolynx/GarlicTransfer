@@ -76,6 +76,18 @@ public enum SaveFiles {
         // Takes the old file's place in one step, or leaves it as it was.
         guard rename(fresh.path,target.path)==0 else{throw GarlicError.told("The file could not be put in the save.")}
     }
+    /// One ZIP with some files of several saves.
+    /// - Parameters:
+    ///   - parts: where they stand in the ZIP, and which ones. Nil means all of them.
+    ///   - others: more files, by name.
+    public static func pack(_ parts:[(shelf:String,folder:URL,paths:Set<String>?)],and others:[(name:String,file:URL)],to zip:URL)throws {
+        var items:[ZipArchive.Item]=[]
+        for part in parts {
+            if let paths=part.paths {for path in paths.sorted() {items.append(.init(part.shelf+path,try url(path,in:part.folder)))}}
+            else {for one in try SaveFolder.parts(of:part.folder) {items.append(.init(part.shelf+one.path,one.file))}}
+        }
+        try ZipArchive.pack(items+others.map{.init($0.name,$0.file)},to:zip,smaller:true)
+    }
     /// Put back one untouched file from the archive the folder came from.
     public static func restore(_ path:String,in folder:URL,from archive:URL,staging:URL)throws {
         let target=try url(path,in:folder),fm=FileManager.default

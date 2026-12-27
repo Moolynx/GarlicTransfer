@@ -23,7 +23,7 @@ import GarlicCore
     var logFile: URL { home.appendingPathComponent("log.json") }
     /// What people see in the Files app.
     let shelves: SaveShelves
-    let backupShelf: SaveBackups
+    let backupShelf: GameBackups
     /// What people wrote about their saves, and what is in them.
     let library = SaveLibraryStore()
 
@@ -70,6 +70,8 @@ import GarlicCore
     var searchLoop: Task<Void, Never>?
     var nextSearch = Date.distantPast
     var lastWideSearch = Date.distantPast
+    /// When a PS5 answered last, or somebody asked for one.
+    var waitingSince = Date()
     /// How often the paired PS5 did not answer in a row.
     var missed = 0
     /// The PS5's games from the last time it was connected, by PS5.
@@ -130,7 +132,7 @@ import GarlicCore
     var lineLost = false
     var librarySavesCache: [LibrarySave]?
     /// Decrypted saves as they were before, newest first.
-    @Published var backups: [SaveBackup] = []
+    @Published var backups: [GameBackup] = []
     /// Files are on their way into the folders of the Files app.
     @Published var shelving = false
     @Published var saveExport: SaveExportRequest?
@@ -184,7 +186,7 @@ import GarlicCore
         home = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GarlicTransfer", isDirectory: true)
         let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
         shelves = SaveShelves(documents: documents, home: home)
-        backupShelf = SaveBackups(documents: documents, home: home)
+        backupShelf = GameBackups(documents: documents, home: home)
         let saved = SavedSignIn.load()
         signIn = saved
         garlic = GarlicSaves(signIn: saved)

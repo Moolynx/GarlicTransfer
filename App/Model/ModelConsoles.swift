@@ -85,7 +85,8 @@ extension Model {
     private func use(_ console: NearbyPS5?) {
         missed = 0
         selectedConsole = console
-        nextSearch = Date().addingTimeInterval(console == nil ? 5 : 15)
+        if console != nil { waitingSince = Date() }
+        nextSearch = Date().addingTimeInterval(searchPause)
         guard let console else { return }
         typedAddress = console.address
         UserDefaults.standard.set(console.address, forKey: LastPS5.address)
@@ -110,6 +111,18 @@ extension Model {
 
     // MARK: Looking
 
+    /// Until the next look. A PS5 that did not answer for five minutes is off, and asking the
+    /// whole network every few seconds would only use the battery.
+    private var searchPause: TimeInterval { selectedConsole != nil ? 15 : Date().timeIntervalSince(waitingSince) < 300 ? 5 : 60 }
+
+    /// Somebody wants to do something with the PS5, so the app does not wait for the next look.
+    func lookNow() {
+        guard switches.findPS5, selectedConsole == nil, canManageConsoles else { return }
+        waitingSince = Date()
+        lastWideSearch = .distantPast
+        search(.quiet)
+    }
+
     /// Looks for the PS5 every now and then while the app is open.
     func watchForPS5() {
         searchLoop?.cancel()
@@ -117,11 +130,12 @@ extension Model {
         learnGames()
         guard switches.findPS5 else { return }
         missed = 0
+        waitingSince = Date()
         nextSearch = selectedConsole == nil ? .distantPast : Date().addingTimeInterval(15)
         searchLoop = Task { [weak self] in
             while !Task.isCancelled {
                 // On its Data Transfer screen a PS5 may not answer, and there it is while somebody uploads.
-                if let self, canManageConsoles, !wantsPorch, Date() >= nextSearch {
+                if let self, canManageConsoles, !wantsPorch || selectedConsole == nil, Date() >= nextSearch {
                     if let selectedConsole, selectedConsole.isPaired { await knock(selectedConsole) } else { search(.quiet) }
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -147,14 +161,14 @@ extension Model {
         guard canManageConsoles else { return }
         let typed = typedAddress.trimmingCharacters(in: .whitespacesAndNewlines), last = UserDefaults.standard.string(forKey: LastPS5.address), host = lastHost
         searching = true
-        if how != .quiet { selectedConsole = nil }
+        if how != .quiet { selectedConsole = nil; waitingSince = Date() }
         if how == .everywhere { located = [] }
         searchWords = "Looking for your PS5…"
         searchTask = Task {
             defer {
                 searching = false
                 searchTask = nil
-                nextSearch = Date().addingTimeInterval(selectedConsole == nil ? 5 : 15)
+                nextSearch = Date().addingTimeInterval(searchPause)
             }
             do {
                 var found: [NearbyPS5] = [], wide = false

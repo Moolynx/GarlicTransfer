@@ -26,8 +26,10 @@ struct StoragePage:View {
     }
     private var old:Old {
         var result=Old()
+        // A backup only holds the edited saves, so it needs the copy with all the others.
+        let needed=model.backups.isEmpty ? [] : Set(model.gameEntries().flatMap(\.versions).filter{!model.backups(of:$0).isEmpty}.flatMap(\.entries).map(\.id))
         for game in Set(model.librarySaves().filter{$0.kind == .original}.map(\.gameID)) {
-            let found=model.olderDownloads(game:game,keep:1)
+            let found=model.olderDownloads(game:game,keep:1,but:needed)
             result.saves.formUnion(found.saves);result.bytes+=found.bytes
         }
         return result
@@ -170,7 +172,7 @@ struct StoragePage:View {
                 if !model.backups.isEmpty {
                     HStack {
                         Text("Backups").font(.callout.weight(.semibold))
-                        Text("In the Files app, the last \(SaveBackups.most) of each save").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Text("In the Files app, the last \(GameBackups.most) of each game").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength:12)
                         Text(verbatim:model.size(model.backups.reduce(Int64(0)){$0+$1.bytes})).font(.subheadline).monospacedDigit()
                     }.frame(minHeight:58).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
@@ -213,7 +215,7 @@ private struct OldCopiesWindow:View {
             WindowTitle(title:"Earlier Copies",close:close) {EmptyView()}
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
-                    Text("Older downloads of saves you have a newer copy of. You never edited or renamed them.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom,14)
+                    Text("Older downloads of saves you have a newer copy of. You never edited or renamed them, and no backup needs them.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom,14)
                     ForEach(saves) {save in
                         HStack(spacing:10) {
                             SaveTickButton(state:chosen.contains(save.id) ? .on : .off,name:model.title(of:save),look:look) {if chosen.contains(save.id) {chosen.remove(save.id)} else {chosen.insert(save.id)}}

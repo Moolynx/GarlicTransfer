@@ -158,7 +158,7 @@ import GarlicCore
 
     private func choice(_ version: GameVersion, _ game: GameEntries, on: Bool) -> some View {
         Button {
-            if !on { choice.versions[game.id] = version.id; choice.back[game.id] = nil }
+            if !on { choice.versions[game.id] = version.id; choice.back[game.id] = model.left(game, version, choice.ticked[game.id]) }
             changing = nil
         } label: {
             HStack(spacing: 14) {
@@ -558,7 +558,7 @@ import GarlicCore
         .task { await model.refreshNumbers() }
         .task(id: accountKey(plans)) { await checkAccount(accountKey(plans)) }
         .task(id: model.busy) { await afterEncrypting() }
-        .onAppear { model.wantsPorch = true }
+        .onAppear { model.lookNow(); model.wantsPorch = true }
         .onChange(of: model.selectedConsole?.host) { _, _ in model.tendPorch() }
         .onDisappear {
             let goesOn = preparing && model.busy

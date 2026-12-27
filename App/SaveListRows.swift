@@ -29,9 +29,11 @@ struct SaveTickButton:View {
     let state:SaveTicks.State
     let name:String
     let look:PadLook
+    /// As high as its row, where a tap beside the circle does something else.
+    var height:CGFloat=44
     let action:()->Void
     var body:some View {
-        Button(action:action) {TickMark(state:state,look:look,size:22).frame(width:32,height:28).contentShape(Rectangle().inset(by:-8))}
+        Button(action:action) {TickMark(state:state,look:look,size:22).frame(width:32,height:28).contentShape(Rectangle().size(width:48,height:height).offset(x:-8,y:(28-height)/2))}
             .buttonStyle(.borderless).disabled(state == .unavailable)
             .accessibilityLabel(Text(verbatim:name)).accessibilityValue(Text(TickMark.words(state)))
     }

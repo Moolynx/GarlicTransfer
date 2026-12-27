@@ -516,6 +516,8 @@ struct TransferBarText {
     private func packUpload(_ sets: [SendSet]) async throws -> UploadPackage {
         let service = Task { try await checkGarlicSaves { message in self.tell("[GarlicSaves] " + message) } }
         defer { service.cancel() }
+        // The edits are still in their folders, so a missing backup is no reason to stop.
+        for set in sets { do { try await keepBackup(set.version, .upload) } catch is CancellationError { throw CancellationError() } catch { log("Backup", "No backup was made. " + error.localizedDescription) } }
         let package = try await prepareUpload(sets)
         uploadFolder = package.folder
         try Task.checkCancellation()

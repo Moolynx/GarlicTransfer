@@ -1,7 +1,7 @@
 import Foundation
 import GarlicCore
 
-/// Backups of edited saves, and saves that do not have to go to GarlicSaves twice.
+/// Backups of whole games, and saves that do not have to go to GarlicSaves twice.
 extension Model {
     // MARK: Backups
 
@@ -10,76 +10,136 @@ extension Model {
         if found != backups { backups = found }
     }
 
-    private func subject(of item: WorkItem) -> SaveBackup.Subject {
-        SaveBackup.Subject(game: gameID(of: item.id) ?? item.game ?? "", slot: item.slot, owner: item.owner)
+    /// The backups of what came here in one transfer, newest first.
+    func backups(of version: GameVersion) -> [GameBackup] {
+        let ids = Set(version.entries.map(\.id))
+        return backups.filter { $0.saves.contains { ids.contains($0.id) } }
     }
-    /// The backups of a decrypted save, also those from before it came from the PS5 again.
-    func backups(of copy: UUID) -> [SaveBackup] {
-        guard let item = line[copy] else { return [] }
-        let wanted = subject(of: item)
-        return backups.filter { $0.subject == wanted }
+    /// Backups that nobody can go back to when these saves are gone.
+    func backups(goingWith entries: [SaveEntry]) -> [GameBackup] {
+        guard !backups.isEmpty else { return [] }
+        let gone = Set(entries.map(\.id)), here = Set(downloads.map(\.id)).union(items.map(\.id)).subtracting(gone)
+        return backups.filter { backup in backup.saves.contains { gone.contains($0.id) } && !backup.saves.contains { here.contains($0.id) } }
     }
 
-    /// Keeps a packed save, when it was edited and the last backup is a different one.
-    /// - Parameter archive: made already, or nil to pack the save now.
+    /// Keeps the edits of a game. Everything else is in the copy from the PS5 anyway.
+    /// - Parameter spared: a backup that is just being used, however old it is.
     @discardableResult
-    func keepBackup(of copy: UUID, _ archive: URL? = nil) async throws -> SaveBackup? {
-        guard let item = line[copy], let untouched = result(of: item) else { return nil }
-        let folder = try await shelves.folder(of: copy), date = await shelves.date(of: copy), staging = try staging()
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let file = try await aside(.userInitiated) { () -> URL? in
-            // Without edits the untouched copy is the backup.
-            guard try !SaveChanges.compare(archive: untouched, folder: folder, extracted: date).isEmpty else { return nil }
-            if let archive { return archive }
-            let zip = staging.appendingPathComponent("save.zip")
-            try SaveFolder.one(in: folder).pack(to: zip)
-            return zip
+    func keepBackup(_ version: GameVersion, _ reason: GameBackup.Reason, sparing spared: UUID? = nil) async throws -> GameBackups.Outcome {
+        var sources: [GameBackups.Source] = []
+        for entry in version.entries {
+            // Without a folder there are no edits.
+            guard let copy = entry.editable, let archive = line[copy.id].flatMap({ result(of: $0) }), let folder = try? await shelves.folder(of: copy.id) else { continue }
+            sources.append(.init(id: entry.id, name: entry.title, slot: entry.slot, archive: archive, folder: folder, filled: await shelves.date(of: copy.id)))
         }
-        guard let file else { return nil }
-        let subject = subject(of: item), game = GameID.isPS5(subject.game) ? GameTitles.name(subject.game) : "Added Saves"
-        let backup = try await backupShelf.keep(file, of: subject, title: game, name: item.slot)
-        if backup != nil {
-            log("Backup", "Kept a backup of \(item.slot).")
+        // Saves of different games can come out of one file.
+        let known = GameID.isPS5(version.game)
+        let outcome = try await backupShelf.keep(sources, game: known ? version.game : version.id, title: known ? GameTitles.name(version.game) : "Added Saves", reason: reason, sparing: spared)
+        if case .made(let backup) = outcome {
+            log("Backup", "Kept a backup with \(backup.saves.count == 1 ? "1 edited save" : "\(backup.saves.count) edited saves").")
             await lookForBackups()
         }
-        return backup
+        return outcome
     }
 
-    func backUpNow(_ copy: UUID) {
+    /// - Parameter then: gets what went wrong, or nil.
+    func backUpNow(_ version: GameVersion, then: @escaping @MainActor (String?) -> Void) {
         guard !busy, !shelving else { return }
         launch(local: true) { [self] in
             status = "Making a backup…"
-            let made = try await keepBackup(of: copy)
-            status = made == nil ? "This backup is there already." : "Backup made."
+            do {
+                switch try await keepBackup(version, .person) {
+                case .made: status = "Backup made."
+                case .known: status = "This backup is there already."
+                case .nothingEdited: status = "Nothing was edited."
+                }
+                then(nil)
+            } catch {
+                status = "No backup was made."
+                then(error.localizedDescription)
+            }
         }
     }
 
-    /// Brings a backup back into the folder of a save. What was there gets a backup of its own first.
-    func restoreBackup(_ backup: SaveBackup, to copy: UUID) {
-        guard !busy, !shelving, line[copy] != nil else { return }
+    /// Brings back a backup, or only one save of it. What is there now gets a backup of its own first.
+    /// - Parameter then: gets what went wrong, or nil.
+    func restore(_ backup: GameBackup, to version: GameVersion, only save: UUID? = nil, then: @escaping @MainActor (String?) -> Void) {
+        guard !busy, !shelving else { return }
+        restoring(then) { [self] in
+            var ready: [(copy: UUID, archive: URL, folder: URL, sum: String)] = []
+            for one in backup.saves where save == nil || save == one.id {
+                guard let entry = version.entries.first(where: { $0.id == one.id }) else { continue }
+                guard let copy = entry.editable, let archive = line[copy.id].flatMap({ result(of: $0) }) else { throw GarlicError.told("“\(entry.title)” is not decrypted any more. Decrypt it, then restore it again.") }
+                _ = try await shelves.folder(of: copy.id)
+                let place = try await backupShelf.copy(of: one.id, in: backup.id)
+                ready.append((copy.id, archive, place.folder, place.sum))
+            }
+            guard !ready.isEmpty else { throw GarlicError.told("The saves of this backup are not on this \(Here.device) any more.") }
+            try await keepBackup(version, .restore, sparing: backup.id)
+            for one in ready { try await shelves.restore(one.copy, copyOf: one.folder, sum: one.sum, archive: one.archive) }
+            if save == nil { try await removeEdits(version, but: Set(ready.map(\.copy))) }
+        }
+    }
+
+    /// Puts all saves back to how they came. The edits get a backup first.
+    func restoreUntouched(_ version: GameVersion, then: @escaping @MainActor (String?) -> Void) {
+        guard !busy, !shelving else { return }
+        restoring(then) { [self] in
+            try await keepBackup(version, .restore)
+            try await removeEdits(version)
+        }
+    }
+    private func restoring(_ then: @escaping @MainActor (String?) -> Void, _ work: @escaping @MainActor () async throws -> Void) {
         launch(local: true) { [self] in
-            status = "Bringing the backup back…"
-            let file = try await backupShelf.file(of: backup.id)
-            try await keepBackup(of: copy)
-            try await shelves.restore(copy, from: file, untouched: false)
-            status = "The backup is back."
-            refreshLibrary()
+            defer { refreshLibrary() }
+            status = "Restoring…"
+            do {
+                try await work()
+                status = "Restored."
+                then(nil)
+            } catch {
+                status = "Not everything was restored."
+                then(error is CancellationError ? "This was stopped." : error.localizedDescription)
+            }
+        }
+    }
+    private func removeEdits(_ version: GameVersion, but others: Set<UUID> = []) async throws {
+        for entry in version.entries {
+            guard let copy = entry.editable, !others.contains(copy.id), let archive = line[copy.id].flatMap({ result(of: $0) }), await !shelves.isGone(copy.id) else { continue }
+            try await shelves.restore(copy.id, from: archive)
         }
     }
 
-    func show(_ backup: SaveBackup) {
+    func show(_ backup: GameBackup) {
         Task {
-            guard let folder = await backupShelf.place(of: backup.id)?.deletingLastPathComponent() else { return }
+            guard let folder = await backupShelf.place(of: backup.id) else { return }
             if await openInFiles(folder) { return }
             fileNotice = FileNotice(title: "Open the Files app", message: "Backups are in On My \(Here.device), GarlicTransfer, Backups.")
         }
     }
 
-    func deleteBackup(_ backup: SaveBackup) {
+    /// - Parameter then: gets what went wrong, or nil.
+    func delete(_ gone: [GameBackup], then: @escaping @MainActor (String?) -> Void = { _ in }) {
         Task {
-            do { try await backupShelf.delete(backup.id) } catch { fileNotice = FileNotice(title: "The backup is still there", message: error.localizedDescription) }
+            var trouble: String?
+            for backup in gone { do { try await backupShelf.delete(backup.id) } catch { trouble = error.localizedDescription } }
             await lookForBackups()
+            then(trouble)
         }
+    }
+
+    // MARK: Earlier copies
+
+    /// Copies from the PS5 that are not the newest any more. A backup only holds the edited
+    /// saves, so the copy with all the others has to stay as long as there is one.
+    func earlierCopies(_ game: GameEntries) -> (free: [SaveEntry], needed: [GameVersion]) {
+        let needed = game.earlier.filter { !backups(of: $0).isEmpty }, ids = Set(needed.map(\.id))
+        return (game.earlier.filter { !ids.contains($0.id) }.flatMap(\.entries), needed)
+    }
+    /// What these versions take on the storage, with everything that was made from them.
+    func room(of versions: [GameVersion]) -> Int64 {
+        let ids = Set(versions.flatMap(\.entries).flatMap(\.copies).map(\.id))
+        return library.parts.reduce(Int64(0)) { $0 + (ids.contains($1.id) ? $1.bytes : 0) }
     }
 
     // MARK: The same save again
