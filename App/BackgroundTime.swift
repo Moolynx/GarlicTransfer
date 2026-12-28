@@ -125,7 +125,7 @@ import BackgroundTasks
         } catch {
             asked = nil
             hurry = true
-            note?("\(Here.system) gives no extra time in the background right now: \(error.localizedDescription)")
+            note?("\(Here.system) gives no extra time in the background: \(error.localizedDescription)")
         }
     }
 

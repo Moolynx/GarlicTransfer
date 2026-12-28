@@ -14,7 +14,7 @@ struct ProblemCard:View {
         if let problem=model.problem {
             VStack(alignment:.leading,spacing:8) {
                 HStack(alignment:.top,spacing:10) {
-                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                    Image(systemName:"exclamationmark.triangle").foregroundStyle(Tone.orange).accessibilityHidden(true)
                     VStack(alignment:.leading,spacing:3) {
                         Text(verbatim:problem.title).font(.subheadline.weight(.semibold))
                         Text(model.shown(problem.advice, privacy: privacyMode && detailed(problem))).font(.subheadline).foregroundStyle(.secondary)

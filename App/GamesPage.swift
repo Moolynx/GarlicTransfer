@@ -67,13 +67,13 @@ struct GamesPage:View {
         Button {show(list:list)} label:{
             Image(systemName:symbol).font(.system(size:15,weight:.medium)).foregroundStyle(asList==list ? Color.primary : Color.secondary)
                 .frame(width:44,height:36)
-                .background {if asList==list {RoundedRectangle(cornerRadius:10).fill(look.soft)}}
+                .background {if asList==list {Capsule().fill(look.soft)}}
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text(name)).accessibilityAddTraits(asList==list ? .isSelected : [])
     }
     private var toggle:some View {
         HStack(spacing:0) {half("Covers","square.grid.2x2",false);half("List","list.bullet",true)}
-            .padding(3).background(RoundedRectangle(cornerRadius:13).fill(look.raised)).fixedSize()
+            .padding(3).background(Capsule().fill(look.raised)).fixedSize()
     }
     private func resize(_ next:PosterSize?) {if let next {withAnimation(.snappy) {size=next}}}
     private func choose(_ value:GameSort) {
@@ -229,8 +229,8 @@ struct GamesPage:View {
 
     // MARK: Page
     private var dropHint:some View {
-        RoundedRectangle(cornerRadius:22).strokeBorder(look.accent.opacity(0.7),lineWidth:2)
-            .background(look.accent.opacity(0.05),in:RoundedRectangle(cornerRadius:22))
+        RoundedRectangle(cornerRadius:Corner.card).strokeBorder(look.accent.opacity(0.7),lineWidth:2)
+            .background(look.accent.opacity(0.05),in:RoundedRectangle(cornerRadius:Corner.card))
             .overlay {
                 Label("Drop saves to add them",systemImage:"tray.and.arrow.down").font(.body.weight(.medium))
                     .padding(16).background(.regularMaterial,in:Capsule())
@@ -295,7 +295,7 @@ private struct GameTile:View {
     let tap:()->Void
     @ObservedObject private var regions=GameRegions.shared
     private var headline:String {
-        if working {return "Working on it"}
+        if working {return "Working"}
         return gameHeadline(game,model:model)
     }
     private var waiting:Bool {working || !game.waiting.isEmpty}
@@ -347,7 +347,7 @@ private struct GameTile:View {
     let tops=game.tops,edited=tops.filter{$0.step == .encrypt}.count,ready=tops.filter{$0.step == .upload}.count,total=tops.count
     if edited>0 {return "\(edited) edited"}
     if ready>0 {return "\(ready) ready to upload"}
-    if tops.allSatisfy({$0.step == .done}) {return "Sent to your PS5"}
+    if tops.allSatisfy({$0.step == .done}) {return "Uploaded to PS5"}
     return total==1 ? "1 save" : "\(total) saves"
 }
 /// How many saves are open for editing and how many are still locked.
@@ -380,7 +380,7 @@ private struct StartPage:View {
         RoomStack(narrow:narrow,below:14,beside:14) {
             HStack(spacing:18) {
                 Group {
-                    if done {Image(systemName:"checkmark").font(.system(size:15,weight:.semibold)).foregroundStyle(Color.green)}
+                    if done {Image(systemName:"checkmark").font(.system(size:15,weight:.semibold)).foregroundStyle(Tone.green)}
                     else {Text(number,format:.number).font(.callout.weight(.medium)).foregroundStyle(.secondary)}
                 }.frame(width:38,height:38).background(Circle().fill(look.soft))
                 VStack(alignment:.leading,spacing:3) {
@@ -390,7 +390,7 @@ private struct StartPage:View {
                 Spacer(minLength:0)
             }
             if !done {PillButton(title:button,look:look,style:next ? .filled : .plain,wide:narrow && next,action:action).layoutPriority(1).disabled(!enabled)}
-        }.padding(20).background(RoundedRectangle(cornerRadius:18).fill(look.raised))
+        }.padding(20).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
     }
     var body:some View {
         ScrollView {
@@ -398,7 +398,7 @@ private struct StartPage:View {
                 PadNotices(model:model,look:look,style:style,actions:actions)
                 step(1,"Pair Your PS5","So saves can move between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
                 step(2,"Sign in to GarlicSaves","GarlicSaves decrypts and encrypts your saves.",done:model.signedIn,next:model.isPaired && !model.signedIn,"Sign In",actions.signIn)
-                step(3,"Get Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Get Saves",enabled:model.canDownload,actions.library.download)
+                step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.canDownload,actions.library.download)
                 Text("Already have save files? Drop them anywhere on this page.").font(.subheadline).foregroundStyle(.secondary).padding(.top,6)
             }.frame(maxWidth:760).padding(narrow ? 20 : 40).frame(maxWidth:.infinity)
         }

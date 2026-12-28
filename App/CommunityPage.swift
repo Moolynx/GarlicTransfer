@@ -30,6 +30,8 @@ struct SharedImport {
     let owner:SharedOwner?
     /// It was shared for another version of the game.
     let moves:Bool
+    /// What the parts are in, to be deleted once they were taken in.
+    let place:URL
 }
 extension Model {
     /// The games the PS5 had when it was last connected, and those in the app.
@@ -92,21 +94,25 @@ extension Model {
     @Published private(set) var saves:[CommunitySave]=[]
     @Published private(set) var loading=false
     @Published private(set) var problem:String?
-    @Published private(set) var chosen:CommunitySave?
-    /// How much of the chosen save has arrived.
-    @Published private(set) var fetched:Double?
-    @Published private(set) var slots:[SharedSlot]=[]
+    @Published var chosen:CommunitySave?
+    /// The chosen save is on its way, and this many of its bytes have arrived.
+    @Published private(set) var arrived:Int64?
+    /// By the number of a shared save. It never changes, so GarlicSaves is only asked once.
+    @Published private var sizes:[Int:Int64]=[:]
     /// Games found by name.
     @Published private(set) var found:[GameFinder.Game]=[]
-    private var folder:URL?
     private var task:Task<Void,Never>?
+    private var getting:Task<Void,Never>?
+    private var sizing:Task<Void,Never>?
     private var looking:Task<Void,Never>?
     private var waiting:[String]=[]
     private var finding:Task<Void,Never>?
     private var lists:[String:[CommunitySave]]=[:]
     private static let file=URL.cachesDirectory.appendingPathComponent("SharedSaves.json")
+    private static let sizeFile=URL.cachesDirectory.appendingPathComponent("SharedSizes.json")
 
     init() {
+        if let data=try? Data(contentsOf:Self.sizeFile),let saved=try? JSONDecoder().decode([Int:Int64].self,from:data) {sizes=saved}
         guard let data=try? Data(contentsOf:Self.file),let saved=try? JSONDecoder().decode([String:Known].self,from:data) else{return}
         known=saved.filter(\.value.fresh)
         sort()
@@ -118,7 +124,9 @@ extension Model {
     }
     /// Nil when nobody knows yet.
     func count(_ game:String)->Int? {known[game]?.count}
-    var fetching:Bool {chosen != nil && slots.isEmpty}
+    var fetching:Bool {arrived != nil}
+    /// Nil while nobody knows it.
+    func size(_ save:CommunitySave)->Int64? {sizes[save.id]}
 
     // MARK: Games
 
@@ -162,7 +170,7 @@ extension Model {
         clear()
         game=value;saves=[];problem=nil;loading=false
         guard let value,model.signedIn else{return}
-        if let list=lists[value] {saves=list;return}
+        if let list=lists[value] {saves=list;measure(model);return}
         loading=true
         task=Task { [weak self] in
             do {
@@ -170,6 +178,7 @@ extension Model {
                 guard !Task.isCancelled,let self,self.game==value else{return}
                 self.lists[value]=list;self.saves=list;self.keep(list.count,for:value)
                 self.loading=false
+                self.measure(model)
             } catch {
                 guard !Task.isCancelled,let self,self.game==value else{return}
                 self.problem=error.localizedDescription;self.loading=false
@@ -182,48 +191,73 @@ extension Model {
         look(games,model:model)
     }
     private func clear() {
-        task?.cancel();task=nil
-        if let folder {try? FileManager.default.removeItem(at:folder)}
-        folder=nil;chosen=nil;slots=[];fetched=nil
+        task?.cancel();task=nil;sizing?.cancel();sizing=nil;getting?.cancel()
+        chosen=nil
     }
-    private static let prefix="SharedSave-"
-    private func newFolder()throws->URL {
-        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(Self.prefix+UUID().uuidString,isDirectory:true)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:Disk.unlockedOnce)
-        return folder
-    }
-    static func removeOld() {
-        let fm=FileManager.default,root=fm.temporaryDirectory
-        for name in (try? fm.contentsOfDirectory(atPath:root.path)) ?? [] where name.hasPrefix(prefix) {
-            try? fm.removeItem(at:root.appendingPathComponent(name,isDirectory:true))
-        }
-    }
-    /// Gets a shared save, so that the page can say what it brings.
-    func choose(_ save:CommunitySave,model:Model) {
-        guard chosen != save,let game else{return}
-        clear();problem=nil;chosen=save
-        task=Task { [weak self] in
-            do {
-                guard let folder=try self?.newFolder() else{return}
-                self?.folder=folder
-                let zip=folder.appendingPathComponent("shared.zip"),place=folder.appendingPathComponent("files",isDirectory:true)
-                try await model.garlic.downloadCommunitySave(save,to:zip) {done,total in
-                    guard total>0 else{return}
-                    await MainActor.run {if self?.chosen==save {self?.fetched=Double(done)/Double(total)}}
-                }
-                let slots=try await Task.detached(priority:.userInitiated) {()throws->[SharedSlot] in
-                    let slots=try SharedSaves.unpack(zip,game:game,to:place)
-                    try? FileManager.default.removeItem(at:zip)
-                    return slots
-                }.value
-                guard !Task.isCancelled,self?.chosen==save else{return}
-                self?.slots=slots;self?.fetched=nil
-            } catch {
-                guard !Task.isCancelled,self?.chosen==save else{return}
-                self?.problem=error.localizedDescription;self?.chosen=nil;self?.fetched=nil
+
+    // MARK: Sizes and the download
+
+    /// Asks how big the saves of the game are, one after the other. None of them is downloaded for that.
+    private func measure(_ model:Model) {
+        let new=saves.filter{sizes[$0.id]==nil}
+        sizing?.cancel()
+        guard !new.isEmpty else{return}
+        sizing=Task { [weak self] in
+            for save in new {
+                // Without an answer nothing stands there. Asking again and again would not help.
+                guard !Task.isCancelled,let bytes=try? await model.garlic.communitySaveSize(save) else{return}
+                self?.know(bytes,save)
             }
         }
     }
+    private func know(_ bytes:Int64,_ save:CommunitySave) {
+        guard sizes[save.id] != bytes else{return}
+        sizes[save.id]=bytes
+        try? JSONEncoder().encode(sizes).write(to:Self.sizeFile,options:.atomic)
+    }
+    private func makeFolder()throws->URL {
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent("SharedSave-"+UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:Disk.unlockedOnce)
+        return folder
+    }
+    /// Downloads the chosen save and hands over its parts. Whoever gets them deletes the folder.
+    func get(_ model:Model,then use:@escaping @MainActor ([SharedSlot],URL)->Void) {
+        guard getting==nil,let save=chosen,let game else{return}
+        // The archive, its files, and what is made from them.
+        if let bytes=size(save),let trouble=model.roomProblem(bytes*3) {problem=trouble;return}
+        problem=nil;arrived=0
+        model.gettingShared=true
+        getting=Task { [weak self] in
+            var folder:URL?
+            do {
+                guard let place=try self?.makeFolder() else{return}
+                folder=place
+                let zip=place.appendingPathComponent("shared.zip"),files=place.appendingPathComponent("files",isDirectory:true)
+                try await model.garlic.downloadCommunitySave(save,to:zip) {done,total in
+                    await MainActor.run {
+                        guard let self,self.arrived != nil else{return}
+                        self.arrived=done
+                        if total>0 {self.know(total,save)}
+                    }
+                }
+                let slots=try await aside(.userInitiated) {()throws->[SharedSlot] in
+                    let slots=try SharedSaves.unpack(zip,game:game,to:files)
+                    try? FileManager.default.removeItem(at:zip)
+                    return slots
+                }
+                try Task.checkCancellation()
+                self?.over(model)
+                use(slots,place)
+            } catch {
+                if let folder {try? FileManager.default.removeItem(at:folder)}
+                if !(error is CancellationError),!Task.isCancelled {self?.problem=error.localizedDescription}
+                self?.over(model)
+            }
+        }
+    }
+    private func over(_ model:Model) {getting=nil;arrived=nil;model.gettingShared=false}
+    /// Ends the download. What has arrived is deleted, and the save stays picked.
+    func stop() {getting?.cancel()}
 }
 
 /// Saves that other players shared: the games on the left, what was shared for one of them on the right.
@@ -235,19 +269,9 @@ struct CommunityPage:View {
     let look:PadLook
     let style:LibraryStyle
     let actions:PadActions
-    /// What waits for somebody to say who it is for.
-    private struct Question {
-        let owners:[SharedOwner]
-        let edit:Bool
-        let onPS5:Bool
-        var words:String {
-            let safe=owners.filter{$0.own != nil}.map(\.name)
-            // The page only warns when nobody has a copy.
-            guard !edit,onPS5,!safe.isEmpty,safe.count<owners.count else{return "Your PS5 has several users."}
-            return "Only the save of \(safe.formatted(.list(type:.and))) has a copy here. For anybody else, the upload may replace it for good."
-        }
-    }
-    @State private var question:Question?
+    @Environment(\.ask) private var ask
+    /// The save that is on its way is added here, not uploaded.
+    @State private var adding=false
     @State private var search=""
     @State private var room=CGSize(width:1000,height:700)
     @FocusState private var searching:Bool
@@ -284,17 +308,17 @@ struct CommunityPage:View {
             Text("Saves other players shared").font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.vertical,16)
-        .background(RoundedRectangle(cornerRadius:22).fill(look.raised))
+        .background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
     }
     private var line:some View {Rectangle().fill(look.line).frame(height:1)}
     @ViewBuilder private var trouble:some View {
         if let text=store.problem {
             HStack(spacing:12) {
-                Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                Image(systemName:"exclamationmark.triangle").foregroundStyle(Tone.orange).accessibilityHidden(true)
                 Text(verbatim:text).font(.subheadline).fixedSize(horizontal:false,vertical:true)
                 Spacer(minLength:8)
                 PillButton(title:"Try Again",look:look) {store.again(Array(model.myGames),model:model)}
-            }.padding(.leading,18).padding(.trailing,12).padding(.vertical,10).background(RoundedRectangle(cornerRadius:22).fill(look.raised))
+            }.padding(.leading,18).padding(.trailing,12).padding(.vertical,10).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
         }
     }
 
@@ -315,7 +339,7 @@ struct CommunityPage:View {
         let on=both && store.game==id
         return Button {searching=false;if store.game != id {store.open(id,model:model)}} label:{
             HStack(spacing:13) {
-                CoverPicture(titleID:id,accent:look.accent,enabled:look.covers,width:34,height:43,corner:6,picture:library.pictures[id])
+                CoverPicture(titleID:id,accent:look.accent,enabled:look.covers,width:34,height:43,corner:Corner.small,picture:library.pictures[id])
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:name).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
                     facts(id).font(.footnote)
@@ -326,8 +350,8 @@ struct CommunityPage:View {
             // Nobody has shared a save for it.
             .opacity(store.count(id)==0 ? 0.45 : 1)
             .padding(.horizontal,12).padding(.vertical,8).frame(minHeight:62)
-            .background(RoundedRectangle(cornerRadius:14).fill(on ? look.soft : Color.clear)).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
+            .background(RoundedRectangle(cornerRadius:Corner.row).fill(on ? look.soft : Color.clear)).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : []).disabled(store.fetching)
             .onAppear {store.look([id],model:model)}
     }
     private var games:some View {
@@ -350,7 +374,7 @@ struct CommunityPage:View {
                 }
             }.padding(8)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.immediately).opacity(store.fetching ? 0.45 : 1)
         .modifier(PanelCard(look:look)).accessibilityElement(children:.contain).accessibilityLabel(Text("Games"))
     }
 
@@ -360,7 +384,6 @@ struct CommunityPage:View {
     private struct Way {
         let game:String
         let owners:[SharedOwner]
-        let plan:SharedPlan
         /// It was shared for another version of the game.
         let moves:Bool
         let onPS5:Bool
@@ -371,47 +394,26 @@ struct CommunityPage:View {
     }
     private func way(_ shared:String)->Way {
         let game=model.myVersion(of:shared),owners=model.sharedOwners(game)
-        return Way(game:game,owners:owners,plan:SharedPlan(store.slots,mine:owners.first?.own?.slots ?? []),moves:game != shared,onPS5:model.gamesOnPS5.contains(game))
-    }
-    /// What an upload of the chosen save would do.
-    private func words(_ way:Way)->String {
-        guard let own=way.owners.first?.own else {
-            if way.onPS5 {return "Uploading it replaces the save on your PS5."}
-            return model.gamesOnPS5.isEmpty ? "Uploading it replaces the saves of this game on your PS5." : "Your PS5 has no save of this game yet, so nothing is replaced."
-        }
-        let plan=way.plan,added=plan.added.count
-        var text="Uploading it "
-        if plan.replaced.count==1,let file=own.files.first(where:{SharedSaves.key($0.name)==plan.replaced[0]}) {
-            let title=model.librarySaves().first{$0.id==file.id}.map{model.title(of:$0)} ?? SharedSaves.readable(file.name)
-            text+="replaces your \(title) from \(model.when(PS5Record.saved(file.record) ?? file.arrived,inside:true))"
-        } else if !plan.replaced.isEmpty {text+="replaces \(plan.replaced.count) of your saves"}
-        if added>0 {text+=(plan.replaced.isEmpty ? "adds " : " and adds ")+(added==1 ? "1 save" : "\(added) saves")}
-        text+="."
-        if plan.keepsOthers {text+=plan.keepsSettings ? " Your other saves and your settings stay." : " Your other saves stay."}
-        else if plan.keepsSettings {text+=" Your settings stay."}
-        return text
+        return Way(game:game,owners:owners,moves:game != shared,onPS5:model.gamesOnPS5.contains(game))
     }
     private func points(_ score:Int)->some View {
-        Text(verbatim:abs(score)==1 ? "\(score) point" : "\(score) points").font(.subheadline).foregroundStyle(score<0 ? Color.red : Color.secondary).monospacedDigit().fixedSize()
+        Text(verbatim:abs(score)==1 ? "\(score) point" : "\(score) points").font(.subheadline).foregroundStyle(score<0 ? Tone.red : Color.secondary).monospacedDigit().fixedSize()
     }
-    private func saveRow(_ save:CommunitySave,_ way:Way)->some View {
+    private func saveRow(_ save:CommunitySave)->some View {
         let on=store.chosen==save
-        return Button {store.choose(save,model:model)} label:{
+        return Button {store.chosen=on ? nil : save} label:{
             HStack(alignment:.firstTextBaseline,spacing:14) {
                 Image(systemName:on ? "largecircle.fill.circle" : "circle").font(.system(size:21)).foregroundStyle(on ? look.accent : Color.secondary).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:4) {
-                    HStack(alignment:.firstTextBaseline,spacing:12) {
-                        Text(verbatim:save.title).font(.callout.weight(.medium)).foregroundStyle(Color.primary)
-                        Spacer(minLength:0)
-                        points(save.score)
-                    }
+                    Text(verbatim:save.title).font(.callout.weight(.medium)).foregroundStyle(Color.primary)
                     if !save.about.isEmpty {Text(verbatim:save.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(on ? nil : 3)}
-                    if on {
-                        Text(verbatim:store.fetching ? "Getting the save…"+(store.fetched.map{" \(Int(min(1,max(0,$0))*100))%"} ?? "") : words(way))
-                            .font(.subheadline).foregroundStyle(Color.primary.opacity(0.8)).monospacedDigit()
-                    }
-                }.multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
-            }.padding(.vertical,14).contentShape(Rectangle())
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength:12)
+                VStack(alignment:.trailing,spacing:5) {
+                    if let bytes=store.size(save) {Text(verbatim:model.size(bytes)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()}
+                    points(save.score)
+                }.fixedSize()
+            }.fixedSize(horizontal:false,vertical:true).padding(.vertical,14).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
     /// Some games have several versions in one region. Then only the ID tells them apart.
@@ -423,7 +425,7 @@ struct CommunityPage:View {
     private func strip(_ text:LocalizedStringKey,_ button:LocalizedStringKey)->some View {
         let tight=room.width<460
         let words=HStack(alignment:.firstTextBaseline,spacing:12) {
-            Image(systemName:"exclamationmark.triangle").font(.system(size:16)).foregroundStyle(.orange).accessibilityHidden(true)
+            Image(systemName:"exclamationmark.triangle").font(.system(size:16)).foregroundStyle(Tone.orange).accessibilityHidden(true)
             Text(text).font(.subheadline).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
         }
@@ -433,35 +435,57 @@ struct CommunityPage:View {
             if tight {VStack(alignment:.leading,spacing:10) {words;get}} else {HStack(spacing:12) {words;get.fixedSize()}}
         }.padding(.leading,20).padding(.trailing,16).padding(.vertical,10)
     }
-    private func ask(_ way:Way,edit:Bool) {
-        if way.owners.count>1 {question=Question(owners:way.owners,edit:edit,onPS5:way.onPS5)} else {bring(way,way.owners.first,edit:edit)}
+    /// Asks who it is for when there are several, and only then gets the save.
+    private func go(_ way:Way,edit:Bool) {
+        guard way.owners.count>1 else{return get(way,way.owners.first,edit:edit)}
+        ask(AppQuestion(title:"Who Is It For?",message:"Your PS5 has several users.",choices:way.owners.map {owner in
+            let detail=owner.own != nil ? "Your own save has a copy here." : edit || !way.onPS5 ? "" : "No copy here. The upload may replace their save permanently."
+            return .init(id:owner.id,title:owner.name,detail:detail)
+        }) {id in get(way,way.owners.first{$0.id==id},edit:edit)})
     }
-    private func bring(_ way:Way,_ owner:SharedOwner?,edit:Bool) {
-        // Somebody else on this PS5 has other saves, so it is sorted out again for them.
-        let parts=SharedPlan(store.slots,mine:owner?.own?.slots ?? []).parts
-        actions.bring(SharedImport(slots:store.slots.filter{parts.contains($0.id)},title:store.chosen?.title ?? "",game:way.game,owner:owner,moves:way.moves),edit)
+    private func get(_ way:Way,_ owner:SharedOwner?,edit:Bool) {
+        let title=store.chosen?.title ?? ""
+        adding=edit
+        store.get(model) {slots,place in
+            let parts=SharedPlan(slots,mine:owner?.own?.slots ?? []).parts
+            actions.bring(SharedImport(slots:slots.filter{parts.contains($0.id)},title:title,game:way.game,owner:owner,moves:way.moves,place:place),edit)
+        }
+    }
+    private func progress(_ save:CommunitySave)->String {
+        guard let bytes=store.size(save),bytes>0,let arrived=store.arrived else{return "Downloading"}
+        return "Downloading, \(Int(min(1,Double(arrived)/Double(bytes))*100))% of \(model.size(bytes))"
     }
     @ViewBuilder private func bar(_ shared:String,_ way:Way)->some View {
-        let ready = !store.slots.isEmpty && !model.busy
-        if store.chosen != nil,way.nobody {line;strip("Connect to your PS5 once, so the app knows who the save is for.","Get from PS5")}
-        else if store.chosen != nil,way.warns {line;strip("You have no copy of your own save. The upload may replace it for good.","Download My Save")}
-        line
-        let words=VStack(alignment:.leading,spacing:4) {
-            Text(verbatim:store.chosen?.title ?? "Pick a shared save").font(.subheadline.weight(.semibold)).lineLimit(1)
+        let ready=store.chosen != nil && !model.busy,wide=room.width>=960
+        if let save=store.chosen,store.fetching {
+            line
+            HStack(spacing:16) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(verbatim:progress(save)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text(adding ? "Then it is added to this \(Here.device), to be edited." : "Then it is encrypted, and the upload shows what it replaces.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                RedButton(title:"Stop") {store.stop()}
+            }.padding(.leading,20).padding(.trailing,16).padding(.vertical,14)
+        } else {
+            if store.chosen != nil,way.nobody {line;strip("Connect to your PS5 once, so the app knows who the save is for.","Import from PS5")}
+            else if store.chosen != nil,way.warns {line;strip("You have no copy of your own save. The upload may replace it permanently.","Download My Save")}
+            line
+            let words=VStack(alignment:.leading,spacing:4) {
+                Text(verbatim:store.chosen?.title ?? "Pick a shared save").font(.subheadline.weight(.semibold)).lineLimit(1)
+                Group {
+                    if way.moves {Text(moving(way.game,shared))}
+                    else {Text("Prepare encrypts it for your account and opens the upload. Import lets you edit it first.")}
+                }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            let buttons=HStack(spacing:10) {
+                PillButton(title:"Import",look:look,wide:!wide) {go(way,edit:true)}.disabled(!ready)
+                PillButton(title:"Prepare for My PS5",look:look,style:.filled,wide:!wide) {go(way,edit:false)}.disabled(!ready || way.nobody || !model.signedIn)
+            }
             Group {
-                if way.moves {Text(moving(way.game,shared))}
-                else {Text("Prepare encrypts it for your account and opens the upload. Import lets you edit it first.")}
-            }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                if wide {HStack(spacing:18) {words.frame(maxWidth:.infinity,alignment:.leading);buttons.fixedSize()}}
+                else {VStack(alignment:.leading,spacing:12) {words;buttons}}
+            }.padding(.leading,20).padding(.trailing,16).padding(.vertical,14)
         }
-        let wide=room.width>=960
-        let buttons=HStack(spacing:10) {
-            PillButton(title:"Import",look:look,height:46,wide:!wide) {ask(way,edit:true)}.disabled(!ready)
-            PillButton(title:"Prepare for My PS5",look:look,style:.filled,height:46,wide:!wide) {ask(way,edit:false)}.disabled(!ready || way.nobody || !model.signedIn)
-        }
-        Group {
-            if wide {HStack(spacing:18) {words.frame(maxWidth:.infinity,alignment:.leading);buttons.fixedSize()}}
-            else {VStack(alignment:.leading,spacing:12) {words;buttons}}
-        }.padding(.leading,20).padding(.trailing,16).padding(.vertical,14)
     }
     private func saves(_ game:String)->some View {
         let way=way(game)
@@ -474,16 +498,16 @@ struct CommunityPage:View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     ForEach(store.saves) {save in
-                        saveRow(save,way)
+                        saveRow(save)
                         if save != store.saves.last {line}
                     }
                     if store.loading {ProgressView().frame(maxWidth:.infinity,minHeight:160)}
                     else if store.saves.isEmpty,store.problem==nil {
-                        Text("Nobody has shared a save for this game yet.\nIf you have a file, take Import from Files.")
+                        Text("Nobody has shared a save for this game yet.\nIf you have a file, use Import from Files.")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.vertical,60)
                     }
                 }.padding(.horizontal,20)
-            }.frame(maxHeight:.infinity)
+            }.frame(maxHeight:.infinity).disabled(store.fetching).opacity(store.fetching ? 0.45 : 1)
             if !store.saves.isEmpty {bar(game,way)}
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -520,7 +544,7 @@ struct CommunityPage:View {
                 if !alone {
                     // With the keyboard there is no room for everything.
                     if !low {header}
-                    if model.signedIn {SearchField(text:$search,focus:$searching,look:look,hint:"Search any PS5 game",height:44)}
+                    if model.signedIn {SearchField(text:$search,focus:$searching,look:look,hint:"Search any PS5 game",height:44).disabled(store.fetching).opacity(store.fetching ? 0.45 : 1)}
                 }
                 trouble
                 if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
@@ -533,11 +557,5 @@ struct CommunityPage:View {
         .onChange(of:model.signedIn) {_,on in if on {store.look(Array(model.myGames),model:model)}}
         .onChange(of:search) {_,text in store.find(text,mine:model.myGames)}
         .background {Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true).allowsHitTesting(false)}
-        .alert("Who Is It For?",isPresented:Binding(get:{question != nil},set:{if !$0 {question=nil}}),presenting:question) {question in
-            ForEach(question.owners) {owner in
-                Button {if let game=store.game {bring(way(game),owner,edit:question.edit)}} label:{Text(verbatim:owner.name)}
-            }
-            Button("Cancel",role:.cancel) {}
-        } message:{question in Text(verbatim:question.words)}
     }
 }

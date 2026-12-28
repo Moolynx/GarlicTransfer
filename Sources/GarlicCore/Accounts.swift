@@ -112,7 +112,7 @@ public struct PS5User: Codable, Sendable, Equatable {
     /// Everything that goes across together has to be for the same account.
     public static func common(_ accounts: [String]) throws -> String {
         guard let first = accounts.first?.lowercased(), AccountID.belongsToSomebody(first) else { throw GarlicError.told("Choose the account these saves are for.") }
-        guard accounts.allSatisfy({ $0.lowercased() == first }) else { throw GarlicError.told("These saves are for different accounts. Send them one account at a time.") }
+        guard accounts.allSatisfy({ $0.lowercased() == first }) else { throw GarlicError.told("These saves are for different accounts. Upload them one account at a time.") }
         return first
     }
 }

@@ -15,7 +15,7 @@ public enum SaveImport {
         try Disk.makeFolder(staging)
         let target = staging.appendingPathComponent(source.lastPathComponent)
         guard try Disk.size(of: source) > 0 else { throw GarlicError.told("“\(source.lastPathComponent)” is empty.") }
-        try FileManager.default.copyItem(at: source, to: target)
+        try Disk.copy(source, to: target)
         try FileManager.default.setAttributes(Disk.unlockedOnce, ofItemAtPath: target.path)
         return target
     }

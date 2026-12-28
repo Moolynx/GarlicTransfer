@@ -151,6 +151,13 @@ struct EntryWork:Equatable {
 extension Model {
     /// Every game with its saves, the most recently used first.
     func gameEntries()->[GameEntries] {
+        let hidden=UserDefaults.standard.bool(forKey:"privacyMode")
+        if let known=gamesCache,known.hidden==hidden {return known.games}
+        let games=readGameEntries()
+        gamesCache=(hidden,games)
+        return games
+    }
+    private func readGameEntries()->[GameEntries] {
         var order:[UUID]=[],families:[UUID:[LibrarySave]]=[:]
         for save in librarySaves() {
             if families[save.root]==nil {order.append(save.root)}
@@ -223,6 +230,8 @@ extension Model {
     private func place(of entry:SaveEntry,_ originals:[UUID:PS5File],_ jobs:[UUID:WorkItem])->PS5File? {
         if let file=originals[entry.id] {return file}
         let made=entry.result.flatMap{jobs[$0.id]} ?? jobs[entry.id]
+        // A shared save goes as a whole, so it is a version of its own.
+        guard made?.community != true,jobs[entry.id]?.community != true else{return nil}
         return made?.replaces.flatMap{originals[$0]} ?? made?.joins.flatMap{originals[$0]}
     }
     /// "Today, 4:12 pm" or "23 Dec 2026, 9:02 pm": when a group came here.

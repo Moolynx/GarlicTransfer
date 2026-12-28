@@ -42,7 +42,7 @@ struct PadSettingsFrame<Page:View>:View {
                     HStack(spacing:8) {name(line);Spacer(minLength:0);Text(verbatim:line.value).font(.footnote).foregroundStyle(.secondary).lineLimit(1)}
                     name(line).minimumScaleFactor(0.8).frame(maxWidth:.infinity,alignment:.leading)
                 }
-            }.padding(.horizontal,14).frame(minHeight:40).background {if on {RoundedRectangle(cornerRadius:10).fill(look.soft)}}.contentShape(Rectangle())
+            }.padding(.horizontal,14).frame(minHeight:40).background {if on {RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)}}.contentShape(Rectangle())
         }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
     }
     private var privacy:some View {
@@ -100,7 +100,7 @@ struct SettingCard<Content:View>:View {
     let look:PadLook
     @ViewBuilder let content:()->Content
     var body:some View {
-        VStack(spacing:0,content:content).background(RoundedRectangle(cornerRadius:18).fill(look.raised)).clipShape(RoundedRectangle(cornerRadius:18))
+        VStack(spacing:0,content:content).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised)).clipShape(RoundedRectangle(cornerRadius:Corner.card))
     }
 }
 struct SettingRow<End:View>:View {

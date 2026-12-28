@@ -84,9 +84,9 @@ struct PickedBar:View {
             let changed=parts.filter{$0.state != .untouched}.count
             edited+=changed;others+=parts.count-changed
         }
-        if edited==0 {return "All \(others) saves go as they came from your PS5"}
+        if edited==0 {return others==1 ? "1 save, unchanged" : "All \(others) saves are unchanged"}
         let words=edited==1 ? "1 save with your edits" : "\(edited) saves with your edits"
-        return others==0 ? words : words+(others==1 ? ", the other one goes along unchanged" : ", the other \(others) go along unchanged")
+        return others==0 ? words : words+(others==1 ? ", the other one is unchanged" : ", the other \(others) are unchanged")
     }
     private func detail(_ picks:[Pick],_ locked:Set<UUID>)->String {
         if fileCount>0 {return "Upload and Decrypt take whole saves only"}

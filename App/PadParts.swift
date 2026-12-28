@@ -21,8 +21,11 @@ struct PadActions {
     /// Take a shared save into the app: to edit it here, or straight on to the upload.
     let bring:(SharedImport,_ edit:Bool)->Void
     let signIn:()->Void
-    /// The dashboard hangs below its button on the Games page.
+    /// The PS5 status hangs below its button, and the activity below the clock.
     let dashboard:Binding<Bool>
+    let activity:Binding<Bool>
+    /// The same in a window of its own, where there is no button for it.
+    let showActivity:()->Void
     /// The window that looks at everything a transfer needs.
     let checkSetup:()->Void
     /// The window of what the PS5 is doing.
@@ -41,7 +44,7 @@ struct PadActions {
     /// The backups of a game.
     let backups:(String)->Void
     /// Ask before deleting.
-    let ask:(DeleteQuestion)->Void
+    let ask:(AppQuestion)->Void
 }
 /// A line of a list with something to wait for in front: the mark sits in the middle of the first line of its text.
 struct StepMark<Content:View>:View {
@@ -75,7 +78,7 @@ struct PillButton:View {
     let title:LocalizedStringKey
     let look:PadLook
     var style:Style = .soft
-    var height:CGFloat=44
+    var height:CGFloat=ButtonHeight.normal
     var wide=false
     let action:()->Void
     @Environment(\.isEnabled) private var enabled
@@ -96,7 +99,7 @@ struct PillButton:View {
         Button(action:action) {
             Text(title).font(.system(.subheadline, weight: style == .filled || style == .strong ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(ink)
                 .padding(.horizontal,style == .plain ? 0 : 18).frame(maxWidth:wide ? .infinity : nil,minHeight:height)
-                .background {shape}.contentShape(Capsule())
+                .background {shape}.contentShape(Capsule().inset(by:min(0,(height-44)/2)))
         }.buttonStyle(.plain).hoverEffect(.highlight)
     }
 }
@@ -170,7 +173,7 @@ struct EntryStatus:View {
             switch work.operation {
             case .decrypt:return "Waiting to decrypt"
             case .encrypt:return "Waiting to encrypt"
-            case .resign:return "Waiting to resign"
+            case .resign:return "Waiting to re-sign"
             }
         }
         if let left=progress.secondsLeft(work.job) {
@@ -180,7 +183,7 @@ struct EntryStatus:View {
         switch work.operation {
         case .decrypt:return "Decrypting, \(percent)%"
         case .encrypt:return "Encrypting, \(percent)%"
-        case .resign:return "Resigning, \(percent)%"
+        case .resign:return "Re-signing, \(percent)%"
         }
     }
     private func resting()->String {
@@ -190,8 +193,8 @@ struct EntryStatus:View {
         case .encrypt where entry.new:return "Not on your PS5 yet"
         case .encrypt where brief:return entry.changes==1 ? "Edited, 1 file" : "Edited, \(entry.changes) files"
         case .encrypt:return (entry.changes==1 ? "Edited, 1 file changed" : "Edited, \(entry.changes) files changed")
-        case .upload:return brief ? "Ready to upload" : "Encrypted, ready to upload"
-        case .done:return "Sent to your PS5"
+        case .upload:return brief ? "Ready to upload" : "Encrypted"
+        case .done:return "Uploaded to PS5"
         }
     }
     var body:some View {
@@ -208,18 +211,19 @@ struct PadNotices:View {
     /// The game whose page this is.
     var here:String?
     private static func preparing(_ model:Model)->Bool {
-        model.busy && model.workProgress.display==nil && !model.status.isEmpty
+        model.busy && !model.exporting && model.workProgress.display==nil && !model.status.isEmpty
     }
     static func needed(_ model:Model)->Bool {
         model.busy ? preparing(model) : model.problem != nil || model.finishedWork != nil
     }
     private func card<Content:View>(@ViewBuilder _ content:()->Content)->some View {
         content().padding(16).frame(maxWidth:.infinity,alignment:.leading)
-            .background(RoundedRectangle(cornerRadius:16).fill(look.raised))
+            .background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
     }
     private func finished(_ work:FinishedWork)->Text {
         let count=work.saves.count
-        let title=Text(LocalizedStringKey(work.operation.rawValue.capitalized+" finished"))
+        let region=model.items.contains {work.saves.contains($0.id) && model.regionWords($0) != nil}
+        let title=region ? Text("Region changed") : Text(LocalizedStringKey(work.operation.topic+" finished"))
         return title+Text(verbatim:" · ")+(count==1 ? Text("1 save") : Text("\(count) saves"))
     }
     @ViewBuilder private func next(_ work:FinishedWork)->some View {
@@ -234,7 +238,7 @@ struct PadNotices:View {
     }
     private func done(_ work:FinishedWork)->some View {
         HStack(spacing:12) {
-            Image(systemName:"checkmark").font(.system(size:15,weight:.semibold)).foregroundStyle(.green).accessibilityHidden(true)
+            Image(systemName:"checkmark").font(.system(size:15,weight:.semibold)).foregroundStyle(Tone.green).accessibilityHidden(true)
             finished(work).font(.subheadline.weight(.medium))
         }
     }

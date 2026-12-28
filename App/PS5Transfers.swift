@@ -112,7 +112,7 @@ enum PS5Transfers {
                     if let user = UInt32(owner, radix: 16), let country = try await download.country(of: user) { known.countries[owner] = country }
                 }
                 try known.keep(host, in: memory)
-                tell(.news(.detail("\(list.games.count) games, \(list.users.count) users, \(known.countries.count) countries.")))
+                tell(.news(.detail("Your PS5 has saves of \(list.games.count == 1 ? "1 game" : "\(list.games.count) games")\(list.users.count > 1 ? ", for \(list.users.count) users" : "").")))
                 if !list.owners.isEmpty { tell(.news(.detail("Folders called like another version: " + list.owners.sorted { $0.key < $1.key }.map { "\($0.key) is of \($0.value)" }.joined(separator: ", ") + "."))) }
                 var left = list.games
                 while true {
@@ -159,7 +159,7 @@ enum PS5Transfers {
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: Disk.unlockedOnce)
         do {
-            tell(.news(.detail("Getting \(game.game), \(game.size) bytes.")))
+            tell(.news(.detail("Importing \(game.game), \(ByteCountFormatter.string(fromByteCount: Int64(game.size), countStyle: .file)).")))
             let got = try await download.fetch(entry: game.id, inside: game.folder, expected: UInt64(max(0, game.size)), to: folder) { tell(.moved($0, $1)) }
             let saves = got.files.map { ($0.url, describe($0, folder.lastPathComponent)) }
             for (file, save) in saves { try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent(save.id.uuidString)) }
@@ -232,7 +232,7 @@ enum PS5Transfers {
         guard let address = LinkNetwork.parse(console.address) else { throw GarlicError.told("Your PS5 was not found on the network.") }
         let route = try LinkNetwork.route(to: address)
         guard let found = try await LinkFinder().find(only: address).first else { throw GarlicError.told("Your PS5 does not answer. Check that it is on and on the same network.") }
-        guard found.hostID.lowercased() == console.host else { throw GarlicError.told("Another PS5 has this address now. Look for your PS5 again.") }
+        guard found.hostID.lowercased() == console.host else { throw GarlicError.told("Another PS5 has this address now. Search for your PS5 again.") }
         return Place(console: found, route: route)
     }
 

@@ -19,7 +19,7 @@ struct TopButtons<Lines: View>: View {
             Image(systemName: symbol).font(.system(size: short ? 16 : 14, weight: .medium))
             if !short { Text(title).font(.subheadline.weight(.medium)).lineLimit(1) }
         }
-        .foregroundStyle(Color.primary).padding(.horizontal, short ? 0 : 16).frame(minWidth: 44, minHeight: 44)
+        .foregroundStyle(Color.primary).padding(.horizontal, short ? 0 : 16).frame(minWidth: 46, minHeight: ButtonHeight.normal)
         .background(Capsule().fill(look.soft)).contentShape(Capsule())
         .accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
     }
@@ -40,7 +40,7 @@ struct TopButtons<Lines: View>: View {
         Menu {
             lines
             Section {
-                Button { actions.go(.activity) } label: { Label("Activity", systemImage: "clock") }
+                Button(action: actions.showActivity) { Label("Activity", systemImage: "clock") }
                 Button { actions.go(.settings) } label: { Label("Settings", systemImage: "gearshape") }
             }
         } label: { DotsLabel() }.accessibilityLabel(Text("More"))
@@ -52,7 +52,7 @@ struct TopButtons<Lines: View>: View {
             region
             if packed { dots } else {
                 HStack(spacing: 0) {
-                    IconButton(symbol: "clock", name: "Activity") { actions.go(.activity) }
+                    ActivityButton(model: model, look: look, actions: actions)
                     IconButton(symbol: "gearshape", name: "Settings") { actions.go(.settings) }
                 }
             }

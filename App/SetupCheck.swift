@@ -37,7 +37,7 @@ struct SetupFact: Identifiable {
         let known = model.selectedConsole?.address ?? UserDefaults.standard.string(forKey: LastPS5.address)
         let routes = LinkNetwork.routes(), route = known.flatMap(LinkNetwork.parse).flatMap { console in routes.first { $0.reaches(console) } } ?? routes.first
 
-        await check("network", "Looking at your network") {
+        await check("network", "Checking your network") {
             guard let route else { return fact("network", .bad, "This \(Here.device) is not on a home network", "Connect it to the same Wi-Fi or router as your PS5.") }
             return fact("network", .good, "This \(Here.device) is on your home network", hidden ? "" : LinkNetwork.text(route.local))
         }
@@ -46,7 +46,7 @@ struct SetupFact: Identifiable {
         var console = model.selectedConsole
         await check("ps5", "Asking your PS5") {
             // A running transfer proves it better than a question.
-            if model.transferring { return fact("ps5", .good, "Your PS5 is connected", "It is busy with this \(Here.device) right now.") }
+            if model.transferring { return fact("ps5", .good, "Your PS5 is connected", "It is busy with this \(Here.device).") }
             var found: [NearbyPS5] = []
             if let known { found = (try? await PS5Finder.find(only: known, patience: 2)) ?? [] }
             if found.isEmpty { found = (try? await PS5Finder.find(first: known)) ?? [] }
@@ -58,16 +58,16 @@ struct SetupFact: Identifiable {
             return fact("ps5", .good, "Your PS5 answers", PS5Name.shown(answer.name, privacy: hidden) + (answer.version.map { ", " + $0 } ?? ""))
         }
         if let console {
-            await check("pairing", "Looking for its pairing") {
+            await check("pairing", "Checking its pairing") {
                 console.isPaired ? fact("pairing", .good, "Your PS5 is paired", "You only pair it again when it says it does not know the user.")
                     : fact("pairing", .bad, "Your PS5 is not paired", "Pair it once with the user your saves belong to.", fix: .pair)
             }
-            await check("list", "Looking for its list of saves") {
-                PS5Memory.exists(console.host, in: model.ps5Folder) ? fact("list", .good, "The app knows your PS5's saves", "It needs that to send saves back.")
-                    : fact("list", .note, "The app has not seen your PS5's saves yet", "Get your saves once before you send any back.")
+            await check("list", "Checking its list of saves") {
+                PS5Memory.exists(console.host, in: model.ps5Folder) ? fact("list", .good, "The app knows your PS5's saves", "It needs that to upload saves.")
+                    : fact("list", .note, "The app has not seen your PS5's saves yet", "Import your saves once before you upload any.")
             }
         }
-        await check("six", "Looking at your network's addresses") {
+        await check("six", "Checking your network's addresses") {
             route?.linkLocal == nil ? fact("six", .note, "Your network has no IPv6", "Most PS5s work without it. Some newer ones, such as the PS5 Pro, may not take saves back. Your router may have a setting to turn it on.")
                 : fact("six", .good, "Newer PS5s can reach this \(Here.device) too", route?.global == nil ? "Over IPv6" : "Over IPv6, in two ways")
         }
@@ -80,9 +80,9 @@ struct SetupFact: Identifiable {
             }
         }
         if model.signedIn {
-            await check("queue", "Looking at its queue") {
+            await check("queue", "Checking its queue") {
                 await model.refreshNumbers(force: true)
-                if let obstacle = model.queueObstacle { return fact("queue", .bad, "GarlicSaves takes nothing new right now", obstacle) }
+                if let obstacle = model.queueObstacle { return fact("queue", .bad, "GarlicSaves takes nothing new", obstacle) }
                 guard let numbers = model.numbers, !model.numbersFailed else { return fact("queue", .note, "GarlicSaves did not say how busy it is", "It may still work.") }
                 let words = "\(numbers.waiting) jobs waiting, \(numbers.workers) PS5s at work"
                 switch GarlicQueue.load(numbers, priority: model.hasPriority) {
@@ -93,7 +93,7 @@ struct SetupFact: Identifiable {
                 }
             }
         }
-        await check("room", "Looking at your storage") {
+        await check("room", "Checking your storage") {
             let place = URL(fileURLWithPath: NSHomeDirectory()), free = (try? place.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
             return free < 5_000_000_000 ? fact("room", .note, "Only \(model.size(free)) free on this \(Here.device)", "Every save is kept as it came, decrypted and encrypted. Big games need several times their size.")
                 : fact("room", .good, "There is enough free storage", "\(model.size(free)) free")
@@ -119,9 +119,9 @@ struct SetupFact: Identifiable {
     @ViewBuilder private func mark(_ mark: SetupFact.Mark) -> some View {
         switch mark {
         case .checking: ProgressView().controlSize(.small)
-        case .good: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green)
+        case .good: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tone.green)
         case .note: Image(systemName: "info.circle").font(.system(size: 15)).foregroundStyle(.secondary)
-        case .bad: Image(systemName: "exclamationmark.triangle").font(.system(size: 15)).foregroundStyle(.orange)
+        case .bad: Image(systemName: "exclamationmark.triangle").font(.system(size: 15)).foregroundStyle(Tone.orange)
         }
     }
     @ViewBuilder private func button(_ fix: SetupFact.Fix) -> some View {
@@ -185,7 +185,7 @@ struct SetupFact: Identifiable {
                     SetupFacts(checker: checker, look: look, signIn: signIn, pair: pair)
                 }.padding(.horizontal, 26).padding(.bottom, 12)
             }
-            PillButton(title: "Done", look: look, height: 50, wide: true, action: close).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
+            PillButton(title: "Done", look: look, height: ButtonHeight.main, wide: true, action: close).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
         }
         .background(look.raised.ignoresSafeArea())
         .task { await checker.run(model) }

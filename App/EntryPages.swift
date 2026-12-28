@@ -36,7 +36,7 @@ struct RowSwipes {
             switch kind {
             case .first:return Color(red:0.29,green:0.31,blue:0.34)
             case .second:return Color(red:0.39,green:0.41,blue:0.45)
-            case .delete:return .red
+            case .delete:return Tone.redButton
             }
         }
     }
@@ -45,7 +45,7 @@ struct RowSwipes {
 }
 @MainActor extension RowSwipes {
     /// Deleting always asks first.
-    init(delete entries:[SaveEntry],_ question:@autoclosure ()->DeleteQuestion,model:Model,actions:PadActions) {
+    init(delete entries:[SaveEntry],_ question:@autoclosure ()->AppQuestion,model:Model,actions:PadActions) {
         guard model.canDelete(entries) else{return}
         let question=question()
         left=[Choice(id:"Delete",kind:.delete) {actions.ask(question)}]

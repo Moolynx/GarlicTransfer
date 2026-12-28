@@ -16,50 +16,7 @@ struct MenuLine:View {
             Text(title)
             if let detail {detail}
             Image(systemName:symbol)
-        }.tint(role == .destructive ? Color.red : Color.primary)
-    }
-}
-/// A question before something is deleted. Every answer says what stays.
-struct DeleteQuestion:Identifiable {
-    struct Answer:Identifiable {
-        let id=UUID()
-        let title:String
-        let detail:String
-        let final:Bool
-        let action:()->Void
-    }
-    let id=UUID()
-    let title:String
-    let message:String
-    let answers:[Answer]
-}
-struct DeleteQuestionWindow:View {
-    let question:DeleteQuestion
-    let look:PadLook
-    let close:()->Void
-    var body:some View {
-        ZStack {
-            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform:close).accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:0) {
-                Text(verbatim:question.title).font(.title3.weight(.semibold)).fixedSize(horizontal:false,vertical:true).accessibilityAddTraits(.isHeader)
-                Text(verbatim:question.message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).padding(.top,8).padding(.bottom,18)
-                VStack(spacing:8) {
-                    ForEach(question.answers) {answer in
-                        Button {close();answer.action()} label:{
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(verbatim:answer.title).font(.callout.weight(.medium)).foregroundStyle(answer.final ? Color.red : Color.primary)
-                                Text(verbatim:answer.detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                            }.padding(.horizontal,16).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading)
-                                .background(RoundedRectangle(cornerRadius:14).fill(look.soft)).contentShape(Rectangle())
-                        }.buttonStyle(.plain).hoverEffect(.highlight)
-                    }
-                }
-                PillButton(title:"Cancel",look:look,style:.plain,height:48,wide:true,action:close).keyboardShortcut(.cancelAction).padding(.top,6)
-            }
-            .padding(.horizontal,22).padding(.top,22).padding(.bottom,8).frame(maxWidth:400)
-            .background(RoundedRectangle(cornerRadius:24).fill(look.raised)).padding(20)
-            .accessibilityAddTraits(.isModal)
-        }
+        }.tint(role == .destructive ? Tone.red : Color.primary)
     }
 }
 extension Model {
@@ -69,45 +26,45 @@ extension Model {
         let ids=deletable(entries)
         return canManageSaves && !ids.isEmpty && ids.isSubset(of:deletable)
     }
-    func question(deleting entry:SaveEntry)->DeleteQuestion {
+    func question(deleting entry:SaveEntry)->AppQuestion {
         let made=Set(entry.copies.filter{$0.kind != .original}.map(\.id)),all=deletable([entry]),lost=backups(goingWith:[entry])
         // Something for another account or region was made from this one.
         let also=librarySaves().contains{$0.origin==entry.id && $0.root != entry.id}
-        let message=also ? kept+" "+"What you made from it for another account or region goes too." : kept
-        var answers:[DeleteQuestion.Answer]=[]
+        let message=also ? kept+" "+"What you made from it for another account or region is deleted, too." : kept
+        var answers:[AppQuestion.Answer]=[]
         if entry.original != nil && !made.isEmpty {
             answers.append(.init(title:(entry.edited==nil ? "Delete the Decrypted Copy" : "Delete My Edits"),detail:"Keeps the untouched copy from your PS5",final:false) {[weak self] in self?.remove(made)})
         }
         answers.append(.init(title:(answers.isEmpty ? "Delete" : "Delete Everything"),
-                             detail:(entry.original==nil ? "There is no untouched copy of this save on this \(Here.device)" : "The untouched copy goes too, for good")+words(lost),final:true) {[weak self] in self?.remove(all,lost)})
-        return DeleteQuestion(title:"Delete \(entry.title)?",message:message,answers:answers)
+                             detail:(entry.original==nil ? "There is no untouched copy of this save on this \(Here.device)" : "The untouched copy is deleted permanently, too")+words(lost),final:true) {[weak self] in self?.remove(all,lost)})
+        return AppQuestion(title:"Delete \(entry.title)?",message:message,answers:answers)
     }
-    func question(deleting version:GameVersion)->DeleteQuestion {
-        question(deleting:version.entries,named:"the saves from \(when(version.date,inside:true))")
+    func question(deleting version:GameVersion)->AppQuestion {
+        question(deleting:version.entries,named:"the Saves from \(when(version.date,inside:true))")
     }
-    private func words(_ lost:[GameBackup])->String {lost.isEmpty ? "" : lost.count==1 ? ". 1 backup goes too." : ". \(lost.count) backups go too."}
+    private func words(_ lost:[GameBackup])->String {lost.isEmpty ? "" : lost.count==1 ? ". 1 backup is deleted, too." : ". \(lost.count) backups are deleted, too."}
     /// - Parameter note: what stays although somebody might not expect it.
-    func question(deleting entries:[SaveEntry],named name:String,note:String="")->DeleteQuestion {
+    func question(deleting entries:[SaveEntry],named name:String,note:String="")->AppQuestion {
         let ids=deletable(entries),count=entries.count,lost=backups(goingWith:entries)
         let bytes=size(entries.reduce(Int64(0)){$0+$1.bytes})
-        return DeleteQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+note+" "+kept,answers:[
-            .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies go too, for good"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
+        return AppQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+note+" "+kept,answers:[
+            .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies are deleted permanently, too"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
     }
-    func question(deleting file:SaveFile,of copy:UUID)->DeleteQuestion {
+    func question(deleting file:SaveFile,of copy:UUID)->AppQuestion {
         let back=file.state != .added
-        return DeleteQuestion(title:"Delete \(file.name)?",message:(back ? "The save may not load without it. Undo Changes brings it back." : "You added this file. It cannot be brought back."),answers:[
+        return AppQuestion(title:"Delete \(file.name)?",message:(back ? "The save may not load without it. Undo Changes brings it back." : "You added this file. It cannot be brought back."),answers:[
             .init(title:"Delete",detail:kept,final:true) {[weak self] in self?.deleteFile(file.path,of:copy)}])
     }
     /// Some files of decrypted saves, and whole saves with them.
-    func question(deleting files:[(copy:UUID,files:[SaveFile])],and entries:[SaveEntry])->DeleteQuestion {
+    func question(deleting files:[(copy:UUID,files:[SaveFile])],and entries:[SaveEntry])->AppQuestion {
         let all=files.flatMap(\.files),count=all.count,added=all.filter{$0.state == .added}.count,lost=backups(goingWith:entries),ids=deletable(entries)
         let what=count==1 ? "1 File" : "\(count) Files",saves=entries.count==1 ? "1 Save" : "\(entries.count) Saves",title=entries.isEmpty ? what : "\(saves) and \(what)"
         var words=files.count==1 ? "The save may not load without \(count==1 ? "it" : "them")." : "The saves may not load without them."
         if added<count {words+=" Undo Changes brings \(count-added==1 ? "it" : "them") back."}
         if added>0 {words+=added==count ? " You added \(count==1 ? "it" : "them"), so nothing brings \(count==1 ? "it" : "them") back." : added==1 ? " The one you added cannot be brought back." : " The \(added) you added cannot be brought back."}
         let paths=Dictionary(files.map{($0.copy,Set($0.files.map(\.path)))},uniquingKeysWith:{$0.union($1)})
-        return DeleteQuestion(title:"Delete \(title)?",message:words,answers:[
-            .init(title:"Delete \(title)",detail:entries.isEmpty ? kept : "The untouched copies of whole saves go too, for good"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
+        return AppQuestion(title:"Delete \(title)?",message:words,answers:[
+            .init(title:"Delete \(title)",detail:entries.isEmpty ? kept : "The untouched copies of whole saves are deleted permanently, too"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
     }
     /// The job a save is waiting for, to pause it or take it out of the line.
     func waitingJob(of entry:SaveEntry)->WorkItem? {items.first{!$0.isDone && family(of:$0)==entry.id}}
@@ -119,14 +76,13 @@ extension Model {
         }
     }
     func exportResult(_ id:UUID) {
-        guard let source=resultFile(id),saveExport==nil else{return}
+        guard let source=resultFile(id),!sharing else{return}
         Task {
-            do {
-                SaveExportFiles.removeOld()
-                let folder=try SaveExportFiles.makeFolder(),file=folder.appendingPathComponent(source.lastPathComponent)
-                try await Task.detached(priority:.userInitiated){try FileManager.default.copyItem(at:source,to:file)}.value
-                saveExport=SaveExportRequest(file:file,folder:folder)
-            } catch {fileNotice=FileNotice(title:"Export failed",message:error.localizedDescription)}
+            await offer {folder in
+                let file=folder.appendingPathComponent(source.lastPathComponent)
+                try await aside(.userInitiated) {try FileManager.default.copyItem(at:source,to:file)}
+                return file
+            }
         }
     }
 }
@@ -285,7 +241,7 @@ struct SaveFacts:View {
                     HStack(spacing:10) {
                         TextField("Name",text:$name).font(.body.weight(.medium)).autocorrectionDisabled().submitLabel(.done).onSubmit(keep)
                         Image(systemName:"pencil").font(.system(size:15)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    }.padding(.horizontal,16).frame(minHeight:48).background(RoundedRectangle(cornerRadius:14).fill(look.soft)).padding(.top,8)
+                    }.padding(.horizontal,16).frame(minHeight:48).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).padding(.top,8)
                     Text("Only changes the name in this app. The save itself is not touched.").font(.footnote).foregroundStyle(.secondary).padding(.top,8).padding(.bottom,10)
                     fact("Game",entry.game)
                     if entry.gameID != "imported" {fact("Game ID",entry.gameID)}
@@ -298,7 +254,7 @@ struct SaveFacts:View {
                     if !privacyMode,let copy=entry.editable,let id=model.items.first(where:{$0.id==copy.id})?.owner {account(id)}
                 }.padding(.horizontal,26).padding(.bottom,26)
             }
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide:false))
+        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
         .onAppear {name=entry.title}.onDisappear(perform:keep)
     }
 }

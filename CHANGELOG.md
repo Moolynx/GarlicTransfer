@@ -2,6 +2,39 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.0.0
+
+29 December 2026, based on GarlicTransfer 0.4.31
+
+### Import from Community
+
+- The size of every shared save stands beside it, without downloading it.
+- Tapping a shared save only picks it. It is downloaded after **Import** or **Prepare for My PS5**, with a **Stop** button.
+- A shared save goes to your PS5 as a whole and takes the place of all your saves of the game. Only your own settings stay. In the app it is a version of its own, so you can still upload your own saves later.
+
+### Activity
+
+- The clock opens a list of what is running, waiting and finished. Slide a line to the left to take it off the list, or tap a finished save to open its game.
+- The log is a page of its own, in plain words, with the technical details below. Its titles sort it. It is no longer in the settings.
+
+### PS5 and longer jobs
+
+- The bar at the bottom has a **Stop** button for what is running. **Disconnect from PS5** is in the PS5 status, which **Show** opens.
+- Changing the region, re-signing, exporting and importing show their steps in a window. **Stop** only deletes what is unfinished.
+- The app checks the free space before a download.
+
+### One look
+
+- All questions are asked in the app's own window. The upload window is larger.
+- One rule for colours: gold is picked, edited or shared, orange needs your attention, red deletes, loses or stops something, and green is done. Light themes use darker colours that are easier to read.
+- One name for each thing, such as **Import from PS5** and **Upload to PS5**, and plainer texts.
+
+### Battery and storage
+
+- The app wakes up less often: to search for your PS5, to ask GarlicSaves how busy it is, and to check your account.
+- In Low Power Mode it does not search for your PS5 by itself.
+- Temporary files are deleted after each job. **Settings**, **Storage** shows how much they take.
+
 ## 0.9.7
 
 27 December 2026, based on GarlicTransfer 0.4.31

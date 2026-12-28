@@ -127,28 +127,28 @@ struct GamePage:View {
         if picking {
             let all=Set(game.entries.map(\.id)),full=picks.saves.isSuperset(of:all)
             HStack(spacing:10) {
-                PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain,height:46) {picks=GamePicks();if !full {picks.turn(all)}}.padding(.horizontal,6)
-                PillButton(title:"Done",look:look,height:46) {picking=false;picks=GamePicks()}
+                PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain,height:ButtonHeight.normal) {picks=GamePicks();if !full {picks.turn(all)}}.padding(.horizontal,6)
+                PillButton(title:"Done",look:look,height:ButtonHeight.normal) {picking=false;picks=GamePicks()}
             }
         } else {
             HStack(spacing:10) {
-                PillButton(title:"Select",look:look,style:.plain,height:46) {picking=true;picks=GamePicks()}.padding(.horizontal,6)
+                PillButton(title:"Select",look:look,style:.plain,height:ButtonHeight.normal) {picking=true;picks=GamePicks()}.padding(.horizontal,6)
                 manage(game,upload:!step)
-                if step {PillButton(title:"Upload to PS5",look:look,style:.filled,height:46,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)}
+                if step {PillButton(title:"Upload to PS5",look:look,style:.filled,height:ButtonHeight.normal,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)}
             }
         }
     }
     private func header(_ game:GameEntries)->some View {
         VStack(alignment:.leading,spacing:14) {
             HStack(spacing:narrow ? 14 : 18) {
-                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:56,height:70,corner:8,picture:library.pictures[game.id])
+                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:56,height:70,corner:Corner.small,picture:library.pictures[game.id])
                 names(game)
                 Spacer(minLength:0)
                 if !below {buttons(game).fixedSize().layoutPriority(1)}
             }
             if below {buttons(game)}
         }
-        .padding(14).padding(.trailing,narrow ? 0 : 6).background(RoundedRectangle(cornerRadius:22).fill(look.raised))
+        .padding(14).padding(.trailing,narrow ? 0 : 6).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
     }
 
     // MARK: Saves
@@ -197,7 +197,7 @@ struct GamePage:View {
             if !both {Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)}
         }
         .padding(.horizontal,12).padding(.vertical,8).frame(minHeight:58)
-        .background(RoundedRectangle(cornerRadius:14).fill(on && both ? look.soft : Color.clear)).contentShape(Rectangle())
+        .background(RoundedRectangle(cornerRadius:Corner.row).fill(on && both ? look.soft : Color.clear)).contentShape(Rectangle())
         // While selecting, only the circle ticks it.
         .onTapGesture {choose(entry)}
         .onDrag {model.dragItem(entry.newest)}
@@ -269,7 +269,7 @@ struct GamePage:View {
                 if let game {content(game)}
                 else {
                     ContentUnavailableView {Label("No saves for this game",systemImage:"gamecontroller")} actions:{
-                        PillButton(title:"Get from PS5",look:look,style:.filled,action:actions.library.download).disabled(!model.canDownload)
+                        PillButton(title:"Import from PS5",look:look,style:.filled,action:actions.library.download).disabled(!model.canDownload)
                     }.frame(maxHeight:.infinity)
                 }
             }
@@ -289,7 +289,7 @@ struct GamePage:View {
 struct PanelCard:ViewModifier {
     let look:PadLook
     func body(content:Content)->some View {
-        content.background(look.raised).clipShape(RoundedRectangle(cornerRadius:22))
+        content.background(look.raised).clipShape(RoundedRectangle(cornerRadius:Corner.card))
     }
 }
 
@@ -478,10 +478,10 @@ private struct FilesPanel:View {
             } else {
                 let original=entry.step == .decrypt ? entry.original : nil
                 Text("This save is encrypted").font(.headline)
-                Text(original==nil ? "The app sends it as it is and can’t look inside." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
+                Text(original==nil ? "It is uploaded unchanged. The app cannot look inside." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:340)
                 if let original {
-                    PillButton(title:"Decrypt",look:look,style:.strong,height:46) {model.decrypt([original.id])}.disabled(original.blocked != nil || !model.canDecrypt).padding(.top,8)
+                    PillButton(title:"Decrypt",look:look,style:.strong,height:ButtonHeight.normal) {model.decrypt([original.id])}.disabled(original.blocked != nil || !model.canDecrypt).padding(.top,8)
                     if let blocked=original.blocked {Text(verbatim:blocked).font(.footnote).foregroundStyle(.secondary)}
                 }
             }

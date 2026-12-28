@@ -3,6 +3,26 @@ import XCTest
 @testable import GarlicCore
 
 final class ZipArchiveTests: FolderCase {
+    /// The windows for exporting and importing show how far it is.
+    func testCounting() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("counting-" + UUID().uuidString)
+        try Disk.makeFolder(place)
+        defer { try? FileManager.default.removeItem(at: place) }
+        final class Sum: @unchecked Sendable { var bytes = 0 }
+        let file = place.appendingPathComponent("a.bin"), zip = place.appendingPathComponent("a.zip"), sum = Sum()
+        try Data(repeating: 7, count: 300_000).write(to: file)
+        try Disk.$counter.withValue({ sum.bytes += $0 }) { try ZipArchive.pack([.init("a.bin", file)], to: zip, smaller: true) }
+        XCTAssertEqual(sum.bytes, 300_000)
+        sum.bytes = 0
+        try Disk.$counter.withValue({ sum.bytes += $0 }) { try ZipArchive(zip).unpack(to: place.appendingPathComponent("out")) }
+        XCTAssertGreaterThanOrEqual(sum.bytes, 300_000)
+        sum.bytes = 0
+        try Disk.$counter.withValue({ sum.bytes += $0 }) { try Disk.copy(file, to: place.appendingPathComponent("b.bin")) }
+        XCTAssertEqual(sum.bytes, 300_000)
+        // Nobody listens any more.
+        try Disk.copy(file, to: place.appendingPathComponent("c.bin"))
+        XCTAssertEqual(sum.bytes, 300_000)
+    }
     func testWhatIsPackedComesOutAgain() throws {
         let big = MadeUp.bytes(700_000), files = [("a.txt", Data("hello".utf8)), ("deep/er/ü.bin", big), ("empty", Data())]
         let zip = try ZipArchive(zip(files))

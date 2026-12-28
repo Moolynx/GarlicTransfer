@@ -123,11 +123,11 @@ private actor CoverStore {
     /// - Returns: what to say about it.
     func pulled(_ games: [String]) -> String {
         let key = "coversPulled", last = UserDefaults.standard.double(forKey: key), now = Date().timeIntervalSince1970
-        guard !refreshing else { return "Cover art is on its way" }
+        guard !refreshing else { return "Loading cover art" }
         guard now - last >= 3600 || now < last else { return "Cover art is up to date" }
         UserDefaults.standard.set(now, forKey: key)
         refresh(games)
-        return "Cover art is on its way"
+        return "Loading cover art"
     }
 
     /// The old covers stay until the new ones are here.
@@ -163,7 +163,7 @@ struct CoverPicture: View {
     let enabled: Bool
     var width: CGFloat? = 44
     var height: CGFloat? = 64
-    var corner: CGFloat = 8
+    var corner: CGFloat = Corner.small
     /// Large tiles show the name when there is no cover.
     var name: String?
     var picture: URL?
@@ -193,7 +193,7 @@ struct CoverPicture: View {
     var body: some View {
         // The picture fills the room it gets, and never asks for more.
         Color.clear.frame(width: width, height: height).frame(maxWidth: width == nil ? .infinity : nil, maxHeight: height == nil ? .infinity : nil)
-            .overlay { art }.clipShape(RoundedRectangle(cornerRadius: corner)).accessibilityHidden(true)
+            .overlay { art }.clipShape(RoundedRectangle(cornerRadius: min(corner, (width ?? 200) / 4))).accessibilityHidden(true)
             .task(id: "\(titleID) \(enabled) \(covers.version) \(picture?.path ?? "")") {
                 let file = picture
                 own = await Task.detached(priority: .utility) { file.flatMap { UIImage(contentsOfFile: $0.path) } }.value

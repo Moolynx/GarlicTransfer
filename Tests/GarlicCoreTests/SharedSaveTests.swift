@@ -100,14 +100,21 @@ final class SharedSaveTests:XCTestCase {
     func testAPlanTakesTheWholeSave()throws {
         let shared=try unpack(slot("a/","playline0")+slot("b/","playline4")+slot("c/","settings"))
         let next=SharedPlan(shared,mine:["playline0","playline9","settings"])
-        XCTAssertEqual(next.replaced,["playline0"]);XCTAssertEqual(next.added,["playline4"])
-        XCTAssertTrue(next.keepsSettings);XCTAssertTrue(next.keepsOthers)
+        XCTAssertEqual(next.parts,["playline0","playline4"])
+        XCTAssertTrue(next.keepsSettings)
         // Without own saves, everything goes along.
         let first=SharedPlan(shared,mine:[])
         XCTAssertEqual(first.parts,["playline0","playline4","settings"])
-        XCTAssertFalse(first.keepsSettings);XCTAssertFalse(first.keepsOthers)
+        XCTAssertFalse(first.keepsSettings)
         let only=SharedPlan(shared.filter(\.holdsSettings),mine:["settings"])
-        XCTAssertEqual(only.replaced,["settings"]);XCTAssertFalse(only.keepsSettings)
+        XCTAssertEqual(only.parts,["settings"]);XCTAssertFalse(only.keepsSettings)
+    }
+    func testSizeWithoutTheDownload() {
+        XCTAssertEqual(GarlicSaves.wholeSize(206,range:"bytes 0-0/1469432",length:"1"),1469432)
+        // The server sends everything, so its length is that of the file.
+        XCTAssertEqual(GarlicSaves.wholeSize(200,range:nil,length:"1469432"),1469432)
+        XCTAssertNil(GarlicSaves.wholeSize(206,range:"bytes 0-0/*",length:"1"))
+        XCTAssertNil(GarlicSaves.wholeSize(200,range:nil,length:nil));XCTAssertNil(GarlicSaves.wholeSize(404,range:nil,length:"22"))
     }
     func testNames() {
         XCTAssertEqual(SharedSaves.readable("sdimg_playline0"),"playline0")

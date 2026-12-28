@@ -196,7 +196,12 @@ public struct ZipArchive: Sendable {
             try Task.checkCancellation()
             let place = folder.appendingPathComponent(entry.name)
             try Disk.makeFolder(place.deletingLastPathComponent())
-            try Disk.write(place) { file in try read(entry) { try file.write(contentsOf: $0) } }
+            try Disk.write(place) { file in
+                try read(entry) {
+                    try file.write(contentsOf: $0)
+                    Disk.counter?($0.count)
+                }
+            }
         }
     }
 

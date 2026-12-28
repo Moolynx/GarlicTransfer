@@ -5,7 +5,7 @@ import GarlicCore
 /// Every page of the settings.
 enum SettingsPage: Hashable {
     case garlicSaves, accounts, console, appearance, themes, customTheme, textSize, appIcon
-    case storage, background, about, log, credits, legal, findAccountID, setup
+    case storage, background, about, credits, legal, findAccountID, setup
     case document(LegalDocument)
 
     /// The line in the list on the left that this page belongs to.
@@ -14,7 +14,7 @@ enum SettingsPage: Hashable {
         case .findAccountID: return .accounts
         case .setup: return .console
         case .themes, .customTheme, .textSize, .appIcon: return .appearance
-        case .log, .credits, .legal, .document: return .about
+        case .credits, .legal, .document: return .about
         case .garlicSaves, .accounts, .console, .appearance, .storage, .background, .about: return self
         }
     }
@@ -72,7 +72,6 @@ enum SettingsPage: Hashable {
         case .setup: SetupPage(model: model, look: look, signIn: { open(.garlicSaves) }, pair: { path = [] })
         case .storage: storage()
         case .background: BackgroundPage(model: model, look: look)
-        case .log: LogPage(model: model, look: look)
         default: morePages(page)
         }
     }
@@ -192,7 +191,7 @@ private struct OutsideMark: View {
         case .signedOut: return "You are not signed in."
         case .checking: return "Checking your account…"
         case .confirmed: return "Signed in"
-        case .refused: return "You were signed out. Your saves are kept. Sign in again to go on."
+        case .refused: return "You were signed out. Your saves are kept. Sign in again to continue."
         case .silent: return "GarlicSaves did not answer, so your account could not be checked."
         }
     }
@@ -256,7 +255,7 @@ private struct OutsideMark: View {
             .disabled(model.working)
         if model.working { Text("You can sign in when the work is done.").font(.footnote).foregroundStyle(.secondary) }
         if let words = model.signInProblem {
-            Text(verbatim: model.shown(words, privacy: privacyMode)).font(.footnote).foregroundStyle(.orange)
+            Text(verbatim: model.shown(words, privacy: privacyMode)).font(.footnote).foregroundStyle(Tone.orange)
         }
     }
 
@@ -341,7 +340,7 @@ private struct OutsideMark: View {
             }.disabled(!model.canSaveAccounts)
             SettingNote("A save only loads for the account it was encrypted for. The default account is chosen for you, and you can still pick another one each time.")
             if let error = model.accountsProblem {
-                Text(verbatim: model.shown(error, privacy: privacyMode)).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4)
+                Text(verbatim: model.shown(error, privacy: privacyMode)).font(.footnote).foregroundStyle(Tone.orange).padding(.horizontal, 4)
             }
             if !model.consoleUsers.isEmpty { ConsoleUsers(model: model, look: look) }
             SettingCard(look: look) {
@@ -351,7 +350,7 @@ private struct OutsideMark: View {
             }
         }
         .buttonStyle(.plain)
-        .sheet(item: $editing) { draft in AccountEditorView(draft: draft, model: model, look: look) }
+        .sheet(item: $editing) { draft in AccountEditorView(draft: draft, model: model, look: look).modifier(AskRoom(look: look)) }
     }
 }
 
@@ -379,7 +378,7 @@ private struct ConsoleUsers: View {
             if !privacyMode, let id = user.account {
                 IconButton(symbol: "doc.on.doc", name: "Copy Account ID") { UIPasteboard.general.string = id }
                 if model.accounts.accounts.contains(where: { $0.accountID.lowercased() == id.lowercased() }) { Text("Added").font(.subheadline).foregroundStyle(.secondary) }
-                else { PillButton(title: "Add", look: look, height: 36) { add(user, id) }.disabled(!model.canSaveAccounts) }
+                else { PillButton(title: "Add", look: look, height: ButtonHeight.row) { add(user, id) }.disabled(!model.canSaveAccounts) }
             }
         }.padding(.leading, 18).padding(.trailing, 12).frame(minHeight: 64).overlay(alignment: .bottom) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 18) }
     }
@@ -388,7 +387,7 @@ private struct ConsoleUsers: View {
         Text("On Your PS5").font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 4).padding(.bottom, -12).accessibilityAddTraits(.isHeader)
         SettingCard(look: look) { ForEach(Array(model.consoleUsers.enumerated()), id: \.element.id) { index, user in row(index + 1, user) } }
         SettingNote("The users of your PS5 when it was last connected. Add yours, so the app knows who your saves belong to.")
-        if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4) }
+        if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(Tone.orange).padding(.horizontal, 4) }
     }
 }
 
@@ -400,7 +399,7 @@ private struct ConsoleUsers: View {
     @ObservedObject var model: Model
     let look: PadLook
     let signIn: () -> Void
-    @State private var forgetting: NearbyPS5?
+    @Environment(\.ask) private var ask
     @State private var typing = false
 
     // MARK: The PS5s
@@ -421,13 +420,13 @@ private struct ConsoleUsers: View {
                 Text(verbatim: facts(console)).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Text(paired ? "Paired" : "Not Paired").font(.subheadline).foregroundStyle(paired ? Color.green : Color.secondary).fixedSize()
+            Text(paired ? "Paired" : "Not Paired").font(.subheadline).foregroundStyle(paired ? Tone.green : Color.secondary).fixedSize()
         }.frame(minHeight: 44).contentShape(Rectangle())
     }
     @ViewBuilder private func buttons(_ console: NearbyPS5) -> some View {
         let paired = console.isPaired
         if !model.signedIn {
-            Text("Sign in to GarlicSaves before you pair your PS5.").font(.footnote).foregroundStyle(.orange)
+            Text("Sign in to GarlicSaves before you pair your PS5.").font(.footnote).foregroundStyle(Tone.orange)
         }
         ButtonRow {
             if model.signedIn {
@@ -436,7 +435,10 @@ private struct ConsoleUsers: View {
             } else {
                 PillButton(title: "Sign In", look: look, style: .filled, action: signIn)
             }
-            if paired { PillButton(title: "Forget", look: look) { forgetting = console }.disabled(!model.canManageConsoles) }
+            if paired { PillButton(title: "Forget", look: look) {
+                ask(AppQuestion(title: "Forget This PS5?", message: "Your saves and accounts stay on this \(Here.device).", answers: [
+                    .init(title: "Forget", detail: "You have to pair it again before you can import or upload saves.", final: true) { model.forget(console) }]))
+            }.disabled(!model.canManageConsoles) }
         }
     }
     private func part(_ console: NearbyPS5, first: Bool, only: Bool) -> some View {
@@ -449,7 +451,7 @@ private struct ConsoleUsers: View {
 
     /// What the search came to, in everyday words.
     private var status: String {
-        if model.searching { return "Looking for your PS5…" }
+        if model.searching { return "Searching for your PS5…" }
         if !model.consoles.isEmpty { return "Choose the PS5 you want to use." }
         return model.shown(model.searchWords, privacy: privacyMode)
     }
@@ -530,14 +532,14 @@ private struct ConsoleUsers: View {
                 Text("Your PS5 shows it in Settings, Network, Connection Status, View Connection Status.").font(.footnote).foregroundStyle(.secondary)
                 PrivateField("Such as 192.168.1.20", text: $model.typedAddress)
                     .keyboardType(.numbersAndPunctuation).autocorrectionDisabled().onSubmit { lookThere() }
-                    .padding(.horizontal, 16).frame(minHeight: 48).background(RoundedRectangle(cornerRadius: 14).fill(look.soft))
-                PillButton(title: "Look There", look: look) { lookThere() }.disabled(!model.canManageConsoles)
+                    .padding(.horizontal, 16).frame(minHeight: 48).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft))
+                PillButton(title: "Search This Address", look: look) { lookThere() }.disabled(!model.canManageConsoles)
             }
         }
     }
     private var searches: some View {
         SettingCard(look: look) {
-            search("Look Again", "For the PS5 you used last", first: true) { model.search(.again) }
+            search("Search Again", "For the PS5 you used last", first: true) { model.search(.again) }
             search("Search the Whole Network", "Finds every PS5 at home") { model.search(.everywhere) }
             address
             SettingRow(title: "Reconnect Automatically", detail: "Finds your PS5 again when you open the app. No saves are moved.", look: look) {
@@ -571,12 +573,6 @@ private struct ConsoleUsers: View {
             transfers
         }
         .buttonStyle(.plain)
-        .alert("Forget This PS5?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { console in
-            Button("Forget", role: .destructive) { model.forget(console) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("You have to pair it again before you can get or send saves. Your saves and accounts stay on this \(Here.device).")
-        }
     }
 }
 
@@ -603,7 +599,7 @@ private struct ConsoleUsers: View {
                 }
                 link("Themes", model.looks.name, to: .themes)
                 SettingRow(title: "Game Covers", detail: "From PlayStation, kept on this \(Here.device)", look: look) { Toggle("Game Covers", isOn: $covers).labelsHidden() }
-                SettingRow(title: "New Pictures", detail: "Gets every cover again", look: look) {
+                SettingRow(title: "New Pictures", detail: "Downloads every cover again", look: look) {
                     RefreshCoversButton(model: model).labelStyle(.titleOnly).font(.subheadline)
                 }
             }
@@ -621,17 +617,17 @@ private struct ConsoleUsers: View {
     let look: PadLook
 
     private func frame(_ on: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 14).strokeBorder(on ? Color.primary : Color.primary.opacity(0.18), lineWidth: on ? 2 : 1)
+        RoundedRectangle(cornerRadius: Corner.row).strokeBorder(on ? Color.primary : Color.primary.opacity(0.18), lineWidth: on ? 2 : 1)
     }
     private func tile(_ theme: Theme) -> some View {
         let on = !model.looks.isOwn && model.looks.theme == theme
         return Button { model.looks.use(theme) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
-                    RoundedRectangle(cornerRadius: 8).fill(theme.card(scheme)).frame(height: 32)
+                    RoundedRectangle(cornerRadius: Corner.small).fill(theme.card(scheme)).frame(height: 32)
                     Spacer(minLength: 0)
                     Capsule().fill(theme.button).frame(width: 90, height: 16)
-                }.padding(14).frame(height: 104).background(RoundedRectangle(cornerRadius: 14).fill(theme.ground(scheme))).overlay { frame(on) }
+                }.padding(14).frame(height: 104).background(RoundedRectangle(cornerRadius: Corner.row).fill(theme.ground(scheme))).overlay { frame(on) }
                 Text(verbatim: theme.name).font(.subheadline).foregroundStyle(on ? Color.primary : Color.secondary)
             }.contentShape(Rectangle())
         }.accessibilityAddTraits(on ? .isSelected : [])
@@ -641,7 +637,7 @@ private struct ConsoleUsers: View {
         return NavigationLink(value: SettingsPage.customTheme) {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "pencil").font(.system(size: 20)).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 104)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(look.raised)).overlay { frame(on) }.accessibilityHidden(true)
+                    .background(RoundedRectangle(cornerRadius: Corner.row).fill(look.raised)).overlay { frame(on) }.accessibilityHidden(true)
                 HStack {
                     Text("Custom Theme").font(.subheadline).foregroundStyle(on ? Color.primary : Color.secondary)
                     Spacer(minLength: 4)
@@ -675,11 +671,11 @@ private struct ConsoleUsers: View {
             }
             Spacer(minLength: 12)
             Text("Upload to PS5").font(.subheadline.weight(.semibold)).foregroundStyle(look.onButton).lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 18).frame(height: 38).background(Capsule().fill(look.button))
+                .padding(.horizontal, 18).frame(height: ButtonHeight.row).background(Capsule().fill(look.button))
         }
-        .padding(16).background(RoundedRectangle(cornerRadius: 12).fill(look.raised))
-        .padding(18).background(RoundedRectangle(cornerRadius: 18).fill(look.ground))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1) }
+        .padding(16).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.raised))
+        .padding(18).background(RoundedRectangle(cornerRadius: Corner.card).fill(look.ground))
+        .overlay { RoundedRectangle(cornerRadius: Corner.card).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1) }
         .accessibilityHidden(true)
     }
     private func row(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, first: Bool = false, _ colour: Color, _ part: Looks.Part) -> some View {
@@ -764,7 +760,7 @@ private struct ConsoleUsers: View {
     private var head: some View {
         HStack(spacing: 16) {
             Image(icons.icon.preview).resizable().scaledToFit().frame(width: 60, height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
+                .clipShape(RoundedRectangle(cornerRadius: Corner.row, style: .continuous)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("GarlicTransfer").font(.title3.weight(.semibold))
                 Text(verbatim: "Version " + AppBuild.display).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
@@ -777,10 +773,7 @@ private struct ConsoleUsers: View {
         SettingsColumn(title: "About", look: look) {
             head
             SettingCard(look: look) {
-                NavigationLink(value: SettingsPage.log) {
-                    SettingRow(title: "Activity Log", detail: "What the app did, for when something goes wrong", look: look, first: true) { SettingValue(value: "") }
-                }
-                NavigationLink(value: SettingsPage.credits) { SettingRow(title: "Credits", look: look) { SettingValue(value: "") } }
+                NavigationLink(value: SettingsPage.credits) { SettingRow(title: "Credits", look: look, first: true) { SettingValue(value: "") } }
                 NavigationLink(value: SettingsPage.legal) { SettingRow(title: "Licences and Privacy", look: look) { SettingValue(value: "") } }
                 Link(destination: ProjectLinks.home) {
                     SettingRow(title: "Source Code and Contact", detail: "On GitHub, where everyone can read along", look: look) { OutsideMark() }
@@ -788,54 +781,6 @@ private struct ConsoleUsers: View {
             }
             SettingNote("This is an unofficial app. Sony has not made or approved it.")
         }.buttonStyle(.plain)
-    }
-}
-
-extension Model {
-    /// Opens the share window with the log as a text file, without what is private in it.
-    func shareLog() {
-        do {
-            SaveExportFiles.removeOld()
-            let folder = try SaveExportFiles.makeFolder(), file = folder.appendingPathComponent("GarlicTransfer Log.txt")
-            try logText.write(to: file, atomically: true, encoding: .utf8)
-            saveExport = SaveExportRequest(file: file, folder: folder)
-        } catch { fileNotice = FileNotice(title: "Export failed", message: error.localizedDescription) }
-    }
-}
-
-@MainActor private struct LogPage: View {
-    @AppStorage("privacyMode") private var privacyMode = false
-    @ObservedObject var model: Model
-    let look: PadLook
-    @State private var clearing = false
-
-    private func row(_ line: LogLine) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(verbatim: line.date.formatted(date: .omitted, time: .shortened)).foregroundStyle(.secondary).monospacedDigit().frame(width: 66, alignment: .leading)
-            Text(verbatim: line.words).foregroundStyle(Color.primary).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }.font(.footnote)
-    }
-
-    var body: some View {
-        let lines = Array(model.logLines.reversed().prefix(500))
-        SettingsColumn(title: "Activity Log", look: look) {
-            ButtonRow {
-                PillButton(title: "Share", look: look) { model.shareLog() }
-                PillButton(title: "Clear", look: look) { clearing = true }
-            }.disabled(lines.isEmpty)
-            SettingCard(look: look) {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if lines.isEmpty { Text("Nothing here.").font(.callout).foregroundStyle(.secondary) }
-                    ForEach(lines) { line in row(line) }
-                }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            SettingNote("The newest is at the top, and it goes back three hours. Have a look before you share it, there may still be names in it.")
-        }
-        .alert("Clear the Log?", isPresented: $clearing) {
-            Button("Clear", role: .destructive) { model.clearLog() }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 }
 

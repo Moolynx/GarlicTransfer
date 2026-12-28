@@ -8,17 +8,21 @@ struct LogLine: Codable, Identifiable {
     let date: Date
     let topic: String
     let words: String
+    /// More about it, such as the save and its size.
+    var detail: String?
+    /// Something went wrong that nobody asked for.
+    var problem: Bool?
 
-    var text: String { "\(date.ISO8601Format()) [\(topic)] \(words)" }
+    var text: String { "\(date.ISO8601Format()) [\(topic)] \(words)" + (detail.map { " (\($0))" } ?? "") }
 }
 
 /// The log: what the app did in the last three hours. Keys, accounts, names and
 /// addresses never get into it, so it can be shown to somebody who helps.
 extension Model {
-    func log(_ topic: String, _ words: String) {
+    func log(_ topic: String, _ words: String, _ detail: String? = nil, problem: Bool = false) {
         let words = String(hidingPeople(words.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(1000))
         guard !words.isEmpty, logLines.last.map({ $0.topic != topic || $0.words != words }) ?? true else { return }
-        let line = LogLine(date: Date(), topic: topic, words: words)
+        let line = LogLine(date: Date(), topic: topic, words: words, detail: detail.map(hidingPeople), problem: problem ? true : nil)
         logLines.append(line)
         if busy, topic != "PS5" {
             workLines.append(line)
@@ -29,6 +33,16 @@ extension Model {
 
     func tidyLog(_ now: Date = Date()) {
         logLines.removeAll { $0.date < now.addingTimeInterval(-3 * 3600) }
+        // Lines come many at a time, so they are written down together.
+        guard logTask == nil else { return }
+        logTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            self?.keepLog()
+        }
+    }
+    func keepLog() {
+        logTask?.cancel()
+        logTask = nil
         try? JSONEncoder().encode(logLines).write(to: logFile, options: [.atomic, .completeFileProtection])
     }
 

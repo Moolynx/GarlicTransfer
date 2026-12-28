@@ -114,7 +114,7 @@ def source(ipa, commit, log, date):
     look = {"iconURL": icon, "tintColor": "#40C9D8"}
     release = {"version": version, "buildVersion": build, "date": date, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "minOSVersion": facts["MinimumOSVersion"],
                "downloadURL": f"https://github.com/{PROJECT}/releases/download/{version}-{build}/{ipa.name}",
-               "localizedDescription": f"Build {build}. Keep a copy of your saves before you send any to your PS5.\n\n{changes(version, log)}"}
+               "localizedDescription": f"Build {build}. Keep a copy of your saves before you upload any to your PS5.\n\n{changes(version, log)}"}
     app = {"name": "GarlicTransfer", "bundleIdentifier": APP, "developerName": "Moolynx", "subtitle": "Keep your PS5 saves on your iPad", "category": "utilities",
            "localizedDescription": "A companion app for GarlicSaves. Copies your PS5 saves to your iPad, keeps them organised, and sends them back when you need them.",
            "appPermissions": {"entitlements": [], "privacy": {key: text for key, text in facts.items() if key.endswith("UsageDescription")}}, "versions": [release],

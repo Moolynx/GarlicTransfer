@@ -23,7 +23,8 @@ import Foundation
     /// All of it came back, and is being looked at now.
     func cameBack(_ id: UUID)
     /// Something for the log.
-    func note(_ words: String)
+    /// - Parameter id: the save it is about, if it is about one.
+    func note(_ words: String, about id: UUID?)
     /// These have a result now. Decrypted saves are there as folders, too, which the host may take.
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async
     /// A job is over, one way or another.
@@ -167,17 +168,17 @@ public struct WorkLimits: Sendable {
         var line = host.line
         line.send(id, with: parcel.others, images: parcel.images)
         try host.keep(line, anyway: false)
-        if !parcel.others.isEmpty { host.note("Sending \(parcel.others.count + 1) saves together.") }
+        if !parcel.others.isEmpty { host.note("Uploading \(parcel.others.count + 1) saves together", about: id) }
         let job: Job
         do {
             do { job = try await submit(id, item, parcel.file) } catch let error where parcel.others.isEmpty && Self.isTooLarge(error) && item.operation != .encrypt {
                 // GarlicSaves has other limits for archives than for the save itself.
                 let zip = staging.appendingPathComponent("save.zip"), file = parcel.file
-                host.note("GarlicSaves refused the save as it is. Sending it as a ZIP.")
+                host.note("GarlicSaves did not take the save as it is. Uploading it as a ZIP", about: id)
                 try await aside { try ZipArchive.pack([ZipArchive.Item(file.lastPathComponent, file)], to: zip) }
                 job = try await submit(id, item, zip)
             } catch let error where parcel.others.isEmpty && item.operation == .encrypt && Self.isRefusal(error) && (try? ZipArchive(parcel.file).isCompressed) == true {
-                host.note("GarlicSaves refused the compressed save. Sending it without compression.")
+                host.note("GarlicSaves did not take the compressed save. Uploading it without compression", about: id)
                 job = try await submit(id, item, try await loosen(parcel.file, staging))
             }
         } catch {
@@ -192,11 +193,11 @@ public struct WorkLimits: Sendable {
         line = host.line
         line.accept(id, job)
         try host.keep(line, anyway: true)
-        host.note("GarlicSaves accepted \(parcel.others.isEmpty ? "a save" : "\(parcel.others.count + 1) saves") to \(operation.rawValue).")
+        host.note("GarlicSaves accepted \(parcel.others.isEmpty ? "a save" : "\(parcel.others.count + 1) saves") to \(operation.rawValue)", about: id)
     }
 
     private func submit(_ id: UUID, _ item: WorkItem, _ file: URL) async throws -> Job {
-        try await garlic.send(file, for: item.operation, account: item.account, news: { [weak self] words in await self?.host.note(words) }, tell: { [weak self] news in await self?.host.tell(id, news) }, progress: { [weak self] done, total in
+        try await garlic.send(file, for: item.operation, account: item.account, news: { [weak self] words in await self?.host.note(words, about: id) }, tell: { [weak self] news in await self?.host.tell(id, news) }, progress: { [weak self] done, total in
             await self?.host.tell(id, WorkStep(.uploading, done: done, total: total), "")
         })
     }
@@ -269,8 +270,8 @@ public struct WorkLimits: Sendable {
         case .waiting: host.tell(id, WorkStep(.waiting), "In the queue")
         case .working: host.tell(id, WorkStep(.processing), "Processing…")
         case .arriving(let done, let total): host.tell(id, WorkStep(.downloading, done: done, total: total), "")
-        case .said(let words): host.note(words)
-        case .again(let seconds): host.note("The connection broke. Trying again in \(seconds) seconds.")
+        case .said(let words): host.note(words, about: id)
+        case .again(let seconds): host.note("The connection broke. Trying again in \(seconds) seconds.", about: id)
         }
     }
 
@@ -340,7 +341,7 @@ public struct WorkLimits: Sendable {
     private func refused(_ id: UUID, _ error: any Error) async throws {
         if error is CancellationError { throw error }
         if error is Apart {
-            host.note("GarlicSaves refused saves that were sent together. Sending them one at a time.")
+            host.note("GarlicSaves did not take saves that were uploaded together. Uploading them one at a time", about: nil)
             return
         }
         _ = await host.failed(error)
@@ -350,7 +351,7 @@ public struct WorkLimits: Sendable {
         } else if Self.isRefusal(error) {
             skipped.insert(id)
             trouble = trouble ?? error
-            host.note("A save was refused: " + error.localizedDescription)
+            host.note("A save was refused: " + error.localizedDescription, about: id)
         } else { stop = stop ?? error }
     }
 
@@ -376,7 +377,7 @@ public struct WorkLimits: Sendable {
         }
         try host.keep(line, anyway: true)
         trouble = trouble ?? error
-        host.note(error.localizedDescription)
+        host.note("GarlicSaves could not process a save: " + error.localizedDescription, about: id)
         // Once can be the save. Twice in a row is probably not.
         if failures > 1 { stop = stop ?? trouble }
     }

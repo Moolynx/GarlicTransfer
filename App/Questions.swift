@@ -1,0 +1,150 @@
+import SwiftUI
+import GarlicCore
+
+/// A question of the app. All of them look the same, and every answer says what it does.
+struct AppQuestion: Identifiable {
+    struct Answer: Identifiable {
+        let id = UUID()
+        let title: String
+        var detail = ""
+        /// Deletes or loses something, so it is red.
+        var final = false
+        let action: () -> Void
+    }
+    /// One of several to choose from before going on.
+    struct Choice: Identifiable {
+        let id: String
+        let title: String
+        var detail = ""
+    }
+    var id = UUID()
+    let title: String
+    var message = ""
+    var answers: [Answer] = []
+    var choices: [Choice] = []
+    /// Gets the choice.
+    var go: (String) -> Void = { _ in }
+    var cancel = "Cancel"
+    var cancelled: () -> Void = {}
+
+    /// Something to know, with nothing to decide.
+    static func notice(_ title: String, _ message: String, id: UUID = UUID()) -> AppQuestion { AppQuestion(id: id, title: title, message: message, cancel: "OK") }
+}
+
+struct QuestionWindow: View {
+    let question: AppQuestion
+    let look: PadLook
+    let close: () -> Void
+    @State private var chosen: String?
+
+    private func leave() { close(); question.cancelled() }
+    private func words(_ title: String, _ detail: String, final: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title).font(.callout.weight(.medium)).foregroundStyle(final ? Tone.red : Color.primary)
+            if !detail.isEmpty { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary) }
+        }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func box<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 14) { content() }.padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft)).contentShape(Rectangle())
+    }
+    private func choice(_ choice: AppQuestion.Choice) -> some View {
+        let on = chosen == choice.id
+        return Button { chosen = choice.id } label: {
+            box {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.system(size: 21)).foregroundStyle(on ? look.accent : Color.secondary).accessibilityHidden(true)
+                words(choice.title, choice.detail)
+            }
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private var list: some View {
+        VStack(spacing: 8) {
+            ForEach(question.choices) { choice($0) }
+            ForEach(question.answers) { answer in
+                Button { close(); answer.action() } label: { box { words(answer.title, answer.detail, final: answer.final) } }.buttonStyle(.plain).hoverEffect(.highlight)
+            }
+        }
+    }
+    @ViewBuilder private var buttons: some View {
+        if question.choices.isEmpty {
+            PillButton(title: LocalizedStringKey(question.cancel), look: look, style: .plain, wide: true, action: leave).keyboardShortcut(.cancelAction).padding(.top, 6)
+        } else {
+            HStack(spacing: 10) {
+                PillButton(title: LocalizedStringKey(question.cancel), look: look, style: .plain, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
+                PillButton(title: "Continue", look: look, style: .filled, height: ButtonHeight.main, wide: true) {
+                    if let chosen { close(); question.go(chosen) }
+                }.disabled(chosen == nil)
+            }.padding(.top, 14).padding(.bottom, 12)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: leave).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: question.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                if !question.message.isEmpty { Text(verbatim: question.message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8) }
+                // Many users, or a small window with large text.
+                if !question.choices.isEmpty || !question.answers.isEmpty { ScrollView { list }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: question.choices.count < 7).padding(.top, 18) }
+                buttons
+            }
+            .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 8).frame(maxWidth: 400)
+            .background(RoundedRectangle(cornerRadius: Corner.card).fill(look.raised)).padding(20)
+            .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+        }
+        .onAppear { chosen = question.choices.first?.id }
+    }
+}
+
+extension View {
+    /// Asks in front of this page or window.
+    func asks(_ question: Binding<AppQuestion?>, _ look: PadLook) -> some View {
+        overlay { if let now = question.wrappedValue { QuestionWindow(question: now, look: look) { question.wrappedValue = nil }.id(now.id) } }
+    }
+}
+
+extension Model {
+    /// Asked before the PS5 is let go, wherever the button is.
+    var disconnectQuestion: AppQuestion {
+        let done = getGames.filter { $0.state == .done }.count
+        let words = done == 0 ? "" : done == 1 ? "The saves of 1 game have arrived. " : "The saves of \(done) games have arrived. "
+        return AppQuestion(title: "Disconnect from PS5?", message: words + "Your PS5 restarts by itself and is ready to play again.", answers: [
+            .init(title: "Disconnect", detail: "What has arrived stays here.", final: true) { [weak self] in self?.disconnect() }])
+    }
+    /// Asked before a transfer with the PS5 ends.
+    var stopTransferQuestion: AppQuestion {
+        let title: String, detail: String
+        switch transferKind {
+        case .send: (title, detail) = ("Stop the Upload?", sendPhase == .sending ? "Your PS5 may have only some of the saves then. Upload them again before you play." : "Nothing has been uploaded yet.")
+        case .pair: (title, detail) = ("Stop Pairing?", "You can pair again at any time.")
+        case .get, nil: (title, detail) = ("Stop the Import?", "What has arrived stays. If your PS5 stays on its Data Transfer screen, restart it yourself.")
+        }
+        return AppQuestion(title: title, answers: [.init(title: "Stop", detail: detail, final: true) { [weak self] in self?.stopTransfer() }])
+    }
+    /// Asked before the app's own work ends, wherever the button is.
+    func stopQuestion(_ operation: GarlicCore.Operation) -> AppQuestion {
+        let doing = operation == .encrypt ? "Encrypting" : operation == .resign ? "Re-signing" : "Decrypting"
+        var answers = [AppQuestion.Answer(title: "Stop \(doing)", detail: "Takes the unfinished saves out of the queue", final: true) { [weak self] in self?.stop(operation) }]
+        if busy { answers.append(.init(title: "Pause", detail: "You can resume it later") { [weak self] in self?.pause() }) }
+        return AppQuestion(title: "Stop \(doing)?", message: "Finished saves stay. The others stay on this \(Here.device) as they were.", answers: answers)
+    }
+}
+
+/// Lets anything on a page or in a window ask, in front of all of it. A window gets its
+/// AskRoom where it is opened, because a view cannot see what it sets for the views inside.
+struct AskAction {
+    let action: @MainActor (AppQuestion) -> Void
+    @MainActor func callAsFunction(_ question: AppQuestion) { action(question) }
+}
+private struct AskKey: EnvironmentKey { static let defaultValue = AskAction { _ in } }
+extension EnvironmentValues {
+    var ask: AskAction {
+        get { self[AskKey.self] }
+        set { self[AskKey.self] = newValue }
+    }
+}
+struct AskRoom: ViewModifier {
+    let look: PadLook
+    @State private var question: AppQuestion?
+    func body(content: Content) -> some View { content.environment(\.ask, AskAction { question = $0 }).asks($question, look) }
+}

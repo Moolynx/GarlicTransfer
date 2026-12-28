@@ -23,7 +23,7 @@ public enum GarlicError: LocalizedError, Equatable {
         case .told(let text), .failed(let text): return text
         case .answered(let status, let words), .turnedAway(let status, let words): return "GarlicSaves answered \(status): \(words)"
         case .notSent(let why): return "The save did not get to GarlicSaves. \(why)"
-        case .unclear(let what): return "GarlicSaves may already have this save (\(what)). Look at your GarlicSaves dashboard before you send it again."
+        case .unclear(let what): return "GarlicSaves may already have this save (\(what)). Check your GarlicSaves dashboard before you upload it again."
         case .slowDown: return "GarlicSaves is asking for a short rest. What it already accepted is kept."
         case .tooLate: return "GarlicSaves took too long. It keeps what it accepted, so you can carry on later."
         }

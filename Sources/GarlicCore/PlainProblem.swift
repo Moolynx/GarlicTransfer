@@ -50,7 +50,7 @@ public struct PlainProblem: Equatable, Sendable {
         case is URLError, GarlicError.notSent: return unreachable
         case GarlicError.tooLate: return problem("GarlicSaves took too long", "It keeps what it accepted, so you can carry on later.")
         case GarlicError.slowDown: return problem("GarlicSaves is asking you to slow down", "Wait a minute, then try again.")
-        case GarlicError.unclear: return problem("GarlicSaves may already have this save", "Look at your GarlicSaves dashboard before you send it again.", retry: false)
+        case GarlicError.unclear: return problem("GarlicSaves may already have this save", "Check your GarlicSaves dashboard before you upload it again.", retry: false)
         case GarlicError.failed(let words): return problem("GarlicSaves could not process this save", words)
         case GarlicError.told(GarlicQueue.fullText): return problem("The free queue is full", "Try again when there is space.")
         case GarlicError.told(GarlicQueue.closedText): return problem("The free queue is closed", GarlicQueue.closedText)

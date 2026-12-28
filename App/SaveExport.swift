@@ -32,12 +32,6 @@ enum SaveExportFiles {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:Disk.unlockedOnce)
         return folder
     }
-    static func removeOld() {
-        let fm=FileManager.default,root=fm.temporaryDirectory
-        for name in (try? fm.contentsOfDirectory(atPath:root.path)) ?? [] where name.hasPrefix(prefix) {
-            try? fm.removeItem(at:root.appendingPathComponent(name,isDirectory:true))
-        }
-    }
     /// Private downloads are stored under random names. Copy them under their
     /// PS5 names, in one folder when there is more than one.
     static func copyOriginals(_ sources:[Source],title:String,into folder:URL)throws->URL {

@@ -8,7 +8,7 @@ import GarlicCore
 private extension View {
     /// The box around something to type.
     func typingBox(_ look: PadLook) -> some View {
-        padding(.horizontal, 16).frame(minHeight: 50).background(RoundedRectangle(cornerRadius: 14).fill(look.soft))
+        padding(.horizontal, 16).frame(minHeight: 50).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft))
     }
 }
 
@@ -31,7 +31,7 @@ private struct WindowButton: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            PillButton(title: title, look: look, style: .filled, height: 50, wide: true, action: action)
+            PillButton(title: title, look: look, style: .filled, height: ButtonHeight.main, wide: true, action: action)
             if let detail {
                 Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
@@ -94,7 +94,7 @@ private struct WindowButton: View {
                         row(model.name(of: saved, privacy: privacyMode), privacyMode ? nil : saved.accountID, id: saved.id)
                     }
                     row("Another Account", nil, id: nil)
-                }.background(RoundedRectangle(cornerRadius: 16).fill(look.soft.opacity(0.6))).clipShape(RoundedRectangle(cornerRadius: 16))
+                }.background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6))).clipShape(RoundedRectangle(cornerRadius: Corner.card))
             }
             if chosen == nil { AccountIDField(text: $typed, look: look) }
         }
@@ -119,7 +119,7 @@ struct AccountDraft: Identifiable {
     @State private var accountID = ""
     @State private var problem: String?
     @State private var finding = false
-    @State private var deleting = false
+    @Environment(\.ask) private var ask
 
     private var title: LocalizedStringKey {
         if finding { return "Find an Account ID" }
@@ -155,7 +155,10 @@ struct AccountDraft: Identifiable {
                             if model.accounts.defaultID == id { Text("This is your default account.").font(.subheadline).foregroundStyle(.secondary) }
                             else { PillButton(title: "Make Default", look: look) { model.setDefaultAccount(id) } }
                             Spacer(minLength: 0)
-                            Button("Delete", role: .destructive) { deleting = true }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            Button("Delete", role: .destructive) {
+                                ask(AppQuestion(title: "Delete This Account?", message: "Your saves stay as they are.", answers: [
+                                    .init(title: "Delete", detail: "Only takes it off this list", final: true) { model.removeAccount(id); dismiss() }]))
+                            }.foregroundStyle(Tone.red).font(.subheadline.weight(.medium)).frame(minHeight: 44)
                         }.disabled(!model.canSaveAccounts).padding(.top, 14)
                     }
                 }.padding(.horizontal, 26).padding(.vertical, 8)
@@ -187,10 +190,6 @@ struct AccountDraft: Identifiable {
             name = draft.name
             accountID = draft.accountID
         }
-        .alert("Delete This Account?", isPresented: $deleting) {
-            Button("Delete", role: .destructive) { if let id = draft.id { model.removeAccount(id) }; dismiss() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("It is only taken off this list. Your saves stay as they are.") }
     }
 }
 
@@ -205,7 +204,7 @@ struct AccountDraft: Identifiable {
     var body: some View {
         SettingsColumn(title: "Find an Account ID", look: look) {
             AccountIDHelp(model: model, look: look, button: "Add") { found in editing = found }
-        }.sheet(item: $editing) { draft in AccountEditorView(draft: draft, model: model, look: look) }
+        }.sheet(item: $editing) { draft in AccountEditorView(draft: draft, model: model, look: look).modifier(AskRoom(look: look)) }
     }
 }
 
@@ -244,7 +243,7 @@ struct AccountDraft: Identifiable {
             }
             Spacer(minLength: 0)
             if known { Text("Added").font(.subheadline).foregroundStyle(.secondary) }
-            else { PillButton(title: button, look: look, height: 36) { use(AccountDraft(name: user.name, accountID: user.id)) } }
+            else { PillButton(title: button, look: look, height: ButtonHeight.row) { use(AccountDraft(name: user.name, accountID: user.id)) } }
         }.padding(.horizontal, 16).frame(minHeight: 62)
     }
     private func way(_ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
@@ -259,11 +258,11 @@ struct AccountDraft: Identifiable {
         VStack(alignment: .leading, spacing: 22) {
             Text("An Account ID says who a save belongs to. It is not your PSN name. It has 16 characters, such as 0123456789abcdef.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            way("From Your PS5", "Get one of your saves from the PS5 with this app. Everybody whose saves you got is listed here.")
+            way("From Your PS5", "Import one of your saves from the PS5. Every user whose saves you imported is listed here.")
             if !users.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(users.enumerated()), id: \.element.id) { index, user in row(user, number: index + 1) }
-                }.background(RoundedRectangle(cornerRadius: 16).fill(look.soft.opacity(0.6)))
+                }.background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6)))
             }
             way("From a Decrypted Save", "Open the menu of the save and choose Details. The Account ID is at the bottom.")
             way("From a PS4", """
@@ -295,10 +294,10 @@ struct AccountDraft: Identifiable {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if unchanged {
-                        Text("The app sends it as it is and can't look inside.")
+                        Text("It is uploaded unchanged. The app cannot look inside.")
                             .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
                     }
-                    WindowLabel(unchanged ? "Which account is it encrypted for?" : "Who are the saves for?")
+                    WindowLabel("Who Is It For?")
                     AccountChoices(model: model, look: look,
                                    chosen: Binding(get: { model.accounts.selectedID }, set: { model.selectAccount($0) }), typed: $model.typedAccount)
                     if let error = model.accountsProblem { WindowNote(text: Text(verbatim: error), look: look) }
@@ -482,7 +481,7 @@ private struct HandoffGroup: Identifiable {
     }
     @ViewBuilder private func account(_ saves: [HandoffSave]) -> some View {
         let found = owners(saves)
-        WindowLabel("Who are the saves for?")
+        WindowLabel("Who Is It For?")
         AccountChoices(model: model, look: look, chosen: Binding(get: { chosen }, set: { id in
             chosen = id
             decided = true
@@ -507,7 +506,7 @@ private struct HandoffGroup: Identifiable {
         let state = SaveTicks.state(group.ids, ticked: ticked, available: group.ids), open = !closed.contains(group.id)
         return HStack(spacing: 10) {
             SaveTickButton(state: state, name: group.first.game, look: look) { toggle(group.ids) }
-            CoverPicture(titleID: group.first.gameID, accent: look.accent, enabled: look.covers, width: 34, height: 42, corner: 6,
+            CoverPicture(titleID: group.first.gameID, accent: look.accent, enabled: look.covers, width: 34, height: 42, corner: Corner.small,
                                picture: model.library.pictures[group.first.gameID])
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: group.first.game).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -538,16 +537,16 @@ private struct HandoffGroup: Identifiable {
         VStack(alignment: .leading, spacing: 2) {
             head(group, user: user)
             if !closed.contains(group.id) { ForEach(group.saves) { save in row(save, account: group.mixed) } }
-        }.padding(.horizontal, 10).padding(.vertical, 8).background(RoundedRectangle(cornerRadius: 16).fill(look.soft.opacity(0.6)))
+        }.padding(.horizontal, 10).padding(.vertical, 8).background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6)))
     }
     @ViewBuilder private func list(_ saves: [HandoffSave]) -> some View {
         let all = Set(saves.map(\.id)), keys = Set(saves.map(\.ownerKey)).sorted()
         HStack {
-            WindowLabel("Which saves?")
+            WindowLabel("Which Saves?")
             Spacer(minLength: 8)
             if saves.count > 1 {
                 let full = all.isSubset(of: ticked)
-                PillButton(title: full ? "Select None" : "Select All", look: look, style: .plain, height: 36) { ticked = full ? [] : all }
+                PillButton(title: full ? "Select None" : "Select All", look: look, style: .plain, height: ButtonHeight.row) { ticked = full ? [] : all }
             }
         }.padding(.top, 8)
         if saves.isEmpty {
@@ -561,7 +560,7 @@ private struct HandoffGroup: Identifiable {
     private var title: LocalizedStringKey {
         switch draft.operation {
         case .decrypt: return "Decrypt Saves"
-        case .encrypt: return draft.thenUpload ? "Encrypt and Send for…" : "Encrypt for…"
+        case .encrypt: return draft.thenUpload ? "Encrypt and Upload for…" : "Encrypt for…"
         case .resign: return "Re-sign for…"
         }
     }

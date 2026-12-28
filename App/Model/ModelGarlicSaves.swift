@@ -46,7 +46,7 @@ extension Model {
                 // It counts right now either way. Only after the next start it would be gone.
                 do { try SavedSignIn.keep(next) } catch {
                     signInProblem = "You are signed in, but only until you close the app. " + error.localizedDescription
-                    log("GarlicSaves", error.localizedDescription)
+                    log("GarlicSaves", error.localizedDescription, problem: true)
                 }
                 log("GarlicSaves", "Signed in")
                 signingIn = false
@@ -54,7 +54,7 @@ extension Model {
             } catch {
                 guard !Task.isCancelled else { return }
                 signInProblem = error.localizedDescription
-                log("GarlicSaves", error.localizedDescription)
+                log("GarlicSaves", error.localizedDescription, problem: true)
             }
         }
     }
@@ -74,11 +74,11 @@ extension Model {
 
     // MARK: The account
 
-    /// Asks GarlicSaves who is signed in. Once a minute is enough.
-    func checkAccount(force: Bool = false) async {
+    /// Asks GarlicSaves who is signed in, unless that was done not long ago.
+    func checkAccount(force: Bool = false, age: TimeInterval = 60) async {
         guard let signIn, !signingIn else { return }
         if let accountTask { return await accountTask.value }
-        if !force, let accountDate, abs(accountDate.timeIntervalSinceNow) < 60 { return }
+        if !force, let accountDate, abs(accountDate.timeIntervalSinceNow) < age { return }
         checkingAccount = true
         let garlic = garlic
         let task = Task {
@@ -98,7 +98,7 @@ extension Model {
                 garlicAccount = nil
                 if GarlicSaves.isSignedOut(error), !signInRefused {
                     signInRefused = true
-                    log("GarlicSaves", "The sign-in is not valid any more. Saves and jobs are kept.")
+                    log("GarlicSaves", "The sign-in is not valid any more. Saves and jobs are kept.", problem: true)
                 }
             }
         }
@@ -153,15 +153,11 @@ extension Model {
         await task.value
     }
 
-    /// Only the free queue can be full, so with Priority nobody has to look at it all the time.
-    func watchNumbers() {
-        numbersLoop?.cancel()
-        guard foreground else { return }
-        numbersLoop = Task { [weak self] in
-            while !Task.isCancelled {
-                if let self, signedIn, !hasPriority { await refreshNumbers() }
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-            }
+    /// Keeps the numbers fresh for as long as a window needs them.
+    func followNumbers() async {
+        while !Task.isCancelled {
+            await refreshNumbers()
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
         }
     }
 
@@ -180,7 +176,7 @@ extension Model {
         case .fine: say("GarlicSaves has \(waiting) jobs waiting")
         case .busy: say("GarlicSaves is busy, with \(waiting) jobs waiting. The keys may come too late")
         case .tooMuch: throw GarlicError.told("GarlicSaves has \(waiting) jobs waiting, so the keys would come too late. Nothing was started. Try again when its queue is shorter.")
-        case .nobody: throw GarlicError.told("No PS5 of GarlicSaves is working right now. Nothing was started. Try again later.")
+        case .nobody: throw GarlicError.told("No PS5 of GarlicSaves is working. Nothing was started. Try again later.")
         case nil:
             guard accountState == .confirmed else { throw GarlicError.told("GarlicSaves does not answer. Nothing was started. Try again in a few minutes.") }
             say("GarlicSaves did not say how busy it is")

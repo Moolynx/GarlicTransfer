@@ -104,7 +104,7 @@ struct UploadPackage: Sendable {
         let read = try LinkFile.read(file), own = save.file.lastPathComponent
         if let original = save.original {
             if save.untouched {
-                guard read.size == original.size, read.sha256 == original.sum else { throw GarlicError.told("The untouched copy of “\(original.name)” on this \(Here.device) is damaged. Get it from your PS5 again.") }
+                guard read.size == original.size, read.sha256 == original.sum else { throw GarlicError.told("The untouched copy of “\(original.name)” on this \(Here.device) is damaged. Import it from your PS5 again.") }
             } else {
                 // With or without "sdimg_" in front, it is the same save.
                 guard SharedSaves.key(own) == SharedSaves.key(original.name), PS5Image.isImage(file) else { throw GarlicError.told("“\(own)” does not belong in the place of “\(original.name)”.") }

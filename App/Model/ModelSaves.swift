@@ -48,7 +48,7 @@ extension Model {
     private func copy(_ file: PS5File) async throws -> URL {
         let original = url(of: file), copy = try staging().appendingPathComponent(file.name)
         try await aside(.userInitiated) {
-            guard FileManager.default.fileExists(atPath: original.path) else { throw GarlicError.told("The untouched copy of “\(file.name)” is missing. Get it from your PS5 again.") }
+            guard FileManager.default.fileExists(atPath: original.path) else { throw GarlicError.told("The untouched copy of “\(file.name)” is missing. Import it from your PS5 again.") }
             try FileManager.default.copyItem(at: original, to: copy)
             try Disk.check(copy, size: file.size, sha256: file.sum)
         }
@@ -60,7 +60,7 @@ extension Model {
         guard !busy, !lineLost, !ids.isEmpty else { return }
         let going = start ?? switches.startAtOnce
         launch { [self] in
-            status = "Getting your saves ready"
+            status = "Preparing your saves"
             workProgress.begin(.init(operation), subject: "", total: ids.count)
             var ready = 0, atOnce = Set<UUID>(), trouble: (any Error)?
             for id in ids {
@@ -96,7 +96,7 @@ extension Model {
                 }
             }
             let left = ready - atOnce.count
-            status = left == 0 ? "Ready" : left == 1 ? "1 save is in line." : "\(left) saves are in line."
+            status = left == 0 ? "Ready" : left == 1 ? "1 save is in the queue." : "\(left) saves are in the queue."
             if left > 0, going, signedIn { try await run(operation) }
         }
     }
@@ -119,7 +119,7 @@ extension Model {
                 item.owner = before.owner
                 let copy = try staging().appendingPathComponent("save.zip")
                 try await aside(.userInitiated) { try FileManager.default.copyItem(at: archive, to: copy) }
-                log("Decrypt", "\(file.name) did not change since the last time, so it does not go to GarlicSaves again.")
+                log("Decrypt", "\(file.name) did not change since the last time, so it was not uploaded to GarlicSaves again.")
                 return NewSave(item: item, file: copy)
             }
             return NewSave(item: WorkItem(.decrypt, slot: file.name, input: file.name, source: id), file: try await copy(file))
@@ -143,6 +143,7 @@ extension Model {
             // A shared save keeps its place among the user's own ones.
             if source.community == true, region == nil, source.owner?.lowercased() == item.account {
                 item.community = true
+                item.shared = source.shared
                 item.replaces = source.replaces
                 item.joins = source.joins
                 item.picked = source.picked
@@ -188,16 +189,21 @@ extension Model {
         let open = files.filter { $0.startAccessingSecurityScopedResource() }
         launch(local: true) { [self] in
             defer { open.forEach { $0.stopAccessingSecurityScopedResource() } }
-            status = "Looking at your files"
+            status = "Checking your files"
+            localJob.begin(importJob(files))
+            localJob.step(1)
             let together = UUID(), date = Date()
             var saves: [NewSave] = []
             for file in files {
                 let staging = try staging()
-                let found = try await aside(.userInitiated) { () -> [(name: String, file: URL, game: String?)] in
-                    let copy = try SaveImport.copy(file, to: staging)
+                let copy = try await aside(.userInitiated) { try SaveImport.copy(file, to: staging) }
+                let whole = await Task.detached { (try? ZipArchive(copy))?.files.reduce(Int64(0)) { $0 + Int64($1.size) } ?? 0 }.value
+                localJob.step(1, bytes: whole)
+                let counter = localJob.meter()
+                let found = try await aside(.userInitiated) { () -> [(name: String, file: URL, game: String?)] in try Disk.$counter.withValue(counter) {
                     guard case .encrypt = adding else { return try SaveImport.images(in: copy, staging: staging).map { ($0.name, $0.file, nil) } }
                     return try SaveImport.folders(in: copy, staging: staging).map { ($0.name, $0.file, try RegionChange.sample($0.file).game) }
-                }
+                } }
                 for save in found {
                     var item: WorkItem
                     switch adding {
@@ -216,6 +222,7 @@ extension Model {
                     saves.append(NewSave(item: item, file: save.file))
                 }
             }
+            localJob.step(2)
             try Task.checkCancellation()
             try add(saves)
             status = saves.count == 1 ? "Added 1 save." : "Added \(saves.count) saves."
@@ -239,6 +246,7 @@ extension Model {
             var item = WorkItem(operation, slot: slot.fileName, input: edit ? "result/save.zip" : zip.lastPathComponent, account: edit ? "" : account ?? "", game: shared.game, added: date)
             item.picked = together
             item.community = true
+            item.shared = shared.title
             if let mine = own.first(where: { SharedSaves.key($0.name) == slot.id }) { item.replaces = mine.id } else { item.joins = own.first?.id }
             if edit {
                 item.owner = account
@@ -268,29 +276,32 @@ extension Model {
     /// Encrypts a shared save for its new owner. Nothing goes to the PS5 here: the results
     /// wait for the upload window.
     func prepareShared(_ shared: SharedImport) {
-        guard !busy, !lineLost, !shared.slots.isEmpty, shared.owner != nil else { return }
+        guard !busy, !lineLost, !shared.slots.isEmpty, shared.owner != nil else { return TempFiles.remove([shared.place]) }
         launch { [self] in
+            defer { TempFiles.remove([shared.place]) }
             guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
             workProgress.begin(.encrypt, subject: GameTitles.name(shared.game), total: shared.slots.count)
             let saves = try await parts(of: shared, .encrypt)
+            TempFiles.remove([shared.place])
             try add(saves)
             name(saves, from: shared)
-            log("Community", "Prepared \(saves.count) parts of a shared save.")
+            log("Community", "Encrypting a shared save", shared.title + ", " + (saves.count == 1 ? "1 part" : "\(saves.count) parts"))
             try await run(.encrypt)
         }
     }
     /// Keeps a shared save here as a decrypted one, to be edited first.
     func keepShared(_ shared: SharedImport, then: @escaping @MainActor () -> Void) {
-        guard !busy, !lineLost, !shared.slots.isEmpty else { return }
+        guard !busy, !lineLost, !shared.slots.isEmpty else { return TempFiles.remove([shared.place]) }
         launch(local: true) { [self] in
-            status = "Getting the save ready"
+            defer { TempFiles.remove([shared.place]) }
+            status = "Preparing the save"
             let saves = try await parts(of: shared, .decrypt)
             try add(saves)
             name(saves, from: shared)
             for save in saves { await shelve(save.item) }
             try? FileManager.default.removeItem(at: stagingFolder)
             status = saves.count == 1 ? "Added 1 save." : "Added \(saves.count) saves."
-            log("Community", "Kept \(saves.count) parts of a shared save.")
+            log("Community", "Added a shared save", shared.title + ", " + (saves.count == 1 ? "1 part" : "\(saves.count) parts"))
             // The biggest one is where the progress is. Its files are shown first.
             library.chosen[shared.game] = saves.first?.item.id
             refreshLibrary()
@@ -307,7 +318,7 @@ extension Model {
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "yyyy-MM-dd HH.mm"
         let folders = ["\(file.gameName) - \(file.game)", file.userName, day.string(from: file.arrived)]
-        do { try await shelves.copy(file.id, url(of: file), to: .downloads, in: folders, as: file.name) } catch { log("Files", error.localizedDescription) }
+        do { try await shelves.copy(file.id, url(of: file), to: .downloads, in: folders, as: file.name) } catch { log("Files", error.localizedDescription, problem: true) }
     }
 
     /// - Parameter folder: a decrypted save that is unpacked already.
@@ -317,7 +328,7 @@ extension Model {
             if item.operation == .decrypt { try await shelves.open(item.id, result, folder: folder, in: [shelf(item.id)], as: item.slot) } else {
                 try await shelves.copy(item.id, result, to: .encrypted, in: [shelf(item.id)], as: result.lastPathComponent)
             }
-        } catch { log("Files", error.localizedDescription) }
+        } catch { log("Files", error.localizedDescription, problem: true) }
     }
 
     /// Puts everything into the Files app that never was there. What somebody deleted there stays deleted.
@@ -399,19 +410,37 @@ extension Model {
 
     // MARK: Exporting
 
-    private func offer(_ make: @escaping @MainActor (_ folder: URL) async throws -> URL) async {
+    var sharing: Bool { saveExport != nil || readyExport != nil }
+    /// The steps of an export, for its window.
+    private func exportJob(_ rows: [(save: UUID, folder: URL, paths: Set<String>?)], and locked: [UUID]) async throws -> LocalJob {
+        let folders = rows.map { ($0.folder, $0.paths) }
+        let sizes = try await aside(.userInitiated) {
+            try folders.map { folder, paths in
+                guard let paths else { return try SaveFolder.bytes(in: folder) }
+                return try paths.reduce(Int64(0)) { $0 + Int64(try SaveFiles.url($1, in: folder).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+            }
+        }
+        let known = Dictionary(librarySaves().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var all = zip(rows.map(\.save), sizes).map { $0 }
+        all += locked.map { id in (id, known[id]?.bytes ?? 0) }
+        let games = Set(all.compactMap { known[$0.0]?.gameID }), total = all.reduce(Int64(0)) { $0 + $1.1 }
+        return LocalJob(kind: .exporting, name: games.count == 1 ? GameTitles.name(games.first!) : "\(games.count) games", about: (all.count == 1 ? "1 save, " : "\(all.count) saves, ") + size(total), game: games.count == 1 ? games.first : nil,
+                        rows: all.enumerated().map { place, one in .init(id: place, title: known[one.0].map { title(of: $0) } ?? "Save", bytes: one.1) })
+    }
+    func offer(_ make: @escaping @MainActor (_ folder: URL) async throws -> URL) async {
+        offering += 1
+        defer { offering -= 1 }
         do {
-            SaveExportFiles.removeOld()
             let folder = try SaveExportFiles.makeFolder()
-            do { saveExport = SaveExportRequest(file: try await make(folder), folder: folder) } catch {
+            do { readyExport = SaveExportRequest(file: try await make(folder), folder: folder) } catch {
                 try? FileManager.default.removeItem(at: folder)
                 throw error
             }
-        } catch is CancellationError {} catch { fileNotice = FileNotice(title: "Export failed", message: error.localizedDescription) }
+        } catch is CancellationError {} catch { fileNotice = FileNotice(title: "Export Failed", message: error.localizedDescription) }
     }
 
     func exportOriginals(_ ids: Set<UUID>, name: String) {
-        guard saveExport == nil else { return }
+        guard !sharing else { return }
         let sources = downloads.filter { ids.contains($0.id) }.map { file in
             SaveExportFiles.Source(url: url(of: file), name: file.name, group: file.userName + " - " + file.arrived.formatted(date: .abbreviated, time: .shortened))
         }
@@ -421,10 +450,10 @@ extension Model {
 
     /// Decrypted saves in one ZIP, each in a folder of its own.
     func exportDecrypted(_ ids: [UUID], name: String) {
-        guard !busy, !shelving, saveExport == nil, !ids.isEmpty else { return }
+        guard !busy, !shelving, !sharing, !ids.isEmpty else { return }
         launch(local: true) { [self] in
             exporting = true
-            status = "Making a ZIP of your saves…"
+            status = "Packing your saves"
             defer { exporting = false }
             await offer { [self] folder in
                 var saves: [(name: String, folder: URL)] = [], names = Set<String>()
@@ -438,7 +467,9 @@ extension Model {
                     saves.append((own, place))
                 }
                 let zip = folder.appendingPathComponent(SaveExportFiles.name(name) + ".zip"), all = saves
-                try await aside(.userInitiated) { if all.count == 1 { try SaveFolder.one(in: all[0].folder).pack(to: zip) } else { try SaveFolder.pack(all, to: zip) } }
+                localJob.begin(try await exportJob(Swift.zip(ids, saves).map { ($0, $1.folder, nil) }, and: []))
+                let counter = localJob.meter()
+                try await aside(.userInitiated) { try Disk.$counter.withValue(counter) { if all.count == 1 { try SaveFolder.one(in: all[0].folder).pack(to: zip) } else { try SaveFolder.pack(all, to: zip) } } }
                 return zip
             }
             status = "Ready"
@@ -447,7 +478,7 @@ extension Model {
 
     /// One file of a decrypted save, for another app.
     func exportFile(_ path: String, of id: UUID) {
-        guard saveExport == nil else { return }
+        guard !sharing else { return }
         Task {
             await offer { [self] folder in
                 let source = try SaveFiles.url(path, in: try await shelves.folder(of: id)), file = folder.appendingPathComponent(source.lastPathComponent)
@@ -460,11 +491,11 @@ extension Model {
     /// Some files of decrypted saves in one ZIP, and whole saves with them.
     /// - Parameter files: by decrypted copy. Nil takes all files of it.
     func exportFiles(_ files: [(copy: UUID, paths: Set<String>?)], and originals: [UUID], name: String) {
-        guard !busy, !shelving, saveExport == nil else { return }
+        guard !busy, !shelving, !sharing else { return }
         if originals.isEmpty, files.count == 1, let paths = files[0].paths, paths.count == 1 { return exportFile(paths.first!, of: files[0].copy) }
         launch(local: true) { [self] in
             exporting = true
-            status = "Making a ZIP of your files…"
+            status = "Packing your files"
             defer { exporting = false }
             await offer { [self] folder in
                 var parts: [(shelf: String, folder: URL, paths: Set<String>?)] = [], names = Set<String>()
@@ -477,7 +508,9 @@ extension Model {
                 for (copy, paths) in files { parts.append((own(line[copy]?.slot ?? "Save") + "/", try await shelves.folder(of: copy), paths)) }
                 if parts.count == 1, originals.isEmpty { parts[0].shelf = "" }
                 let locked = downloads.filter { originals.contains($0.id) }.map { (own($0.name), url(of: $0)) }, zip = folder.appendingPathComponent(SaveExportFiles.name(name) + ".zip"), all = parts
-                try await aside(.userInitiated) { try SaveFiles.pack(all, and: locked, to: zip) }
+                localJob.begin(try await exportJob(Swift.zip(files, parts).map { ($0.copy, $1.folder, $0.paths) }, and: originals))
+                let counter = localJob.meter()
+                try await aside(.userInitiated) { try Disk.$counter.withValue(counter) { try SaveFiles.pack(all, and: locked, to: zip) } }
                 return zip
             }
             status = "Ready"

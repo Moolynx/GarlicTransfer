@@ -305,13 +305,13 @@ private struct ValueRow:View {
             if typing {
                 TextField("",text:$text).focused($focus).multilineTextAlignment(.trailing).font(.subheadline.weight(.medium)).monospacedDigit()
                     .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(finish)
-                    .foregroundStyle(wrong ? Color.red : Color.primary)
-                    .padding(.horizontal,12).frame(maxWidth:150).frame(height:34).overlay {RoundedRectangle(cornerRadius:9).strokeBorder(wrong ? Color.red : Color.secondary,lineWidth:1)}
+                    .foregroundStyle(wrong ? Tone.red : Color.primary)
+                    .padding(.horizontal,12).frame(maxWidth:150).frame(height:34).overlay {RoundedRectangle(cornerRadius:Corner.small).strokeBorder(wrong ? Tone.red : Color.secondary,lineWidth:1)}
                     .onChange(of:focus) {_,now in if !now {finish();typing=false;wrong=false}}
                     .onChange(of:text) {_,_ in wrong=false}
             } else {
                 Text(verbatim:value).font(.system(.subheadline, weight: on ? .medium : .regular)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal,on ? 12 : 0).frame(height:34).overlay {if on {RoundedRectangle(cornerRadius:9).strokeBorder(Color.secondary.opacity(0.7),lineWidth:1)}}
+                    .padding(.horizontal,on ? 12 : 0).frame(height:34).overlay {if on {RoundedRectangle(cornerRadius:Corner.small).strokeBorder(Color.secondary.opacity(0.7),lineWidth:1)}}
             }
         }
         .frame(minHeight:44).overlay(alignment:.bottom) {Rectangle().fill(look.line).frame(height:1)}.contentShape(Rectangle())
@@ -328,13 +328,13 @@ private struct TwoWay:View {
     private func half(_ title:LocalizedStringKey,_ value:Bool)->some View {
         Button {on=value} label:{
             Text(title).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on==value ? Color.primary : Color.secondary)
-                .frame(maxWidth:.infinity,minHeight:34).background {if on==value {RoundedRectangle(cornerRadius:9).fill(look.soft)}}.contentShape(Rectangle())
+                .frame(maxWidth:.infinity,minHeight:34).background {if on==value {Capsule().fill(look.soft)}}.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on==value ? .isSelected : [])
     }
     var body:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(name).font(.footnote).foregroundStyle(.secondary)
-            HStack(spacing:0) {half(first,false);half(second,true)}.padding(3).background(RoundedRectangle(cornerRadius:12).fill(look.soft.opacity(0.5)))
+            HStack(spacing:0) {half(first,false);half(second,true)}.padding(3).background(Capsule().fill(look.soft.opacity(0.5)))
         }
     }
 }
@@ -349,7 +349,7 @@ struct SaveEditorPage:View {
     @State private var panel:EditorModel.Panel?
     @State private var place=""
     @State private var wrongPlace=false
-    @State private var leaving=false
+    @State private var question:AppQuestion?
     @State private var narrowing=false
     @FocusState private var finding:Bool
     init(model:Model,request:EditorRequest,look:PadLook,close:@escaping ()->Void) {
@@ -358,7 +358,12 @@ struct SaveEditorPage:View {
     }
     private var wide:Bool {width>=1000}
     private var changed:Bool {editor.bytes?.unsaved == true}
-    private func leave() {if changed {leaving=true} else {close()}}
+    private func leave() {
+        guard changed else{close();return}
+        question=AppQuestion(title:"Save Your Changes?",message:"\(editor.title) has changes that are not saved.",answers:[
+            .init(title:"Save",detail:"You can still undo them later.") {if saveAll() {close()}},
+            .init(title:"Don't Save",detail:"The changes are lost.",final:true,action:close)])
+    }
     private func saveAll()->Bool {
         guard editor.save() else{return false}
         model.refreshLibrary()
@@ -387,7 +392,7 @@ struct SaveEditorPage:View {
             }
             PillButton(title:"Undo",look:look,style:.plain) {editor.undo()}.keyboardShortcut("z",modifiers:.command).disabled(editor.bytes?.canUndo != true)
             PillButton(title:"Redo",look:look,style:.plain) {editor.redo()}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(editor.bytes?.canRedo != true)
-            PillButton(title:"Save",look:look,style:changed ? .filled : .plain,height:40) {_=saveAll()}.keyboardShortcut("s",modifiers:.command).disabled(!changed || model.busy)
+            PillButton(title:"Save",look:look,style:changed ? .filled : .plain,height:ButtonHeight.normal) {_=saveAll()}.keyboardShortcut("s",modifiers:.command).disabled(!changed || model.busy)
         }.padding(.horizontal,26).frame(minHeight:64)
     }
     private func name(_ kind:ValueKind)->LocalizedStringKey {
@@ -421,7 +426,7 @@ struct SaveEditorPage:View {
     private func tab(_ mode:EditorModel.Look,_ name:LocalizedStringKey)->some View {
         Button {editor.mode=mode} label:{
             Text(name).font(.footnote.weight(.medium)).lineLimit(1).foregroundStyle(editor.mode==mode ? Color.primary : Color.secondary)
-                .frame(maxWidth:.infinity,minHeight:34).background {if editor.mode==mode {RoundedRectangle(cornerRadius:9).fill(look.soft)}}.contentShape(Rectangle())
+                .frame(maxWidth:.infinity,minHeight:34).background {if editor.mode==mode {Capsule().fill(look.soft)}}.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(editor.mode==mode ? .isSelected : [])
     }
     private func kind(_ hit:ByteSearch.Hit)->LocalizedStringKey {
@@ -444,7 +449,7 @@ struct SaveEditorPage:View {
                 }
                 Spacer(minLength:8)
                 Text(verbatim:now).font(.footnote).monospacedDigit().foregroundStyle(touched ? look.accent : Color.primary).lineLimit(1)
-            }.padding(.horizontal,12).frame(minHeight:52).background {if on {RoundedRectangle(cornerRadius:10).fill(look.soft)}}.contentShape(Rectangle())
+            }.padding(.horizontal,12).frame(minHeight:52).background {if on {RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)}}.contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.horizontal,-12).accessibilityAddTraits(on ? .isSelected : [])
     }
     private var search:some View {
@@ -456,21 +461,21 @@ struct SaveEditorPage:View {
                     TextField(LocalizedStringKey(editor.mode == .number ? "A number you see in the game" : (editor.mode == .text ? "A name or a word" : "A2 30 00 00")),text:$editor.query)
                         .font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).focused($finding).onSubmit {editor.search()}
                     if editor.searching {ProgressView().controlSize(.small)}
-                }.padding(.horizontal,14).frame(height:44).overlay {RoundedRectangle(cornerRadius:12).strokeBorder(look.line.opacity(2),lineWidth:1)}
+                }.padding(.horizontal,14).frame(height:44).overlay {RoundedRectangle(cornerRadius:Corner.small).strokeBorder(look.line.opacity(2),lineWidth:1)}
                 HStack(spacing:0) {tab(.number,"Number");tab(.text,"Text");tab(.hex,"Hex")}
-                    .padding(3).background(RoundedRectangle(cornerRadius:12).fill(look.soft.opacity(0.5))).padding(.top,10)
+                    .padding(3).background(Capsule().fill(look.soft.opacity(0.5))).padding(.top,10)
                 if !editor.searched.isEmpty {
                     HStack {
                         (editor.hits.count==1 ? Text("1 match") : (editor.more ? Text("More than \(editor.hits.count) matches") : Text("\(editor.hits.count) matches"))).font(.footnote).foregroundStyle(.secondary)
                         Spacer(minLength:8)
-                        if editor.mode == .number,editor.hits.count>1 {PillButton(title:"Narrow It Down",look:look,style:.plain,height:36) {narrowing=true}}
+                        if editor.mode == .number,editor.hits.count>1 {PillButton(title:"Narrow It Down",look:look,style:.plain,height:ButtonHeight.row) {narrowing=true}}
                     }.frame(minHeight:44).padding(.top,14)
                     ForEach(editor.hits.prefix(300)) {hit in row(hit)}
                     if editor.hits.count>300 {Text("The first 300 are listed.").font(.caption).foregroundStyle(.secondary).padding(.top,10)}
                 }
                 Text("Go To").font(.subheadline.weight(.semibold)).padding(.top,28).padding(.bottom,12).accessibilityAddTraits(.isHeader)
                 TextField("Address, such as 1CDBC",text:$place).font(.subheadline).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.go)
-                    .foregroundStyle(wrongPlace ? Color.red : Color.primary).padding(.horizontal,14).frame(height:44).background(RoundedRectangle(cornerRadius:12).fill(look.soft.opacity(0.6)))
+                    .foregroundStyle(wrongPlace ? Tone.red : Color.primary).padding(.horizontal,14).frame(height:44).background(RoundedRectangle(cornerRadius:Corner.small).fill(look.soft.opacity(0.6)))
                     .onSubmit {wrongPlace = !editor.go(to:place);if !wrongPlace && !wide {panel=nil}}.onChange(of:place) {_,_ in wrongPlace=false}
             }.padding(.horizontal,22).padding(.vertical,22)
         }.scrollDismissesKeyboard(.interactively)
@@ -510,14 +515,8 @@ struct SaveEditorPage:View {
         .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
         .task {await load(editor.copy,editor.path,editor.title)}
         .onChange(of:editor.big) {_,_ in if editor.mode == .number,!editor.searched.isEmpty {editor.search()}}
-        .alert("Save your changes?",isPresented:$leaving) {
-            Button("Save") {if saveAll() {close()}}
-            Button("Don't Save",role:.destructive,action:close)
-            Button("Cancel",role:.cancel) {}
-        }
-        .alert("Editor",isPresented:Binding(get:{editor.notice != nil},set:{if !$0 {editor.notice=nil}}),presenting:editor.notice) {_ in
-            Button("OK",role:.cancel) {}
-        } message:{text in Text(verbatim:text)}
+        .onChange(of:editor.notice) {_,notice in if let notice {question = .notice("Editor",notice);editor.notice=nil}}
+        .asks($question,look)
         .sheet(isPresented:$narrowing) {
             NarrowWindow(model:model,editor:editor,look:look,unsaved:changed) {narrowing=false}
         }
@@ -575,7 +574,7 @@ private struct NarrowWindow:View {
                 VStack(alignment:.leading,spacing:26) {
                     Text("\(editor.searched) is in \(editor.hits.count) places. This finds the one that counts.").font(.subheadline).foregroundStyle(.secondary)
                     step(1,"Spend or earn some in the game, then save.") {EmptyView()}
-                    step(2,"Get the save again, decrypt it and pick it here.") {
+                    step(2,"Import the save again, decrypt it and pick it here.") {
                         if saves.isEmpty {Text("There is no other decrypted save of this game yet.").font(.footnote).foregroundStyle(.secondary)}
                         else {
                             Menu {
@@ -591,22 +590,22 @@ private struct NarrowWindow:View {
                                     }
                                     Spacer(minLength:8)
                                     Image(systemName:"chevron.down").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
-                                }.padding(.horizontal,16).frame(minHeight:56).background(RoundedRectangle(cornerRadius:14).fill(look.soft)).contentShape(Rectangle())
+                                }.padding(.horizontal,16).frame(minHeight:56).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).contentShape(Rectangle())
                             }.tint(.primary)
                         }
                     }
                     step(3,"Type the number you see now.") {
                         TextField("",text:$number).font(.body).monospacedDigit().keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
-                            .padding(.horizontal,16).frame(width:200,height:48).overlay {RoundedRectangle(cornerRadius:12).strokeBorder(Color.secondary.opacity(0.6),lineWidth:1)}
+                            .padding(.horizontal,16).frame(width:200,height:48).overlay {RoundedRectangle(cornerRadius:Corner.row).strokeBorder(Color.secondary.opacity(0.6),lineWidth:1)}
                     }
                     if unsaved {WindowNote(text:Text("Save your changes first. The editor goes on with the save you pick."),look:look)}
                     if let note {WindowNote(text:Text(verbatim:note),look:look)}
                 }.padding(.horizontal,26).padding(.vertical,12)
             }
-            PillButton(title:"Find the Ones That Match",look:look,style:.filled,height:50,wide:true,action:find)
+            PillButton(title:"Find the Ones That Match",look:look,style:.filled,height:ButtonHeight.main,wide:true,action:find)
                 .disabled(chosen==nil || number.isEmpty || unsaved || working).padding(.horizontal,26).padding(.top,12).padding(.bottom,22)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide:false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
         .onAppear {if chosen==nil {chosen=saves.first?.id}}
     }
 }

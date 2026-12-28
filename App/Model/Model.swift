@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Network
+import Combine
 import GarlicCore
 
 /// Everything the pages show, and everything they can ask for.
@@ -49,7 +50,6 @@ import GarlicCore
     @Published var crowded = false
     var numbersDate: Date?
     var numbersTask: Task<Void, Never>?
-    var numbersLoop: Task<Void, Never>?
 
     // MARK: PSN accounts
 
@@ -64,7 +64,7 @@ import GarlicCore
     @Published var located: [NearbyPS5] = []
     @Published var selectedConsole: NearbyPS5?
     @Published var searching = false
-    @Published var searchWords = "Not looked for yet"
+    @Published var searchWords = "Not searched yet"
     @Published var typedAddress = ""
     var searchTask: Task<Void, Never>?
     var searchLoop: Task<Void, Never>?
@@ -101,6 +101,8 @@ import GarlicCore
     @Published var consoleUsers: [PS5User] = []
     /// Encrypted saves were picked or dropped.
     @Published var importQuestion: ImportQuestion?
+    /// Its files, while somebody chooses the account for them.
+    var heldImport: URL?
     /// Everything that arrived since the last start.
     @Published var sessionDownloads: Set<UUID> = []
     @Published var transferHardware: UInt32 = 3
@@ -125,17 +127,34 @@ import GarlicCore
     // MARK: Saves
 
     /// Untouched saves from the PS5.
-    @Published var downloads: [PS5File] = [] { didSet { librarySavesCache = nil } }
+    @Published var downloads: [PS5File] = [] { didSet { forgetLists() } }
     /// What GarlicSaves makes of them.
-    @Published var line = WorkLine() { didSet { librarySavesCache = nil } }
+    @Published var line = WorkLine() { didSet { forgetLists() } }
     /// The list of saves could not be read, so it must not be written either.
     var lineLost = false
     var librarySavesCache: [LibrarySave]?
+    /// The sorted games, until something about them changes. Names are other ones in privacy mode.
+    var gamesCache: (hidden: Bool, games: [GameEntries])?
+    private var watching: Set<AnyCancellable> = []
+    func forgetLists() { librarySavesCache = nil; gamesCache = nil }
     /// Decrypted saves as they were before, newest first.
     @Published var backups: [GameBackup] = []
     /// Files are on their way into the folders of the Files app.
     @Published var shelving = false
     @Published var saveExport: SaveExportRequest?
+    /// An export that is ready. The share window opens once nothing else is in front.
+    @Published var readyExport: SaveExportRequest?
+    /// Exports and imports, step by step.
+    let localJob = LocalJobStore()
+    /// Copies what was picked in the Files app.
+    var importTask: Task<Void, Never>?
+    var pickingFiles = false
+    /// Exports that are being made.
+    var offering = 0
+    /// A shared save is on its way.
+    var gettingShared = false
+    /// What temporary files take, for the storage page.
+    @Published var tempBytes: Int64 = 0
     @Published var fileNotice: FileNotice?
     @Published var exporting = false
 
@@ -146,7 +165,7 @@ import GarlicCore
     var task: Task<Void, Never>?
     /// What GarlicSaves works on right now.
     @Published var running: GarlicCore.Operation?
-    @Published var status = "Ready" { didSet { log("App", status) } }
+    @Published var status = "Ready" { didSet { if status != "Ready" { log("App", status) } } }
     /// The last failure in plain words, until it is dismissed or work runs again.
     @Published var problem: PlainProblem?
     var problemOperation: GarlicCore.Operation?
@@ -177,6 +196,7 @@ import GarlicCore
     }
     @Published var looks = Looks.load() { didSet { looks.keep() } }
     @Published var logLines: [LogLine] = []
+    var logTask: Task<Void, Never>?
     var foreground = false
 
     // MARK: Opening the app
@@ -192,8 +212,8 @@ import GarlicCore
         garlic = GarlicSaves(signIn: saved)
         try? Disk.makeFolder(home)
         // Nothing in there was ever the only copy.
-        try? files.removeItem(at: stagingFolder)
-        CommunityStore.removeOld()
+        let left = TempFiles.all(home, but: [], start: true)
+        if !left.isEmpty { Task.detached(priority: .utility) { TempFiles.remove(left) } }
 
         logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
         openLine()
@@ -201,6 +221,9 @@ import GarlicCore
         openUsers()
         downloads = PS5Transfers.downloads(in: downloadsFolder)
         library.load(from: home)
+        library.objectWillChange.sink { [weak self] in self?.gamesCache = nil }.store(in: &watching)
+        GameRegions.shared.objectWillChange.sink { [weak self] in self?.gamesCache = nil }.store(in: &watching)
+        NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.watchForPS5() }.store(in: &watching)
         typedAddress = UserDefaults.standard.string(forKey: LastPS5.address) ?? ""
         log("App", "Opened")
         let known = Set(line.items.map(\.id)).union(downloads.map(\.id))
@@ -217,7 +240,6 @@ import GarlicCore
         foreground = active
         updateScreenLock()
         watchForPS5()
-        watchNumbers()
         // iPadOS takes the network away from an app that sleeps, so the doors are opened again.
         if active || !working { tendPorch(again: true) }
         guard active else { return }
@@ -226,12 +248,14 @@ import GarlicCore
         Task {
             await lookForBackups()
             measureStorage()
-            await checkAccount(force: true)
+            await checkAccount(force: signInRefused, age: 600)
             // The network needs a moment, too.
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             carryOn()
         }
     }
+
+    var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && working }
 
@@ -259,6 +283,7 @@ import GarlicCore
             } catch is CancellationError {
                 self?.status = self?.timeRanOut == true ? "\(Here.system) ended the time in the background. Nothing is lost." : "Paused"
             } catch {
+                self?.log("App", error.localizedDescription, problem: true)
                 self?.status = error.localizedDescription
                 if self?.problem == nil { self?.problem = PlainProblem.general(error) }
             }
@@ -267,8 +292,10 @@ import GarlicCore
             workTime.end(worked: worked)
             busy = false
             task = nil
+            localJob.end()
             updateScreenLock()
             startWaiting()
+            cleanUp()
         }
     }
 

@@ -72,6 +72,25 @@ extension GarlicSaves {
         let words=text.components(separatedBy:.controlCharacters).joined(separator:" ").split(separator:" ").joined(separator:" ")
         return words.isEmpty ? nil : String(words.prefix(limit))
     }
+    /// How big a shared save is, without getting it: only its first byte is asked for, and the
+    /// connection ends with the answer. Nil when GarlicSaves does not say.
+    public func communitySaveSize(_ save:CommunitySave)async throws->Int64? {
+        var request=try sharedRequest("api/v1/savedb/\(save.id)/download",title:save.titleID)
+        request.timeoutInterval=20
+        request.setValue("bytes=0-0",forHTTPHeaderField:"Range")
+        #if canImport(FoundationNetworking)
+        let (_,response)=try await session.data(for:request)
+        #else
+        let (bytes,response)=try await session.bytes(for:request)
+        bytes.task.cancel()
+        #endif
+        return (response as? HTTPURLResponse).flatMap{Self.wholeSize($0.statusCode,range:$0.value(forHTTPHeaderField:"Content-Range"),length:$0.value(forHTTPHeaderField:"Content-Length"))}
+    }
+    /// "bytes 0-0/1469432" names the whole size. A server that ignores the range sends it as the length.
+    static func wholeSize(_ status:Int,range:String?,length:String?)->Int64? {
+        let words=status==206 ? range?.split(separator:"/").last.map(String.init) : status==200 ? length : nil
+        return words.flatMap{Int64($0.trimmingCharacters(in:.whitespaces))}.flatMap{$0>0 ? $0 : nil}
+    }
     public func downloadCommunitySave(_ save:CommunitySave,to destination:URL,progress:@escaping TransferProgress={_,_ in})async throws {
         let request=try sharedRequest("api/v1/savedb/\(save.id)/download",title:save.titleID)
         let meter=Meter()
@@ -106,27 +125,18 @@ public struct SharedSlot:Identifiable,Hashable,Sendable {
     /// Someone else's settings are rarely wanted.
     public var holdsSettings:Bool {SharedSaves.holdsSettings(id)}
 }
-/// What of a shared save goes to the PS5, next to the saves somebody already has. It goes whole:
-/// a save often needs all of its parts. Only settings are left out when there are own ones.
+/// What of a shared save is taken. It goes whole: a save often needs all of its parts.
+/// Only settings are left out when there are own ones.
 public struct SharedPlan:Equatable,Sendable {
-    /// The parts that take the place of one of the user's own saves.
-    public let replaced:[String]
-    /// The parts that are new.
-    public let added:[String]
+    public let parts:Set<String>
     /// The user has settings of their own, and keeps them.
     public let keepsSettings:Bool
-    /// The user has other saves, which go along as they are.
-    public let keepsOthers:Bool
-    public var parts:Set<String> {Set(replaced+added)}
     /// - Parameter mine: the slots of the user's own saves of the game, by SharedSaves.key.
     public init(_ shared:[SharedSlot],mine:Set<String>) {
-        let settings=mine.filter(SharedSaves.holdsSettings),saves=shared.filter{!$0.holdsSettings}
+        let saves=shared.filter{!$0.holdsSettings}
         // Nothing but settings was shared, so they are what somebody wanted.
-        let going=settings.isEmpty || saves.isEmpty ? shared : saves
-        replaced=going.map(\.id).filter(mine.contains)
-        added=going.map(\.id).filter{!mine.contains($0)}
-        keepsSettings = !settings.isEmpty && !replaced.contains(where:SharedSaves.holdsSettings)
-        keepsOthers = !mine.subtracting(settings).subtracting(replaced).isEmpty
+        keepsSettings = !saves.isEmpty && mine.contains(where:SharedSaves.holdsSettings)
+        parts=Set((keepsSettings ? saves : shared).map(\.id))
     }
 }
 public enum SharedSaves {

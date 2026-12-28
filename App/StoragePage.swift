@@ -9,7 +9,7 @@ struct StoragePage:View {
     let updateFiles:()->Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var open:Set<String>=[]
-    @State private var question:DeleteQuestion?
+    @State private var question:AppQuestion?
     @State private var looking=false
     @State private var width:CGFloat=700
     private var narrow:Bool {width<560}
@@ -34,10 +34,7 @@ struct StoragePage:View {
         }
         return result
     }
-    private var free:Int64? {
-        let home=URL(fileURLWithPath:NSHomeDirectory())
-        return (try? home.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
-    }
+    private var free:Int64? {Model.freeSpace}
     private func names(_ kind:StoredPart.Kind)->LocalizedStringKey {
         switch kind {
         case .original:return "From Your PS5"
@@ -78,7 +75,7 @@ struct StoragePage:View {
         }
     }
     private func ask(_ ids:Set<UUID>,_ title:String,_ bytes:Int64,_ detail:String) {
-        question=DeleteQuestion(title:"Delete \(title)?",message:model.size(bytes)+". "+"Nothing on your PS5 is touched.",answers:[
+        question=AppQuestion(title:"Delete \(title)?",message:model.size(bytes)+". "+"Nothing on your PS5 is touched.",answers:[
             .init(title:"Delete",detail:detail,final:true) {
                 Task {await model.delete(ids);model.measureStorage()}
             }])
@@ -96,8 +93,8 @@ struct StoragePage:View {
     }
     private func gone(_ kind:StoredPart.Kind)->String {
         switch kind {
-        case .original:return "The untouched copy goes, with everything made from it"
-        case .decrypted:return "Your edits go. The untouched copy from your PS5 stays."
+        case .original:return "The untouched copy is deleted, with everything made from it"
+        case .decrypted:return "Your edits are deleted. The untouched copy from your PS5 stays."
         case .encrypted:return "Your edits stay. It can be encrypted again."
         }
     }
@@ -107,7 +104,7 @@ struct StoragePage:View {
         let ids=Set(library.parts.filter{$0.game==game.id}.map(\.id)).intersection(model.deletable)
         HStack(spacing:8) {
             OpenArrow(open:open.contains(game.id),name:game.game) {turn(game.id)}
-            CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:34,height:42,corner:6,picture:library.pictures[game.id])
+            CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:34,height:42,corner:Corner.small,picture:library.pictures[game.id])
             VStack(alignment:.leading,spacing:8) {
                 Text(verbatim:game.game).font(.callout.weight(.semibold)).lineLimit(1)
                 if narrow {bar([game.originals,game.editable,game.results],height:4)}
@@ -116,7 +113,7 @@ struct StoragePage:View {
             if !narrow {bar([game.originals,game.editable,game.results],height:5).frame(width:120)}
             Text(verbatim:model.size(game.total)).font(.subheadline).monospacedDigit().frame(width:80,alignment:.trailing)
         }.frame(minHeight:58).contentShape(Rectangle()).onTapGesture {turn(game.id)}
-            .modifier(slide(!ids.isEmpty) {ask(ids,game.game,game.total,"The untouched copies go too, for good")})
+            .modifier(slide(!ids.isEmpty) {ask(ids,game.game,game.total,"The untouched copies are deleted permanently, too")})
         if open.contains(game.id) {
             ForEach([StoredPart.Kind.original,.decrypted,.encrypted],id:\.self) {kind in
                 if amount(game,kind)>0 {part(game,kind)}
@@ -152,8 +149,8 @@ struct StoragePage:View {
                 (old.saves.count==1 ? Text("1 earlier copy you haven't edited or renamed") : Text("\(old.saves.count) earlier copies you haven't edited or renamed")).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
-            PillButton(title:"Look First",look:look,style:.plain) {looking=true}
-        }.padding(.horizontal,18).padding(.vertical,8).background(RoundedRectangle(cornerRadius:16).fill(look.raised))
+            PillButton(title:"Review",look:look,style:.plain) {looking=true}
+        }.padding(.horizontal,18).padding(.vertical,8).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.raised))
     }
     var body:some View {
         let old=old,used=library.storage.reduce(Int64(0)){$0+$1.total}
@@ -177,6 +174,16 @@ struct StoragePage:View {
                         Text(verbatim:model.size(model.backups.reduce(Int64(0)){$0+$1.bytes})).font(.subheadline).monospacedDigit()
                     }.frame(minHeight:58).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
                 }
+                HStack {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("Temporary Files").font(.callout.weight(.semibold))
+                        Text("Deleted by itself after each job").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength:12)
+                    Text(verbatim:model.tempBytes==0 ? "None" : model.size(model.tempBytes)).font(.subheadline).monospacedDigit()
+                    PillButton(title:"Delete",look:look,height:ButtonHeight.row) {Task {await model.deleteTempFiles()}}
+                        .disabled(model.tempBytes==0 || !model.canDeleteTempFiles).padding(.leading,8)
+                }.frame(minHeight:64).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
                 if library.storage.isEmpty && !library.measuring {ContentUnavailableView("No saves yet",systemImage:"internaldrive").frame(maxWidth:.infinity).padding(.top,40)}
                 Button(action:updateFiles) {
                     Text(LocalizedStringKey(model.shelving ? "Updating…" : "Copy Missing Saves to the Files App")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight:56)
@@ -187,9 +194,9 @@ struct StoragePage:View {
         .background(look.ground.ignoresSafeArea()).navigationTitle("Storage").navigationBarTitleDisplayMode(.inline)
         .refreshable {await model.lookAgain()}
         .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
-        .overlay {if let question {DeleteQuestionWindow(question:question,look:look) {self.question=nil}}}
-        .sheet(isPresented:$looking) {OldCopiesWindow(model:model,look:look,ids:old.saves) {looking=false}}
-        .task {await model.lookForBackups();await model.forgetRemovedFolders();model.refreshLibrary();model.measureStorage()}
+        .asks($question, look)
+        .sheet(isPresented:$looking) {OldCopiesWindow(model:model,look:look,ids:old.saves) {looking=false}.modifier(AskRoom(look:look))}
+        .task {await model.measureTempFiles();await model.lookForBackups();await model.forgetRemovedFolders();model.refreshLibrary();model.measureStorage()}
         .onChange(of:model.downloads.count) {_,_ in model.measureStorage()}
     }
 }
@@ -197,7 +204,7 @@ private struct StorageSlide:ViewModifier {
     let allowed:Bool
     let action:()->Void
     func body(content:Content)->some View {
-        content.swipeActions(edge:.trailing,allowsFullSwipe:false) {if allowed {Button(action:action) {Text("Delete")}.tint(.red)}}
+        content.swipeActions(edge:.trailing,allowsFullSwipe:false) {if allowed {Button(action:action) {Text("Delete")}.tint(Tone.redButton)}}
     }
 }
 /// The earlier copies that can go, to look at before anything is deleted.
@@ -207,7 +214,7 @@ private struct OldCopiesWindow:View {
     let ids:Set<UUID>
     let close:()->Void
     @State private var chosen:Set<UUID>=[]
-    @State private var asking=false
+    @Environment(\.ask) private var ask
     private var saves:[LibrarySave] {model.librarySaves().filter{ids.contains($0.id)}}
     private var bytes:Int64 {saves.filter{chosen.contains($0.id)}.reduce(Int64(0)){$0+$1.bytes}}
     var body:some View {
@@ -233,20 +240,19 @@ private struct OldCopiesWindow:View {
                 }.padding(.horizontal,26).padding(.vertical,8)
             }
             VStack(spacing:12) {
-                PillButton(title:chosen.count==1 ? "Delete 1 Copy" : "Delete \(chosen.count) Copies",look:look,style:.filled,height:50,wide:true) {asking=true}
+                PillButton(title:chosen.count==1 ? "Delete 1 Copy" : "Delete \(chosen.count) Copies",look:look,style:.filled,height:ButtonHeight.main,wide:true) {
+                    let ids=chosen
+                    ask(AppQuestion(title:ids.count==1 ? "Delete 1 Earlier Copy?" : "Delete \(ids.count) Earlier Copies?",message:"Nothing on your PS5 is touched.",answers:[
+                        .init(title:ids.count==1 ? "Delete 1 Copy" : "Delete \(ids.count) Copies",detail:"Frees \(model.size(bytes)). This cannot be undone.",final:true) {
+                            close()
+                            Task {await model.delete(ids);model.measureStorage()}
+                        }]))
+                }
                     .disabled(chosen.isEmpty || !model.canManageSaves || !chosen.isSubset(of:model.deletable))
                 Text("Deleted copies cannot be brought back. Your current saves stay.").font(.footnote).foregroundStyle(.secondary)
             }.padding(.horizontal,26).padding(.top,12).padding(.bottom,20)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide:false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
         .onAppear {chosen=ids}
-        .alert(chosen.count==1 ? "Delete 1 earlier copy?" : "Delete \(chosen.count) earlier copies?",isPresented:$asking) {
-            Button("Delete",role:.destructive) {
-                let ids=chosen
-                close()
-                Task {await model.delete(ids);model.measureStorage()}
-            }
-            Button("Cancel",role:.cancel) {}
-        } message:{Text(verbatim:"This frees \(model.size(bytes)). It cannot be undone.")}
     }
 }

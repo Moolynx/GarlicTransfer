@@ -25,7 +25,7 @@ private struct OwnTextSize: ViewModifier {
 /// The windows that open over the pages. There is one at a time; the next one waits
 /// until the last one is gone.
 private enum AppWindow: Identifiable {
-    case get, send, region, work, setup
+    case get, send, region, work, setup, local, status, activity
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
     case resignFiles, encryptedFiles(ImportQuestion)
@@ -40,6 +40,9 @@ private enum AppWindow: Identifiable {
         case .region: return "region"
         case .work: return "work"
         case .setup: return "setup"
+        case .local: return "local"
+        case .status: return "status"
+        case .activity: return "activity"
         case .account(let draft): return "account" + draft.id.uuidString
         case .resignFiles: return "resign"
         case .encryptedFiles: return "encrypted"
@@ -70,9 +73,11 @@ private enum AppWindow: Identifiable {
     /// The next window was not asked for by a tap, but because the PS5 needs somebody.
     @State private var nextCalled = false
     @State private var editing: EditorRequest?
-    @State private var question: DeleteQuestion?
-    /// The dashboard is not a window of its own. It hangs below its button.
+    @State private var question: AppQuestion?
+    /// The PS5 status and the activity are not windows of their own. They hang below their buttons.
     @State private var dashboard = false
+    @State private var activity = false
+    @State private var width: CGFloat = 1000
 
     // MARK: Colours
 
@@ -83,7 +88,7 @@ private enum AppWindow: Identifiable {
 
     /// Something else is in front that the next window has to wait for.
     private var covered: Bool {
-        window != nil || dashboard || editing != nil || question != nil || model.importQuestion != nil || model.saveExport != nil || model.fileNotice != nil
+        window != nil || dashboard || activity || editing != nil || question != nil || model.importQuestion != nil || model.saveExport != nil || model.fileNotice != nil
     }
     private func open(_ next: AppWindow) {
         guard covered else { window = next; return }
@@ -91,7 +96,21 @@ private enum AppWindow: Identifiable {
         nextWindow = next
         window = nil
         dashboard = false
+        activity = false
         openWaiting()
+    }
+    /// The share window comes once the window of the export is gone.
+    private func offerExport() {
+        guard !covered, let ready = model.readyExport else { return }
+        model.readyExport = nil
+        model.saveExport = ready
+    }
+    /// The PS5 status, below its button where there is one.
+    private func showStatus() {
+        switch page {
+        case .games, .game, .community: if width >= 700, window == nil { dashboard = true } else { open(.status) }
+        case .log, .settings, .console, .storage: open(.status)
+        }
     }
     /// The last window needs a moment to go. The system drops a window that comes too early.
     private func openWaiting() {
@@ -103,6 +122,8 @@ private enum AppWindow: Identifiable {
     private func closed() {
         // The upload window forgets its games only when nothing is on its way.
         if window == nil, !model.working, model.transferProblem == nil, !comeBack, nextWindow == nil { choice = SendChoice() }
+        if window == nil { model.heldImport = nil }
+        offerExport()
         guard !covered, let next = nextWindow else { return }
         nextWindow = nil
         // By now the PS5 may be done without help.
@@ -119,6 +140,7 @@ private enum AppWindow: Identifiable {
         nextCalled = true
         nextWindow = next
         dashboard = false
+        activity = false
     }
     @State private var lastKind: TransferKind?
     private func showTransfer() {
@@ -249,7 +271,7 @@ private enum AppWindow: Identifiable {
                            uploadAfter = true
                            model.prepareShared(shared)
                        }
-                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
+                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
                    edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
@@ -259,7 +281,7 @@ private enum AppWindow: Identifiable {
         case .games: GamesPage(model: model, library: library, look: look, style: style, actions: actions)
         case .game(let id): GamePage(model: model, library: library, gameID: id, look: look, style: style, actions: actions).id(id)
         case .community: CommunityPage(model: model, library: library, store: community, look: look, style: style, actions: actions)
-        case .activity: PadActivityPage(model: model, progress: model.workProgress, library: library, look: look, style: style, actions: actions)
+        case .log: LogPage(model: model, look: look) { self.page = .games }
         case .settings, .console, .storage: settings
         }
     }
@@ -274,15 +296,19 @@ private enum AppWindow: Identifiable {
         case .send:
             UploadWindow(model: model, look: look, choice: $choice, encrypt: { prepare($0) }, hidWhilePreparing: { comeBack = true })
         case .work: WorkWindow(model: model, look: look) { self.window = nil }
+        case .local: LocalJobWindow(model: model, store: model.localJob, look: look) { self.window = nil }
+        case .status:
+            DashboardWindow(model: model, look: look, hangs: false, pair: { openSettings(.console) }, signIn: { openSettings(.garlicSaves) }, check: { open(.setup) }, ask: { question = $0 }) { self.window = nil }.modifier(WindowSize(wide: false))
+        case .activity: ActivityWindow(model: model, progress: model.workProgress, library: library, look: look, hangs: false, actions: actions) { self.window = nil }.modifier(WindowSize(wide: false))
         case .setup:
             SetupWindow(model: model, look: look, signIn: { self.window = nil; openSettings(.garlicSaves) }, pair: { self.window = nil; openSettings(.console) }) { self.window = nil }
-        case .region: RegionWindow(model: model, look: look) { self.window = nil }
+        case .region: RegionWindow(model: model, look: look) { open(.work) }
         case .account(let draft):
             ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in
                 uploadAfter = draft.thenUpload
                 if !draft.continuing { jobs = []; uploadReady = [] }
                 let start = draft.thenUpload ? true : nil
-                if draft.operation == .resign { model.resign(ids, for: target, start: start) } else { model.encrypt(ids, for: target, start: start) }
+                if draft.operation == .resign { model.resign(ids, for: target, start: start); if model.startsAtOnce { open(.work) } } else { model.encrypt(ids, for: target, start: start) }
             }
         case .resignFiles:
             ImportAccountWindow(model: model, look: look, title: "Re-sign a Save") { if let target = try? model.targetAccount() { open(.pickToResign(target)) } }
@@ -304,28 +330,35 @@ private enum AppWindow: Identifiable {
         FilePicker { urls in window = nil; if !urls.isEmpty { use(urls) } }.ignoresSafeArea()
     }
 
+    /// Encrypted saves were picked. Only the person knows whether they are meant to stay like that.
+    private var importQuestion: Binding<AppQuestion?> {
+        Binding(get: {
+            model.importQuestion.map { files in
+                AppQuestion(id: files.id, title: files.files.count == 1 ? "This Save Is Encrypted" : "These Saves Are Encrypted", answers: [
+                    .init(title: "Decrypt", detail: "To open and edit it here") { model.add(files, .decrypt) },
+                    .init(title: "Keep Encrypted", detail: "To upload it as it is, if it was already made for your account") { model.heldImport = files.folder; open(.encryptedFiles(files)) }], cancelled: { model.drop(files) })
+            }
+        }, set: { if $0 == nil { model.importQuestion = nil } })
+    }
+
     // MARK: Body
 
     private var pages: some View {
-        PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }) { content($0) }
-            .overlay { if let question { DeleteQuestionWindow(question: question, look: look) { self.question = nil } } }
-            .sheet(item: $model.saveExport, onDismiss: { SaveExportFiles.removeOld() }) { request in
+        PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }, showStatus: { showStatus() }, ask: { question = $0 }, showLocal: { open(.local) }) { content($0) }
+            .environment(\.ask, AskAction { question = $0 })
+            .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
+            .asks($question, look)
+            .sheet(item: $model.saveExport, onDismiss: { model.cleanUp() }) { request in
                 ShareWindow(file: request.file) { done in model.finishExport(request, done: done) }.presentationDetents([.medium, .large]).ignoresSafeArea()
             }
-            .alert(model.importQuestion?.files.count == 1 ? "This Save Is Encrypted" : "These Saves Are Encrypted", isPresented: Binding(get: { model.importQuestion != nil }, set: { if !$0 { model.importQuestion = nil } }), presenting: model.importQuestion) { question in
-                Button("Decrypt") { model.add(question, .decrypt) }
-                Button("Keep Encrypted") { open(.encryptedFiles(question)) }
-                Button("Cancel", role: .cancel) { model.drop(question) }
-            } message: { _ in Text("Decrypt to open and edit it. Keep it encrypted if somebody already made it for your account, to send it as it is.") }
+            .asks(importQuestion, look)
             .fullScreenCover(item: $editing, onDismiss: closed) { request in SaveEditorPage(model: model, request: request, look: look) { editing = nil } }
-            .alert(Text(verbatim: model.fileNotice?.title ?? ""), isPresented: Binding(get: { model.fileNotice != nil }, set: { if !$0 { model.fileNotice = nil } }), presenting: model.fileNotice) { _ in
-                Button("OK", role: .cancel) {}
-            } message: { notice in Text(verbatim: notice.message) }
+            .asks(Binding(get: { model.fileNotice.map { .notice($0.title, $0.message, id: $0.id) } }, set: { if $0 == nil { model.fileNotice = nil } }), look)
     }
     var body: some View {
         // Kept apart, or the compiler gives up on one long expression.
         AnyView(pages)
-            .background { Color.clear.sheet(item: $window, onDismiss: closed) { window in view(of: window).tint(look.accent) } }
+            .background { Color.clear.sheet(item: $window, onDismiss: closed) { window in view(of: window).tint(look.accent).modifier(AskRoom(look: look)) } }
             .tint(look.accent)
             .onChange(of: model.finishedWork) { _, work in
                 guard let work, work.operation == .encrypt else { return }
@@ -333,7 +366,10 @@ private enum AppWindow: Identifiable {
                 if exportAfter, let ready = work.saves.first { exportAfter = false; model.exportResult(ready) }
             }
             .onChange(of: model.busy) { _, busy in if !busy { workEnded() } }
-            .onChange(of: covered) { _, covered in if !covered, nextWindow != nil { openWaiting() } }
+            .onChange(of: model.readyExport?.id) { _, id in if id != nil, !covered { offerExport() } }
+            .onReceive(model.localJob.$isLong.removeDuplicates()) { long in if long, !covered { window = .local } }
+            .onReceive(model.localJob.$job.map { $0 == nil }.removeDuplicates()) { over in if over, window?.id == AppWindow.local.id { window = nil } }
+            .onChange(of: covered) { _, covered in if !covered, nextWindow != nil || model.readyExport != nil { openWaiting() } }
             .onChange(of: model.transferKind) { _, kind in if let kind { lastKind = kind } }
             .onChange(of: model.transferCalls) { _, _ in called() }
             // The upload window does not come back by itself any more, so the PS5 has nobody to look for.
@@ -346,6 +382,7 @@ private enum AppWindow: Identifiable {
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 model.setForeground(phase == .active)
+                if phase == .background { model.keepLog(); model.cleanUp() }
                 if phase == .active {
                     Task {
                         // Whatever somebody deleted in the Files app meanwhile goes first.

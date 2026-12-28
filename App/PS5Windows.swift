@@ -4,20 +4,20 @@ import GarlicCore
 // The windows for everything the PS5 and this iPad do together. Closing one only
 // hides it: the work goes on, and the line at the bottom brings it back.
 
-/// Red, for what cannot be taken back.
+/// Red, for Stop and Disconnect from PS5.
 struct RedButton: View {
     let title: LocalizedStringKey
-    var height: CGFloat = 46
+    var height: CGFloat = ButtonHeight.normal
     var sides: CGFloat = 26
+    var wide = false
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
-    private static let red = Color(red: 0.69, green: 0.27, blue: 0.23)
 
     var body: some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(Color.white.opacity(enabled ? 1 : 0.6))
-                .padding(.horizontal, sides).frame(minHeight: height)
-                .background(Capsule().fill(Self.red.opacity(enabled ? 1 : 0.4))).contentShape(Capsule())
+                .padding(.horizontal, sides).frame(maxWidth: wide ? .infinity : nil, minHeight: height)
+                .background(Capsule().fill(Tone.redButton.opacity(enabled ? 1 : 0.4))).contentShape(Capsule())
         }.buttonStyle(.plain).hoverEffect(.highlight)
     }
 }
@@ -27,33 +27,16 @@ struct TransferFooter: View {
     @ObservedObject var model: Model
     let look: PadLook
     let hide: () -> Void
-    @State private var asking = false
-
-    private var question: LocalizedStringKey {
-        switch model.transferKind {
-        case .send: return "Stop the Upload?"
-        case .pair: return "Stop Pairing?"
-        case .get, nil: return "Stop Getting Saves?"
-        }
-    }
-    private var warning: LocalizedStringKey {
-        switch model.transferKind {
-        case .send: return model.sendPhase == .sending ? "Your PS5 may have only some of the saves then. Send them again before you play." : "Nothing has been sent yet."
-        case .pair: return "You can pair again at any time."
-        case .get, nil: return "Saves that already arrived are kept. If your PS5 stays on its Data Transfer screen, restart it yourself."
-        }
-    }
+    @Environment(\.ask) private var ask
 
     var body: some View {
         HStack(spacing: 12) {
-            RedButton(title: "Stop", height: 48) { asking = true }.disabled(model.transferStopped)
-            PillButton(title: "Hide", look: look, style: .soft, height: 48, wide: true, action: hide)
+            RedButton(title: "Stop", height: ButtonHeight.main) {
+                ask(model.stopTransferQuestion)
+            }.disabled(model.transferStopped)
+            PillButton(title: "Hide", look: look, style: .soft, height: ButtonHeight.main, wide: true, action: hide)
         }
         .padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
-        .alert(question, isPresented: $asking) {
-            Button("Stop", role: .destructive) { model.stopTransfer() }
-            Button("Keep Going", role: .cancel) {}
-        } message: { Text(warning) }
     }
 }
 
@@ -108,7 +91,7 @@ struct TransferDetails: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) { ForEach(lines) { line($0) } }.padding(12)
             }
-            .frame(height: 200).background(RoundedRectangle(cornerRadius: 12).fill(look.ground)).textSelection(.enabled)
+            .frame(height: 200).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.ground)).textSelection(.enabled)
             .onChange(of: lines.last?.id, initial: true) { _, last in if let last { scroll.scrollTo(last, anchor: .bottom) } }
         }
     }
@@ -133,7 +116,7 @@ struct TransferStep: View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             StepMark {
                 switch state {
-                case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(.green)
+                case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green)
                 case .now: ProgressView().controlSize(.small)
                 case .next: Circle().fill(Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                 }
@@ -171,13 +154,13 @@ struct TransferTrouble: View {
     var body: some View {
         if let problem = model.transferProblem {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 15)).foregroundStyle(.orange).accessibilityHidden(true)
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 15)).foregroundStyle(Tone.orange).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: problem.title).font(.callout.weight(.medium))
                     Text(verbatim: model.shown(problem.advice, privacy: privacyMode)).font(.subheadline).foregroundStyle(.secondary)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-            }.padding(16).background(RoundedRectangle(cornerRadius: 14).fill(look.soft))
+            }.padding(16).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft))
         } else if model.transferStopped {
             WindowNote(text: Text("Stopped. If your PS5 still shows Data Transfer, restart it before you try again."), look: look)
         }
@@ -195,7 +178,7 @@ struct GetWindow: View {
     @State private var picked: Set<UInt32> = []
     @State private var search = ""
     @State private var user = ""
-    @State private var askDisconnect = false
+    @Environment(\.ask) private var ask
     @State private var ticked: Set<UUID> = []
     @State private var width: CGFloat = 800
     @FocusState private var searching: Bool
@@ -203,14 +186,14 @@ struct GetWindow: View {
 
     private var title: LocalizedStringKey {
         switch model.getPhase {
-        case .start, .connecting: return "Get Saves from PS5"
+        case .start, .connecting: return "Import from PS5"
         case .choosing: return "Pick Your Games"
-        case .copying: return "Getting Your Saves"
+        case .copying: return "Importing Your Saves"
         case .closing: return "Your PS5 Is Restarting"
         case .arrived:
             let count = arrived.count
-            return count == 1 ? "1 Save Arrived" : "\(count) Saves Arrived"
-        case .ended: return "All Done"
+            return count == 1 ? "1 Save Imported" : "\(count) Saves Imported"
+        case .ended: return "Import Finished"
         }
     }
 
@@ -221,12 +204,11 @@ struct GetWindow: View {
         }
         .background(look.raised.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
-        .modifier(DisconnectQuestion(model: model, asking: $askDisconnect))
         .onChange(of: model.downloadEntries.map(\.id), initial: true) { _, ids in entriesChanged(ids) }
         .onChange(of: model.getPhase, initial: true) { _, phase in if phase == .arrived { tickFirst() } }
         .modifier(WindowSize(wide: model.getPhase == .choosing))
         .onAppear { model.lookNow() }
-        .task { await model.refreshNumbers() }
+        .task { await model.followNumbers() }
     }
 
     @ViewBuilder private var page: some View {
@@ -247,7 +229,7 @@ struct GetWindow: View {
 
     private var reason: LocalizedStringKey? {
         if !model.signedIn { return "Sign in to GarlicSaves first." }
-        if model.selectedConsole == nil { return model.searching ? "Looking for your PS5…" : "Your PS5 was not found on this network." }
+        if model.selectedConsole == nil { return model.searching ? "Searching for your PS5…" : "Your PS5 was not found on this network." }
         if !model.isPaired { return "Pair your PS5 first." }
         if let obstacle = model.queueObstacle { return LocalizedStringKey(obstacle) }
         if model.busy { return "Wait until the other work is done." }
@@ -259,10 +241,10 @@ struct GetWindow: View {
                 Text("Nothing on your PS5 is changed.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
                 TransferTrouble(model: model, look: look).padding(.bottom, 16)
                 Text("Close your game on the PS5 first. The PS5 restarts when you disconnect it.").font(.callout).fixedSize(horizontal: false, vertical: true)
-                if let reason { Text(reason).font(.subheadline).foregroundStyle(.orange).padding(.top, 14) }
+                if let reason { Text(reason).font(.subheadline).foregroundStyle(Tone.orange).padding(.top, 14) }
                 if !model.transferLines.isEmpty { TransferDetails(model: model, look: look).padding(.top, 12) }
             }
-            PillButton(title: model.transferProblem == nil ? "Connect" : "Try Again", look: look, style: .filled, height: 48, wide: true) { model.startGetting() }
+            PillButton(title: model.transferProblem == nil ? "Connect" : "Try Again", look: look, style: .filled, height: ButtonHeight.main, wide: true) { model.startGetting() }
                 .disabled(!model.canTransfer || model.queueObstacle != nil).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }
     }
@@ -307,12 +289,12 @@ struct GetWindow: View {
         HStack(spacing: 0) {
             half("Covers", "square.grid.2x2", false)
             half("List", "list.bullet", true)
-        }.padding(3).background(RoundedRectangle(cornerRadius: 12).fill(look.ground.opacity(0.6))).fixedSize()
+        }.padding(3).background(Capsule().fill(look.ground.opacity(0.6))).fixedSize()
     }
     private func half(_ name: LocalizedStringKey, _ symbol: String, _ list: Bool) -> some View {
         Button { asList = list } label: {
             Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(asList == list ? Color.primary : Color.secondary)
-                .frame(width: 42, height: 34).background { if asList == list { RoundedRectangle(cornerRadius: 9).fill(look.soft) } }.contentShape(Rectangle())
+                .frame(width: 42, height: 34).background { if asList == list { Capsule().fill(look.soft) } }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text(name)).accessibilityAddTraits(asList == list ? .isSelected : [])
     }
     private var userPicker: some View {
@@ -338,7 +320,7 @@ struct GetWindow: View {
     private func toggle(_ entry: PS5Game) { if picked.remove(entry.id) == nil { picked.insert(entry.id) } }
     private var pickedText: Text {
         let games = model.downloadEntries.filter { picked.contains($0.id) }
-        guard !games.isEmpty else { return model.getGames.isEmpty ? Text("Tick the games you want") : Text("Your saves are here") }
+        guard !games.isEmpty else { return model.getGames.isEmpty ? Text("Tick the games you want") : Text("Your saves are imported") }
         let count = games.count == 1 ? Text("1 game") : Text("\(games.count) games")
         return count + Text(verbatim: ", " + model.size(games.reduce(0) { $0 + $1.size }))
     }
@@ -370,8 +352,12 @@ struct GetWindow: View {
                     if !narrow { Text("Disconnecting restarts your PS5").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
                 }
                 Spacer(minLength: 8)
-                RedButton(title: "Disconnect from PS5") { askDisconnect = true }.fixedSize()
-                PillButton(title: "Get Saves", look: look, style: .filled, height: 46) { model.getGames(picked); picked = [] }.disabled(picked.isEmpty)
+                RedButton(title: "Disconnect from PS5") { ask(model.disconnectQuestion) }.fixedSize()
+                PillButton(title: "Import", look: look, style: .filled, height: ButtonHeight.normal) {
+                    let bytes = model.downloadEntries.filter { picked.contains($0.id) }.reduce(Int64(0)) { $0 + $1.size }
+                    if let trouble = model.roomProblem(bytes) { return ask(.notice("Not Enough Free Space", trouble)) }
+                    model.getGames(picked); picked = []
+                }.disabled(picked.isEmpty)
             }.padding(.horizontal, 26).padding(.vertical, 14)
         }
     }
@@ -380,14 +366,14 @@ struct GetWindow: View {
 
     private func copyRow(_ game: GetGame) -> some View {
         HStack(spacing: 14) {
-            CoverPicture(titleID: game.titleID, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: library.pictures[game.titleID])
+            CoverPicture(titleID: game.titleID, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: Corner.small, picture: library.pictures[game.titleID])
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: GameTitles.name(game.titleID)).font(.callout.weight(.medium)).lineLimit(1)
                 Text(verbatim: model.size(game.size)).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             switch game.state {
-            case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green).accessibilityLabel(Text("Done"))
+            case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tone.green).accessibilityLabel(Text("Done"))
             case .copying: GamePercent(counter: model.transferCounter, before: model.gotBefore, size: game.size)
             case .next: Text("Next").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -409,10 +395,10 @@ struct GetWindow: View {
         VStack(spacing: 0) {
             VStack(spacing: 14) {
                 if model.getPhase == .closing { ProgressView() }
-                else { Image(systemName: "checkmark").font(.system(size: 30, weight: .medium)).foregroundStyle(.green).accessibilityHidden(true) }
+                else { Image(systemName: "checkmark").font(.system(size: 30, weight: .medium)).foregroundStyle(Tone.green).accessibilityHidden(true) }
                 Text("Wait for the home screen of your PS5 before you connect again.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }.padding(.horizontal, 40).frame(maxHeight: .infinity)
-            PillButton(title: model.getPhase == .closing ? "Hide" : "Done", look: look, style: .soft, height: 48, wide: true) {
+            PillButton(title: model.getPhase == .closing ? "Hide" : "Done", look: look, style: .soft, height: ButtonHeight.main, wide: true) {
                 if model.getPhase == .ended { model.dismissTransfer() }
                 close()
             }.padding(.horizontal, 26).padding(.bottom, 22)
@@ -446,7 +432,7 @@ struct GetWindow: View {
         let ids = Set(saves.map(\.id)), all = ids.isSubset(of: ticked)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                CoverPicture(titleID: id, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: library.pictures[id])
+                CoverPicture(titleID: id, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: Corner.small, picture: library.pictures[id])
                 Text(verbatim: GameTitles.name(id)).font(.callout.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 8)
                 PillButton(title: all ? "None" : "All", look: look, style: .plain) { if all { ticked.subtract(ids) } else { ticked.formUnion(ids) } }
@@ -464,8 +450,8 @@ struct GetWindow: View {
                 ForEach(games, id: \.key) { game in arrivedGame(game.key, game.value.sorted { (model.title(of: $0), $0.isBackup ? 1 : 0) < (model.title(of: $1), $1.isBackup ? 1 : 0) }) }
             }
             HStack(spacing: 12) {
-                PillButton(title: "Later", look: look, style: .plain, height: 48) { model.dismissTransfer(); close() }.frame(minWidth: 90)
-                PillButton(title: chosen.count == 1 ? "Decrypt 1 Save" : "Decrypt \(chosen.count) Saves", look: look, style: .filled, height: 48, wide: true) {
+                PillButton(title: "Later", look: look, style: .plain, height: ButtonHeight.main) { model.dismissTransfer(); close() }.frame(minWidth: 90)
+                PillButton(title: chosen.count == 1 ? "Decrypt 1 Save" : "Decrypt \(chosen.count) Saves", look: look, style: .filled, height: ButtonHeight.main, wide: true) {
                     model.decrypt(chosen, start: true)
                     model.dismissTransfer()
                     close()
@@ -553,7 +539,7 @@ private struct ConsoleGameList: View {
         return Button { toggle(entry) } label: {
             HStack(spacing: 14) {
                 TickMark(state: on ? .on : .off, look: look, size: 24).accessibilityHidden(true)
-                CoverPicture(titleID: entry.game, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: 6, picture: library.pictures[entry.game])
+                CoverPicture(titleID: entry.game, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: Corner.small, picture: library.pictures[entry.game])
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: entry.name).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
                     HStack(spacing: 8) {

@@ -53,7 +53,7 @@ public struct LinkUpload: Sendable {
     private func check(_ game: Game, _ total: inout UInt64, _ stop: LinkStop) throws -> [[UInt32]] {
         guard !game.files.isEmpty, game.files.count <= 512 else { throw LinkError.declined("The saves of \(game.name) are not complete. Prepare the upload again.") }
         let last = try LinkFileRecord(game.end)
-        guard last.isEnd, last.entry == game.entry else { throw LinkError.declined("The end of the saves of \(game.name) is missing. Get them from your PS5 again.") }
+        guard last.isEnd, last.entry == game.entry else { throw LinkError.declined("The end of the saves of \(game.name) is missing. Import them from your PS5 again.") }
         var sums: [[UInt32]] = []
         for file in game.files {
             let record = try LinkFileRecord(file.record)

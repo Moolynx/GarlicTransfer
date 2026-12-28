@@ -105,7 +105,6 @@ struct ImportQuestion:Identifiable {
     private var measureTask:Task<Void,Never>?
 
     func load(from root:URL) {
-        LibraryDrag.removeOld()
         let url=root.appendingPathComponent("save-library.json")
         file=url
         if let data=try? Data(contentsOf:url),let value=try? JSONDecoder().decode(Stored.self,from:data) {stored=value}
@@ -252,13 +251,6 @@ enum LibraryDrag {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:Disk.unlockedOnce)
         return folder
     }
-    /// Remove what a drag left behind when the app closed.
-    static func removeOld() {
-        let fm=FileManager.default,root=fm.temporaryDirectory
-        for name in (try? fm.contentsOfDirectory(atPath:root.path)) ?? [] where name.hasPrefix("SaveDrag-") {
-            try? fm.removeItem(at:root.appendingPathComponent(name,isDirectory:true))
-        }
-    }
     static func copy(_ provider:NSItemProvider,to folder:URL)async->URL? {
         let types=provider.registeredTypeIdentifiers
         guard let type=types.first(where:{UTType($0)?.conforms(to:.item) == true}) ?? types.first else{return nil}
@@ -290,7 +282,7 @@ extension Model {
 
     private func readLibrarySaves() -> [LibrarySave] {
         let jobs = itemIndex, originals = originalIndex
-        let taken = Dictionary(items.filter { $0.operation == .decrypt }.compactMap { job in job.source.map { ($0, job.isDone ? "Decrypted" : "In line") } }, uniquingKeysWith: { _, last in last })
+        let taken = Dictionary(items.filter { $0.operation == .decrypt }.compactMap { job in job.source.map { ($0, job.isDone ? "Decrypted" : "In the queue") } }, uniquingKeysWith: { _, last in last })
         var result = downloads.map { file in
             LibrarySave(id: file.id, kind: .original, root: file.id, origin: file.id, slot: file.name, gameID: file.game, game: file.gameName, owner: file.userName, account: nil,
                         date: file.arrived, saved: PS5Record.saved(file.record), bytes: Int64(clamping: file.size),
@@ -475,7 +467,9 @@ extension Model {
     /// that is already decrypted is encrypted and anything else is decrypted.
     func importDropped(_ providers:[NSItemProvider],operation wanted:GarlicCore.Operation?)->Bool {
         guard !busy,!providers.isEmpty,!providers.contains(where:{$0.hasItemConformingToTypeIdentifier(LibraryDrag.own)}) else{return false}
+        pickingFiles=true
         Task {
+            defer{pickingFiles=false}
             guard let folder=try? LibraryDrag.makeFolder() else{return}
             var files:[URL]=[]
             for (index,provider) in providers.enumerated() {
@@ -488,23 +482,46 @@ extension Model {
     /// Files picked in the Files app. The app finds out what they are.
     func importPicked(_ urls:[URL]) {
         guard !busy,!urls.isEmpty else{return}
-        Task {
+        pickingFiles=true
+        importTask=Task {
+            defer{pickingFiles=false;importTask=nil}
             guard let folder=try? LibraryDrag.makeFolder() else{return}
-            let copies=await Task.detached(priority:.userInitiated) {()->[URL] in
-                urls.enumerated().compactMap {(index:Int,url:URL)->URL? in
+            localJob.begin(importJob(urls))
+            localJob.step(0,bytes:importBytes(urls))
+            let counter=localJob.meter()
+            let copies=try? await aside(.userInitiated) {()->[URL] in
+                try Disk.$counter.withValue(counter) {
+                try urls.enumerated().compactMap {(index:Int,url:URL)->URL? in
                     let access=url.startAccessingSecurityScopedResource()
                     defer{if access {url.stopAccessingSecurityScopedResource()}}
                     let place=folder.appendingPathComponent("\(index)",isDirectory:true),target=place.appendingPathComponent(url.lastPathComponent)
                     do {
                         try FileManager.default.createDirectory(at:place,withIntermediateDirectories:true)
-                        try FileManager.default.copyItem(at:url,to:target)
+                        try Disk.copy(url,to:target)
                         return target
-                    } catch {return nil}
+                    } catch is CancellationError {throw CancellationError()} catch {return nil}
                 }
-            }.value
+                }
+            }
+            localJob.end()
+            guard let copies,!Task.isCancelled else{try? FileManager.default.removeItem(at:folder);return}
             sortOut(copies,in:folder,operation:nil)
         }
     }
+    /// The steps of taking files in, for their window.
+    func importJob(_ files:[URL])->LocalJob {
+        let bytes=importBytes(files)
+        return LocalJob(kind:.importing,name:files.count==1 ? files[0].lastPathComponent : "\(files.count) files",about:bytes>0 ? size(bytes) : "",
+                        rows:["Copying from Files","Unpacking","Checking the saves"].enumerated().map{.init(id:$0.offset,title:$0.element)})
+    }
+    func importBytes(_ files:[URL])->Int64 {
+        files.reduce(Int64(0)) {sum,file in
+            let open=file.startAccessingSecurityScopedResource()
+            defer{if open {file.stopAccessingSecurityScopedResource()}}
+            return sum+Int64((try? file.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0)
+        }
+    }
+    func stopLocalJob() {importTask?.cancel();task?.cancel()}
     private func sortOut(_ files:[URL],in folder:URL,operation wanted:GarlicCore.Operation?) {
         Task {
             @MainActor func stop(_ title:String,_ message:String) {

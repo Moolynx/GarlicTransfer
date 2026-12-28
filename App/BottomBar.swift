@@ -1,30 +1,21 @@
 import SwiftUI
 import GarlicCore
 
-/// Asked before the PS5 is let go, wherever the button is.
-struct DisconnectQuestion: ViewModifier {
-    @ObservedObject var model: Model
-    @Binding var asking: Bool
-
-    func body(content: Content) -> some View {
-        content.alert("Disconnect from PS5?", isPresented: $asking) {
-            Button("Disconnect", role: .destructive) { model.disconnect() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Your PS5 restarts by itself and is ready to play again.") }
-    }
-}
-
 /// The one line along the bottom of every page: what the PS5 does with this iPad, and what
 /// the app decrypts or encrypts. Tapping it shows more.
 struct BottomBar: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @ObservedObject var model: Model
     @ObservedObject var work: WorkProgressStore
+    @ObservedObject var local: LocalJobStore
     @ObservedObject var counter: TransferCounter
     let look: PadLook
     let showWork: () -> Void
     let showTransfer: () -> Void
-    @State private var asking = false
+    /// The PS5 status, where it can be disconnected.
+    let showStatus: () -> Void
+    let showLocal: () -> Void
+    let ask: (AppQuestion) -> Void
 
     // MARK: Words
 
@@ -92,67 +83,76 @@ struct BottomBar: View {
             .buttonStyle(.plain).hoverEffect(.highlight).fixedSize()
     }
 
-    // MARK: The three kinds
-
-    /// The PS5 waits, so it can get more games or be let go.
-    private func connected(_ bar: TransferBarText) -> some View {
-        let more = button(model.getGames.isEmpty ? "Pick Games" : "More Games", showTransfer)
-        let leave = RedButton(title: "Disconnect from PS5", height: 44, sides: 20) { asking = true }.fixedSize()
-        let show = work.display == nil ? showTransfer : showWork
-        return line(share: work.display?.overall ?? 0) {
+    /// "Show", with an arrow to where it comes up.
+    private func show(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text("Show").font(.subheadline.weight(.medium))
+                Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).fixedSize()
+    }
+    private func stop(_ title: LocalizedStringKey, _ action: @escaping () -> Void) -> some View { RedButton(title: title, height: ButtonHeight.normal, sides: 20, action: action).fixedSize() }
+    private var stopWork: some View {
+        let operation = model.running ?? model.workRun?.operation ?? .decrypt
+        return stop(operation == .encrypt ? "Stop Encrypting" : operation == .resign ? "Stop Re-signing" : "Stop Decrypting") { ask(model.stopQuestion(operation)) }
+    }
+    /// What it says and its buttons, side by side or below each other.
+    private func row<Buttons: View>(share: Double, _ title: String, _ detail: String, calls: Bool = false, tap: @escaping () -> Void, @ViewBuilder _ buttons: () -> Buttons) -> some View {
+        let buttons = HStack(spacing: 22) { buttons() }
+        return line(share: share) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 24) {
-                    tapped(show) { text(bar.title, detail(bar), calls: true) }
-                    more
-                    leave
-                }.padding(.vertical, 6)
+                HStack(spacing: 24) { tapped(tap) { text(title, detail, calls: calls) }; buttons.fixedSize() }.padding(.vertical, 5)
                 VStack(alignment: .leading, spacing: 0) {
-                    tapped(show) { text(bar.title, detail(bar), calls: true) }
-                    HStack(spacing: 24) { more; Spacer(minLength: 0); leave }.padding(.bottom, 10)
+                    tapped(tap) { text(title, detail, calls: calls) }
+                    HStack(spacing: 0) { Spacer(minLength: 0); buttons.fixedSize() }.padding(.bottom, 10)
                 }
             }
         }
     }
-    private func transfer(_ bar: TransferBarText) -> some View {
-        line(share: model.getPhase == .closing && model.transferKind == .get ? work.display?.overall ?? 0 : counter.now?.fraction ?? 0) {
-            HStack(spacing: 12) {
-                Button(action: showTransfer) {
-                    HStack(spacing: 12) {
-                        text(bar.title, detail(bar), calls: bar.calls)
-                        Spacer(minLength: 8)
-                        Text("Show").font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    }.frame(minHeight: 52).contentShape(Rectangle())
-                }.buttonStyle(.plain).hoverEffect(.highlight)
-                if bar.over { IconButton(symbol: "xmark", name: "Dismiss") { model.dismissTransfer() }.padding(.trailing, -12) }
-            }
+
+    // MARK: The kinds
+
+    /// The PS5 waits, so it can get more games or be let go. The app may work meanwhile.
+    private func connected(_ bar: TransferBarText) -> some View {
+        let works = work.display != nil
+        return row(share: work.display?.overall ?? 0, bar.title, works ? detail(bar) : "To play, tap Show and disconnect it", calls: true, tap: works ? showWork : showStatus) {
+            show(works ? showWork : showStatus)
+            button(model.getGames.isEmpty ? "Pick Games" : "More Games", showTransfer)
+            if works { stopWork }
         }
     }
-    private func own<Buttons: View>(_ title: String, _ detail: String, share: Double, @ViewBuilder _ buttons: () -> Buttons) -> some View {
-        line(share: share) {
-            HStack(spacing: 20) {
-                tapped(showWork) { text(title, detail) }.accessibilityHint(Text("Shows every save"))
-                HStack(spacing: 24) { buttons() }.fixedSize()
+    private func transfer(_ bar: TransferBarText) -> some View {
+        let restarting = model.getPhase == .closing && model.transferKind == .get, works = restarting && work.display != nil
+        return row(share: restarting ? work.display?.overall ?? 0 : counter.now?.fraction ?? 0, bar.title, detail(bar), calls: bar.calls, tap: works ? showWork : showTransfer) {
+            show(works ? showWork : showTransfer)
+            if works { stopWork } else if model.transferring, !restarting {
+                stop(model.transferKind == .send ? "Stop Upload" : model.transferKind == .pair ? "Stop Pairing" : "Stop Import") { ask(model.stopTransferQuestion) }.disabled(model.transferStopped)
             }
+            if bar.over { IconButton(symbol: "xmark", name: "Dismiss") { model.dismissTransfer() }.padding(.trailing, -12) }
         }
     }
 
     var body: some View {
-        Group {
-            if let bar = model.transferBar {
-                if model.consoleWaits, model.transferProblem == nil { connected(bar) } else { transfer(bar) }
-            } else if let display = work.display {
-                own(display.title, display.detail, share: display.current ?? display.overall) {
-                    button("Pause") { model.pause() }
-                    button("Show", showWork)
-                }
-            } else if let rest = model.restingWork {
-                let waits = model.waitingForPS5.contains(rest.operation)
-                own(rest.paused ? "Paused" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), share: 0) {
-                    button("Cancel") { model.stop(rest.operation) }
-                    if !waits { button(rest.paused ? "Resume" : "Start") { model.start(rest.operation) }.disabled(!model.signedIn) }
-                }
+        if let job = local.job, local.isLong {
+            row(share: job.fraction, job.short + ", " + job.name, job.figures { model.size($0) }, tap: showLocal) {
+                show(showLocal)
+                stop(job.kind == .exporting ? "Stop Exporting" : "Stop Importing") { model.stopLocalJob() }
             }
-        }.modifier(DisconnectQuestion(model: model, asking: $asking))
+        } else if let bar = model.transferBar {
+            if model.consoleWaits, model.transferProblem == nil { connected(bar) } else { transfer(bar) }
+        } else if let display = work.display {
+            row(share: display.current ?? display.overall, display.short, display.brief, tap: showWork) {
+                button("Pause") { model.pause() }
+                show(showWork)
+                stopWork
+            }
+        } else if let rest = model.restingWork {
+            let waits = model.waitingForPS5.contains(rest.operation)
+            row(share: 0, rest.paused ? "Paused" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), tap: showWork) {
+                button("Cancel") { model.stop(rest.operation) }
+                if !waits { button(rest.paused ? "Resume" : "Start") { model.start(rest.operation) }.disabled(!model.signedIn) }
+            }
+        }
     }
 }

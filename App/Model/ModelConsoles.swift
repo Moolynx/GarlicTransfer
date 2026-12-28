@@ -132,13 +132,19 @@ extension Model {
         missed = 0
         waitingSince = Date()
         nextSearch = selectedConsole == nil ? .distantPast : Date().addingTimeInterval(15)
+        // Low Power Mode is a wish to save the battery. Windows that need the PS5 still search for it.
+        guard !lowPower else { return }
         searchLoop = Task { [weak self] in
             while !Task.isCancelled {
                 // On its Data Transfer screen a PS5 may not answer, and there it is while somebody uploads.
-                if let self, canManageConsoles, !wantsPorch || selectedConsole == nil, Date() >= nextSearch {
-                    if let selectedConsole, selectedConsole.isPaired { await knock(selectedConsole) } else { search(.quiet) }
+                var wait = 15.0
+                if let self, canManageConsoles, !wantsPorch || selectedConsole == nil {
+                    if Date() >= nextSearch {
+                        if let selectedConsole, selectedConsole.isPaired { await knock(selectedConsole) } else { search(.quiet); await searchTask?.value }
+                    }
+                    wait = min(60, max(2, nextSearch.timeIntervalSinceNow))
                 }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             }
         }
     }
@@ -163,7 +169,7 @@ extension Model {
         searching = true
         if how != .quiet { selectedConsole = nil; waitingSince = Date() }
         if how == .everywhere { located = [] }
-        searchWords = "Looking for your PS5…"
+        searchWords = "Searching for your PS5…"
         searchTask = Task {
             defer {
                 searching = false

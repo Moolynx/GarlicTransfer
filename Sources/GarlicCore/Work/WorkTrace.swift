@@ -145,16 +145,16 @@ extension WorkTrace.Step {
     public func title(_ operation: Operation, running: Bool) -> String {
         let doing: String, did: String, fail: String
         switch operation {
-        case .decrypt: (doing, did, fail) = ("decrypting", "Decrypted", "decrypt")
-        case .encrypt: (doing, did, fail) = ("encrypting", "Encrypted", "encrypt")
-        case .resign: (doing, did, fail) = ("re-signing", "Re-signed", "re-sign")
+        case .decrypt: (doing, did, fail) = ("Decrypting", "Decrypted", "decrypt")
+        case .encrypt: (doing, did, fail) = ("Encrypting", "Encrypted", "encrypt")
+        case .resign: (doing, did, fail) = ("Re-signing", "Re-signed", "re-sign")
         }
         switch kind {
-        case .sending: return trouble != nil ? "Sending to GarlicSaves stopped" : running ? "Sending to GarlicSaves" : "Sent to GarlicSaves"
+        case .sending: return trouble != nil ? "Upload to GarlicSaves stopped" : running ? "Uploading to GarlicSaves" : "Uploaded to GarlicSaves"
         case .queue: return trouble != nil ? "Waiting in the queue stopped" : running ? "Waiting in the queue" : "Waited in the queue"
-        case .working: return trouble != nil ? "GarlicSaves could not \(fail) it" : running ? "GarlicSaves is \(doing) it" : "\(did) by GarlicSaves"
-        case .returning: return trouble != nil ? "Coming back from GarlicSaves stopped" : running ? "Coming back from GarlicSaves" : "Came back from GarlicSaves"
-        case .checking: return trouble != nil ? "What came back could not be used" : running ? "Checking what came back" : "Checked what came back"
+        case .working: return trouble != nil ? "GarlicSaves could not \(fail) this save" : running ? "\(doing) on GarlicSaves" : "\(did) on GarlicSaves"
+        case .returning: return trouble != nil ? "Download from GarlicSaves stopped" : running ? "Downloading from GarlicSaves" : "Downloaded from GarlicSaves"
+        case .checking: return trouble != nil ? "The download could not be used" : running ? "Checking the download" : "Checked the download"
         }
     }
 

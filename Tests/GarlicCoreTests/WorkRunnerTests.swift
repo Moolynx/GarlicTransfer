@@ -37,7 +37,7 @@ import FoundationNetworking
     func group(of item: WorkItem) -> String? { groups[item.id] }
     func game(of item: WorkItem) -> String? { games[item.id] }
     func tell(_ id: UUID, _ step: WorkStep, _ words: String) { steps.append(step.stage) }
-    func note(_ words: String) { notes.append(words) }
+    func note(_ words: String, about id: UUID?) { notes.append(words) }
     var news: [WorkNews] = []
     var back: [UUID] = []
     func tell(_ id: UUID, _ news: WorkNews) { self.news.append(news) }

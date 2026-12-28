@@ -6,22 +6,34 @@ import GarlicCore
     let found: Bool
     let paired: Bool
     let searching: Bool
+    /// It waits for somebody to pick games, or to let it go.
+    let connected: Bool
+    /// Low Power Mode, so nobody searched for it.
+    let resting: Bool
+    private let accent: Color
 
-    init(_ model: Model) {
+    init(_ model: Model, _ look: PadLook) {
         found = model.selectedConsole != nil
         paired = model.isPaired
         searching = model.searching
+        connected = model.consoleWaits
+        accent = look.accent
+        resting = model.selectedConsole == nil && !model.searching && model.lowPower
     }
     var ready: Bool { found && paired }
-    var dot: Color { (ready ? Color.green : Color.orange).opacity(0.85) }
+    var dot: Color { connected ? accent : ready ? Tone.green : Tone.orange }
     /// The few words at the top of the pages.
     var short: LocalizedStringKey {
-        if !found { return searching ? "Looking…" : "PS5 is off" }
+        if connected { return "PS5 connected" }
+        if resting { return "Find PS5" }
+        if !found { return searching ? "Searching…" : "PS5 is off" }
         return paired ? "PS5 ready" : "Pair PS5"
     }
-    static let words: [LocalizedStringKey] = ["Looking…", "PS5 is off", "PS5 ready", "Pair PS5"]
+    static let words: [LocalizedStringKey] = ["Searching…", "PS5 is off", "PS5 ready", "Pair PS5", "Find PS5"]
     var detail: LocalizedStringKey {
-        if !found { return searching ? "Looking on your network" : "Not found on your network" }
+        if connected { return "Still connected. Disconnect it to play." }
+        if resting { return "Not searched, to save the battery" }
+        if !found { return searching ? "Searching your network" : "Not found on your network" }
         return paired ? "Paired, on the same network" : "Found, not paired yet"
     }
 }
@@ -46,16 +58,16 @@ import GarlicCore
                 }.font(.subheadline.weight(.medium)).lineLimit(1)
             }
         }
-        .foregroundStyle(Color.primary).padding(.leading, short ? 0 : 14).padding(.trailing, short ? 0 : 16).frame(minWidth: 44, minHeight: 44)
+        .foregroundStyle(Color.primary).padding(.leading, short ? 0 : 14).padding(.trailing, short ? 0 : 16).frame(minWidth: 46, minHeight: ButtonHeight.normal)
         .background(Capsule().fill(look.soft)).contentShape(Capsule())
         .accessibilityElement(children: .ignore).accessibilityLabel(Text(state.short))
     }
     var body: some View {
-        Button { actions.dashboard.wrappedValue = true } label: { label(ConsoleState(model)) }
-            .buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the dashboard")).fixedSize()
+        Button { actions.dashboard.wrappedValue = true } label: { label(ConsoleState(model, look)) }
+            .buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the PS5 status")).fixedSize()
             // Without room beside it, the system shows it as a window.
             .popover(isPresented: actions.dashboard, arrowEdge: .top) {
-                DashboardWindow(model: model, look: look, hangs: width == .regular, pair: { actions.go(.console) }, signIn: actions.signIn, check: actions.checkSetup) { actions.dashboard.wrappedValue = false }
+                DashboardWindow(model: model, look: look, hangs: width == .regular, pair: { actions.go(.console) }, signIn: actions.signIn, check: actions.checkSetup, ask: actions.ask) { actions.dashboard.wrappedValue = false }
                     .presentationBackground(look.raised)
             }
     }
@@ -70,6 +82,7 @@ import GarlicCore
     let pair: () -> Void
     let signIn: () -> Void
     let check: () -> Void
+    let ask: (AppQuestion) -> Void
     let close: () -> Void
     @State private var height: CGFloat = 560
     @AppStorage("privacyMode") private var privacyMode = false
@@ -103,14 +116,22 @@ import GarlicCore
         guard let console = model.selectedConsole else { return "PlayStation 5" }
         return PS5Name.shown(console.name, privacy: privacyMode)
     }
-    private func consoleRow(_ state: ConsoleState) -> some View {
+    @ViewBuilder private func consoleRow(_ state: ConsoleState) -> some View {
+        if state.connected {
+            VStack(spacing: 6) {
+                StateRow(dot: state.dot, name: consoleName, detail: state.detail, stacked: false) { EmptyView() }
+                RedButton(title: "Disconnect from PS5", wide: true) { close(); ask(model.disconnectQuestion) }
+            }.padding(.bottom, 14)
+        } else { found(state) }
+    }
+    private func found(_ state: ConsoleState) -> some View {
         StateRow(dot: state.dot, name: consoleName, detail: state.detail, stacked: typeSize.isAccessibilitySize) {
             if state.found, !state.paired {
                 PillButton(title: "Pair", look: look, style: .plain) {
                     close()
                     pair()
                 }
-            } else { PillButton(title: "Look Again", look: look, style: .plain) { lookAgain() }.disabled(!model.canManageConsoles) }
+            } else { PillButton(title: "Search Again", look: look, style: .plain) { lookAgain() }.disabled(!model.canManageConsoles) }
         }
     }
 
@@ -122,9 +143,9 @@ import GarlicCore
         return waiting * 2 >= numbers.workers
     }
     private var service: (dot: Color, detail: LocalizedStringKey) {
-        let good = Color.green.opacity(0.85), trouble = Color.orange.opacity(0.85)
+        let good = Tone.green, trouble = Tone.orange
         if !model.signedIn { return (trouble, model.accountState == .refused ? "Sign in again" : "Not signed in") }
-        if model.numbersFailed { return (trouble, model.numbers == nil ? "Not answering right now" : "Not answering, showing the last numbers") }
+        if model.numbersFailed { return (trouble, model.numbers == nil ? "Not answering" : "Not answering, showing the last numbers") }
         guard let numbers = model.numbers, numbers.isFresh() else { return (Color.secondary, model.askingNumbers ? "Checking…" : "No recent numbers") }
         if numbers.workers == 0 { return (trouble, "No workers online, jobs have to wait") }
         if model.queueObstacle != nil { return (trouble, "Free queue full") }
@@ -199,7 +220,7 @@ import GarlicCore
         }.padding(.top, 16).padding(.bottom, 10)
     }
     private var content: some View {
-        let state = ConsoleState(model)
+        let state = ConsoleState(model, look)
         let jobs = DashboardWords.largest(model.numbers?.kinds ?? [])
         return VStack(alignment: .leading, spacing: 0) {
             consoleRow(state)
@@ -224,7 +245,7 @@ import GarlicCore
                 }.frame(width: 420, height: min(640, height)).scrollBounceBehavior(.basedOnSize)
             } else {
                 VStack(spacing: 0) {
-                    WindowTitle(title: "Dashboard", close: close) { EmptyView() }
+                    WindowTitle(title: "PS5 Status", close: close) { EmptyView() }
                     ScrollView {
                         content.padding(.horizontal, 26).padding(.bottom, 16)
                     }.refreshable { await pulled() }
@@ -343,7 +364,7 @@ private enum DashboardWords {
         all.success.map { (($0 * 1000).rounded(.down) / 1000).formatted(.percent.precision(.fractionLength(1))) }
     }
     static func updated(_ time: Date?, now: Date, loading: Bool, old: Bool) -> String {
-        guard let time else { return loading ? "Getting the numbers…" : "No numbers yet" }
+        guard let time else { return loading ? "Loading the numbers…" : "No numbers yet" }
         return (old ? "Last updated " : "Updated ") + ago(now.timeIntervalSince(time))
     }
     static func ago(_ seconds: TimeInterval) -> String {

@@ -39,6 +39,9 @@ public struct SaveFolder: Sendable, Equatable {
         return names.first == "__MACOSX" || names.last == ".DS_Store" || names.last?.hasPrefix("._") == true
     }
 
+    /// What the files of a save have to be read for.
+    public static func bytes(in folder: URL) throws -> Int64 { try parts(of: folder).reduce(0) { $0 + Int64($1.size) } }
+
     /// Every file below a folder. A link could lead anywhere, so it is refused.
     static func parts(of folder: URL) throws -> [Part] {
         let wanted: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]

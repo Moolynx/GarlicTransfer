@@ -67,10 +67,10 @@ enum AppIcon:String,CaseIterable,Identifiable {
         return Button {choose(icon)} label:{
             VStack(spacing:12) {
                 Image(icon.preview).resizable().interpolation(.high).scaledToFit().frame(width:92,height:92)
-                    .clipShape(RoundedRectangle(cornerRadius:21,style:.continuous)).padding(5)
-                    .overlay {if on {RoundedRectangle(cornerRadius:26,style:.continuous).strokeBorder(look.accent,lineWidth:2.5)}}
+                    .clipShape(RoundedRectangle(cornerRadius:Corner.card,style:.continuous)).padding(5)
+                    .overlay {if on {RoundedRectangle(cornerRadius:Corner.card,style:.continuous).strokeBorder(look.accent,lineWidth:2.5)}}
                 Text(verbatim:icon.title).font(.subheadline).foregroundStyle(on ? Color.primary : Color.secondary).multilineTextAlignment(.center)
-            }.padding(.vertical,16).frame(maxWidth:.infinity).contentShape(RoundedRectangle(cornerRadius:16))
+            }.padding(.vertical,16).frame(maxWidth:.infinity).contentShape(RoundedRectangle(cornerRadius:Corner.card))
         }.buttonStyle(.plain).hoverEffect(.highlight)
             .accessibilityLabel(Text(verbatim:icon.title)).accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -81,7 +81,7 @@ enum AppIcon:String,CaseIterable,Identifiable {
                     .padding(.horizontal,12).padding(.vertical,8)
                     .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
             }
-            if let problem {Text(verbatim:problem).font(.subheadline).foregroundStyle(.red)}
+            if let problem {Text(verbatim:problem).font(.subheadline).foregroundStyle(Tone.red)}
             Text("Artwork from GarlicTransfer by earthonion, licensed under GPL-3.0. The five characters were added by SkillerCMP.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal,4)
         }

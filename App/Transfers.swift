@@ -136,12 +136,12 @@ struct TransferBarText {
             switch sendPhase {
             case .ready: return TransferBarText(title: sendConnected ? "Your PS5 is connected" : "Waiting for your PS5", detail: sendConnected ? transferStep : "Tap for the steps", calls: !sendConnected)
             case .sending: return TransferBarText(title: "Uploading to your PS5", detail: sendSubject?.now ?? "")
-            case .idle, .preparing, .sent: return TransferBarText(title: "Getting your saves ready", detail: transferStep)
+            case .idle, .preparing, .sent: return TransferBarText(title: "Preparing your saves", detail: transferStep)
             }
         case .get:
             switch getPhase {
-            case .choosing: return TransferBarText(title: getGames.isEmpty ? "Pick your games" : "Your PS5 is still connected", detail: getGames.isEmpty ? "Your PS5 is waiting" : "Get more games, or disconnect it to play", calls: true)
-            case .copying: return TransferBarText(title: "Getting saves from your PS5", detail: getGames.first { $0.state == .copying }.map { GameTitles.name($0.titleID) } ?? "")
+            case .choosing: return TransferBarText(title: getGames.isEmpty ? "Pick your games" : "Your PS5 is still connected", detail: getGames.isEmpty ? "Your PS5 is waiting" : "Import more games, or disconnect it to play", calls: true)
+            case .copying: return TransferBarText(title: "Importing from your PS5", detail: getGames.first { $0.state == .copying }.map { GameTitles.name($0.titleID) } ?? "")
             case .closing: return TransferBarText(title: "Your PS5 is restarting", detail: "Wait for its home screen")
             case .start, .connecting, .arrived, .ended: return TransferBarText(title: "Connecting to your PS5", detail: transferStep, calls: getWantsPower)
             }
@@ -150,9 +150,9 @@ struct TransferBarText {
             if workProgress.display != nil { return nil }
             let count = sessionDownloadsToDecrypt.count
             if getPhase == .arrived, count > 0 {
-                return TransferBarText(title: count == 1 ? "1 save arrived" : "\(count) saves arrived", detail: "Tap to pick what to decrypt", over: true, calls: true)
+                return TransferBarText(title: count == 1 ? "1 save imported" : "\(count) saves imported", detail: "Tap to pick what to decrypt", over: true, calls: true)
             }
-            if sendPhase == .sent { return TransferBarText(title: "Sent to your PS5", detail: sendSubject?.all ?? "", over: true) }
+            if sendPhase == .sent { return TransferBarText(title: "Uploaded to PS5", detail: sendSubject?.all ?? "", over: true) }
             return nil
         }
     }
@@ -191,7 +191,7 @@ struct TransferBarText {
         transferStep = ""
         if switches.notify { FinishedNotice.requestPermission() }
         updateScreenLock()
-        let title = kind == .send ? "Uploading to your PS5" : kind == .get ? "Getting saves from your PS5" : "Pairing your PS5"
+        let title = kind == .send ? "Uploading to your PS5" : kind == .get ? "Importing from your PS5" : "Pairing your PS5"
         transferCounter.changed = { [weak self] now in
             self?.transferTime.show(title, TransferCounter.words(now), now.fraction)
         }
@@ -216,7 +216,7 @@ struct TransferBarText {
                     transferProblem = PlainProblem(title: "The transfer stopped", advice: "\(Here.system) ended it because the app was in the background for too long. Keep the app open and try again.", canRetry: true, technical: "")
                 }
             } catch {
-                tell("[App] " + error.localizedDescription)
+                tell("[App] " + error.localizedDescription, problem: true)
                 _ = await stillSignedIn(after: error)
                 transferProblem = PlainProblem.transfer(error)
             }
@@ -227,6 +227,7 @@ struct TransferBarText {
             transferTask = nil
             updateScreenLock()
             tendPorch()
+            cleanUp()
             if transferProblem != nil {
                 notify("The PS5 transfer stopped", "Open GarlicTransfer to see what happened.")
                 callWindow()
@@ -236,11 +237,11 @@ struct TransferBarText {
     }
 
     /// Every message goes to the log and to Details. Lines in brackets are only for those.
-    private func tell(_ message: String) {
+    private func tell(_ message: String, problem: Bool = false) {
         let line = LogLine(date: Date(), topic: "PS5", words: String(hidingPeople(message).prefix(1000)))
         transferLines.append(line)
         if transferLines.count > 400 { transferLines.removeFirst(100) }
-        log("PS5", message)
+        log("PS5", message, problem: problem)
         if !message.hasPrefix("[") { transferStep = message }
     }
 
@@ -254,7 +255,7 @@ struct TransferBarText {
         var words: [String] = [], number = 0
         for item in run.items.compactMap({ line[$0] }) {
             number += 1
-            words.append("\nSave \(number), \(gameID(of: item.id) ?? "no game"), \(run.operation.rawValue), \(size(workBytes(item)))" + (item.leader.map { $0 == item.id ? "" : ", sent together with another one" } ?? ""))
+            words.append("\nSave \(number), \(gameID(of: item.id) ?? "no game"), \(run.operation.rawValue), \(size(workBytes(item)))" + (item.leader.map { $0 == item.id ? "" : ", uploaded together with another one" } ?? ""))
             guard let trace = workProgress.traces[item.leader ?? item.id], item.leader == nil || item.leader == item.id else { continue }
             for step in trace.steps {
                 let running = !trace.isOver && step.ended == nil
@@ -286,7 +287,7 @@ struct TransferBarText {
     func pairConsole() {
         guard canManageConsoles, signedIn, let console = selectedConsole else { return }
         transfer(.pair) { [self] in
-            tell("Getting ready to pair")
+            tell("Preparing to pair")
             await closingPorch?.value
             try await checkGarlicSaves { self.tell("[GarlicSaves] " + $0) }
             let report: PS5Transfers.Report = { [weak self] message in await self?.tell(message) }
@@ -332,7 +333,7 @@ struct TransferBarText {
             let arrived: @Sendable ([PS5File]) async -> Void = { [weak self] files in await self?.gameArrived(files) }
             let finish: @Sendable () async throws -> Bool = { [weak self] in await self?.finishAnswer() ?? true }
             try await PS5Transfers.getSaves(from: console, at: found, approval: approval, hardware: hardware, into: downloadsFolder, memory: ps5Folder, api: garlic, report: report, progress: progress, choose: choose, arrived: arrived, finish: finish)
-            if !sessionDownloadsToDecrypt.isEmpty { notify("Your saves arrived", "Open GarlicTransfer to pick what to decrypt.") }
+            if !sessionDownloadsToDecrypt.isEmpty { notify("Import finished", "Open GarlicTransfer to pick what to decrypt.") }
         }
     }
 
@@ -354,7 +355,7 @@ struct TransferBarText {
         transferCounter.end()
         getStep = 3
         getPhase = .choosing
-        if !getGames.isEmpty { notify("Your saves arrived", "Your PS5 is still connected. Pick more games, or disconnect it to play.") }
+        if !getGames.isEmpty { notify("Import finished", "Your PS5 is still connected. Pick more games, or disconnect it to play.") }
         startWaiting()
         // The PS5 does not wait for ever. Say so once, half way.
         var called = false
@@ -377,7 +378,7 @@ struct TransferBarText {
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        throw GarlicError.told("Your PS5 waited four minutes for an answer. Saves that arrived are kept. Restart your PS5 before you connect again.")
+        throw GarlicError.told("Your PS5 waited four minutes for an answer. Imported saves are kept. Restart your PS5 before you connect again.")
     }
 
     func getGames(_ ids: Set<UInt32>) {
@@ -506,7 +507,7 @@ struct TransferBarText {
             library.recordUpload(record)
             // The next step it offers is done.
             if finishedWork?.operation != .decrypt { finishedWork = nil }
-            tell("Sent to your PS5")
+            tell("Uploaded to PS5")
             notify("Upload finished", "Your saves are on your PS5.")
         }
     }

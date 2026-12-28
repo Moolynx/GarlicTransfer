@@ -73,7 +73,20 @@ extension Model: WorkHost {
     func tell(_ id: UUID, _ news: WorkNews) { workProgress.update(id, news) }
     func cameBack(_ id: UUID) { workProgress.check(id) }
     func tell(_ id: UUID, _ step: WorkStep, _ words: String) { workProgress.update(id, step, note: words, saves: line.companions(of: id).count) }
-    func note(_ words: String) { log(running?.topic ?? "Work", words) }
+    func note(_ words: String, about id: UUID?) {
+        let topic = running?.topic ?? "Work"
+        // The reason stands below what happened.
+        for start in ["A save was refused: ", "GarlicSaves could not process a save: "] where words.hasPrefix(start) {
+            return log(topic, "GarlicSaves could not process a save", [about(id), String(words.dropFirst(start.count))].compactMap { $0 }.joined(separator: ", "), problem: true)
+        }
+        log(topic, words, about(id), problem: words.hasPrefix("The connection broke"))
+    }
+    /// "Trosky region, day 12, 498 MB"
+    private func about(_ id: UUID?) -> String? {
+        guard let id, let item = line[id] else { return nil }
+        let others = line.companions(of: id).count - 1
+        return workTitle(item) + ", " + size(workBytes(item)) + (others > 0 ? ", and \(others) more" : "")
+    }
     func ended(_ id: UUID) { workProgress.remove(id) }
     func failed(_ error: any Error) async -> Bool {
         let known = await stillSignedIn(after: error)
@@ -102,6 +115,14 @@ extension Model: WorkHost {
         if consoleBusy { return waitForPS5(operation) }
         let batch = line.pending(operation)
         guard !batch.isEmpty else { return }
+        // What comes back is about as big, and a decrypted save is there as a folder, too.
+        let bytes = batch.reduce(Int64(0)) { $0 + workBytes($1) }
+        if let trouble = roomProblem(operation == .decrypt ? bytes * 2 : bytes) {
+            problemOperation = operation
+            problem = PlainProblem(title: "Not enough free space", advice: trouble, canRetry: true, technical: trouble)
+            throw GarlicError.told(trouble)
+        }
+        stopWatchingNetwork()
         finishedWork = nil
         problem = nil
         problemOperation = operation
@@ -153,9 +174,9 @@ extension Model: WorkHost {
     /// What a save says in a list while nothing about it moves.
     func words(for item: WorkItem) -> String {
         switch item.state {
-        case .waiting: return "In line"
-        case .sending: return running == item.operation ? "On its way to GarlicSaves" : "GarlicSaves may already have it. Look at your dashboard there before you send it again"
-        case .accepted: return running == item.operation ? "GarlicSaves has it" : "GarlicSaves has it. Resume to get it back"
+        case .waiting: return "In the queue"
+        case .sending: return running == item.operation ? "Uploading to GarlicSaves" : "GarlicSaves may already have it. Check your dashboard there before you upload it again"
+        case .accepted: return running == item.operation ? "GarlicSaves has it" : "GarlicSaves has it. Resume to download it"
         case .lost: return "GarlicSaves does not know it any more"
         case .failed: return "GarlicSaves could not process it"
         case .done: return "Done"
@@ -195,9 +216,15 @@ extension Model: WorkHost {
         }
     }
 
+    /// Only needed while a dropped connection has not come back.
+    private func stopWatchingNetwork() {
+        network?.cancel()
+        network = nil
+    }
     private func connection(_ online: Bool) {
         defer { wasOffline = !online }
         guard online, wasOffline else { return }
+        stopWatchingNetwork()
         Task {
             // A new connection needs a moment before it carries data.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -213,7 +240,7 @@ extension Model: WorkHost {
         guard AutoResume.allowed(attempts: attempts, waiting: open.count, unconfirmed: open.filter { $0.state == .sending }.count) else { return }
         interrupted = nil
         attempts += 1
-        log("Work", "Going on, try \(attempts) of \(AutoResume.limit)")
+        log("Work", "Continuing, try \(attempts) of \(AutoResume.limit)")
         launch { [self] in try await run(operation) }
     }
 
@@ -237,19 +264,30 @@ extension Model: WorkHost {
     /// worked on, that stops first, and the others go on.
     func takeOut(_ ids: Set<UUID>) async {
         let all = ids.reduce(into: Set<UUID>()) { $0.formUnion(line.companions(of: $1)) }
+        // Saves that only wait can go while another one runs. Not while one is being packed, because they may be in it.
+        if busy, running != nil, !workProgress.isPreparing, items.filter({ all.contains($0.id) }).allSatisfy({ $0.state == .waiting && workProgress.step($0.id) == nil }) { return remove(all) }
         let resume = running
         if resume != nil {
             task?.cancel()
             await task?.value
         }
-        guard !busy, !lineLost, items.filter({ all.contains($0.id) }).allSatisfy(line.canRemove) else { return }
+        guard !busy else { return }
+        remove(all)
+        if let resume, line.pending(resume).contains(where: { $0.state == .waiting || $0.state == .accepted }) { start(resume) }
+    }
+    private func remove(_ all: Set<UUID>) {
+        guard !lineLost, items.filter({ all.contains($0.id) }).allSatisfy(line.canRemove) else { return }
         var next = line
         let gone = next.remove(all)
         guard !gone.isEmpty else { return }
         do { try keep(next, anyway: false) } catch { status = error.localizedDescription; return }
         for item in gone { try? FileManager.default.removeItem(at: folder(of: item.id)) }
-        log("Work", gone.count == 1 ? "A save was taken out of the line." : "\(gone.count) saves were taken out of the line.")
-        if let resume, line.pending(resume).contains(where: { $0.state == .waiting || $0.state == .accepted }) { start(resume) }
+        log("Work", gone.count == 1 ? "A save was removed from the queue." : "\(gone.count) saves were removed from the queue.")
+        if let run = workRun, busy {
+            let left = run.items.filter { !all.contains($0) }
+            workRun = WorkRun(operation: run.operation, items: left)
+            workProgress.count(finished: items.filter { left.contains($0.id) && $0.isDone }.count, total: max(1, left.count))
+        }
     }
 
     /// Ends the work and takes what is not done out of the line. No save is deleted.

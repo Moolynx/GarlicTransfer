@@ -12,7 +12,7 @@ struct BackupsWindow: View {
     private enum Question {
         case restore(GameBackup, GameVersion), one(GameBackup, GameBackup.Save, GameVersion), untouched(GameVersion), delete(GameBackup)
     }
-    @State private var asking: Question?
+    @Environment(\.ask) private var ask
     /// The backups that show what is in them. The newest one does from the start.
     @State private var open: Set<UUID>?
     /// Backed up since the window opened.
@@ -62,7 +62,7 @@ struct BackupsWindow: View {
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            PillButton(title: done ? "Backed Up" : edited == 0 ? "Nothing to Back Up" : "Back Up", look: look, style: .filled) {
+            PillButton(title: done ? "Backed Up" : edited == 0 ? "Nothing to Back Up" : "Back Up", look: look, style: .filled, height: ButtonHeight.row) {
                 trouble = nil
                 model.backUpNow(version) { problem in
                     trouble = problem
@@ -87,10 +87,10 @@ struct BackupsWindow: View {
                         Spacer(minLength: 0)
                     }.foregroundStyle(Color.primary).frame(minHeight: 56).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityValue(Text(shown ? "Open" : "Closed"))
-                PillButton(title: "Restore", look: look) { asking = .restore(backup, version) }.fixedSize().disabled(blocked)
+                PillButton(title: "Restore", look: look, height: ButtonHeight.row) { put(.restore(backup, version)) }.fixedSize().disabled(blocked)
                 Menu {
                     MenuLine("Show in Files", symbol: "folder") { model.show(backup) }
-                    MenuLine("Delete", symbol: "trash", role: .destructive) { asking = .delete(backup) }.disabled(blocked)
+                    MenuLine("Delete", symbol: "trash", role: .destructive) { put(.delete(backup)) }.disabled(blocked)
                 } label: { DotsLabel() }.accessibilityLabel(Text("More")).frame(width: 44)
             }
             if shown { inside(backup, version).padding(.leading, 26).padding(.bottom, 12) }
@@ -107,7 +107,7 @@ struct BackupsWindow: View {
                     }
                     Spacer(minLength: 0)
                     if version.entries.count > 1, version.entries.contains(where: { $0.id == save.id }) {
-                        PillButton(title: "Only This One", look: look, style: .plain) { asking = .one(backup, save, version) }.fixedSize().disabled(blocked).padding(.trailing, 12)
+                        PillButton(title: "Only This One", look: look, style: .plain) { put(.one(backup, save, version)) }.fixedSize().disabled(blocked).padding(.trailing, 12)
                     }
                 }.frame(minHeight: 48)
             }
@@ -127,13 +127,13 @@ struct BackupsWindow: View {
                 HStack(spacing: 8) {
                     texts(fromPS5(version) ? "As It Came From Your PS5" : "As You Added It", "Without your edits").padding(.leading, 26)
                     Spacer(minLength: 0)
-                    PillButton(title: "Restore", look: look) { asking = .untouched(version) }.fixedSize().disabled(blocked || edited == 0)
+                    PillButton(title: "Restore", look: look, height: ButtonHeight.row) { put(.untouched(version)) }.fixedSize().disabled(blocked || edited == 0)
                     Color.clear.frame(width: 44, height: 1)
                 }.frame(minHeight: 56).overlay(alignment: .top) { line }
             }
         }
         .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 22).fill(look.soft.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6)))
         .accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: model.moment(version.date)))
     }
     private func newest(_ versions: [GameVersion]) -> Set<UUID> { Set(versions.lazy.compactMap { model.backups(of: $0).first?.id }.prefix(1)) }
@@ -141,12 +141,12 @@ struct BackupsWindow: View {
 
     // MARK: Questions
 
-    private var question: String {
+    private func title(_ asking: Question) -> String {
         switch asking {
         case .one: return "Restore Only This Folder?"
         case .untouched: return "Remove Your Edits?"
         case .delete: return "Delete This Backup?"
-        case .restore, nil: return "Restore the Whole Game?"
+        case .restore: return "Restore the Whole Game?"
         }
     }
     private func whole(_ version: GameVersion) -> String {
@@ -154,24 +154,25 @@ struct BackupsWindow: View {
         return (count == 1 ? "Your save folder from \(inside(version.date)) goes" : "All \(count) save folders from \(inside(version.date)) go") + " back to "
     }
     private func detail(_ question: Question) -> String {
-        func after(_ version: GameVersion) -> String { (edited(version) > 0 ? " What you have now gets a backup first." : "") + " Your PS5 only changes with the next upload." }
+        func after(_ version: GameVersion) -> String { (edited(version) > 0 ? " A backup of what you have now is made first." : "")  }
         switch question {
         case .restore(let backup, let version): return whole(version) + "the backup from \(inside(backup.date))." + after(version)
         case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other save folders stay as they are." + after(version)
         case .untouched(let version): return whole(version) + "how \(came(version, version.entries.count > 1))." + after(version)
-        case .delete(let backup): return "The backup from \(inside(backup.date)) is gone for good. Your save folders stay as they are."
+        case .delete(let backup): return "The backup from \(inside(backup.date)) is deleted permanently. Your save folders stay as they are."
         }
     }
     /// The window goes when the saves are back. If something went wrong, it says what.
     private func over(_ problem: String?) { if let problem { trouble = problem } else { close() } }
-    @ViewBuilder private func answers(_ question: Question) -> some View {
-        switch question {
-        case .restore(let backup, let version): Button("Restore") { trouble = nil; model.restore(backup, to: version, then: over) }
-        case .one(let backup, let save, let version): Button("Restore") { trouble = nil; model.restore(backup, to: version, only: save.id, then: over) }
-        case .untouched(let version): Button("Restore") { trouble = nil; model.restoreUntouched(version, then: over) }
-        case .delete(let backup): Button("Delete", role: .destructive) { model.delete([backup]) { trouble = $0 } }
+    private func put(_ asking: Question) {
+        let restore = { (detail: String, action: @escaping () -> Void) in AppQuestion.Answer(title: "Restore", detail: detail) { trouble = nil; action() } }, answer: AppQuestion.Answer
+        switch asking {
+        case .restore(let backup, let version): answer = restore("Your PS5 only changes with the next upload.") { model.restore(backup, to: version, then: over) }
+        case .one(let backup, let save, let version): answer = restore("Your PS5 only changes with the next upload.") { model.restore(backup, to: version, only: save.id, then: over) }
+        case .untouched(let version): answer = restore("Your PS5 only changes with the next upload.") { model.restoreUntouched(version, then: over) }
+        case .delete(let backup): answer = .init(title: "Delete", detail: "This cannot be undone.", final: true) { model.delete([backup]) { trouble = $0 } }
         }
-        Button("Cancel", role: .cancel) {}
+        ask(AppQuestion(title: title(asking), message: detail(asking), answers: [answer]))
     }
 
     var body: some View {
@@ -186,12 +187,11 @@ struct BackupsWindow: View {
                     }
                     if let trouble { WindowNote(text: Text(verbatim: trouble), look: look) }
                     LazyVStack(spacing: 16) { ForEach(versions) { card($0, unfolded) } }
-                    if versions.isEmpty { Text("The saves of this game are gone.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 160) }
+                    if versions.isEmpty { Text("This game has no saves here any more.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 160) }
                 }.padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 26)
             }
         }
         .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
         .task { await model.lookForBackups() }
-        .alert(Text(verbatim: question), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { answers($0) } message: { Text(verbatim: detail($0)) }
     }
 }

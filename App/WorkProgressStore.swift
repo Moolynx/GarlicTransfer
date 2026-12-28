@@ -18,7 +18,7 @@ import GarlicCore
             switch self {
             case .decrypt:return "Decrypting"
             case .encrypt:return "Encrypting"
-            case .resign:return "Resigning"
+            case .resign:return "Re-signing"
             }
         }
     }
@@ -27,7 +27,9 @@ import GarlicCore
         /// The same without the game, for a window that shows the game itself.
         var short:String
         var detail:String
-        /// The figures alone, for the window that shows every save: "Coming back, 309 of 498 MB, 7 MB/s, about 0:27 left".
+        /// What happens to the save that runs, in a few words.
+        var brief:String
+        /// The figures alone, for the window that shows every save: "Downloading, 309 of 498 MB, 7 MB/s, about 0:27 left".
         var figures:String
         /// How many saves were started together.
         var count:Int
@@ -105,8 +107,23 @@ import GarlicCore
     }
     /// How far one job is, for its own row.
     func step(_ id:UUID)->WorkStep? {entries[id]?.step}
-    /// The same in words: what happens to it, how fast, and how long it still takes.
-    func words(_ id:UUID)->String? {entries[id].map{detail($0)}}
+    /// The same in a few words: "Downloading, 62%, about 0:27 left".
+    func brief(_ id:UUID)->String? {entries[id].map(brief)}
+    private func brief(_ entry:Entry)->String {
+        let step=entry.step
+        switch step.stage {
+        case .preparing:return "Preparing"
+        case .waiting:return entry.note.isEmpty ? "In the queue" : entry.note
+        case .processing:return "Processing on GarlicSaves"
+        case .uploading,.downloading:
+            var parts=[step.stage == .uploading ? "Uploading" : "Downloading"]
+            if let fraction=step.fraction {parts.append("\(Int((fraction*100).rounded(.down)))%")}
+            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append("about \(WorkClock.text(left)) left")}
+            return parts.joined(separator:", ")
+        }
+    }
+    /// A save is being packed, maybe together with others that wait.
+    var isPreparing:Bool {entries.values.contains{$0.step.stage == .preparing}}
     /// Only while the result comes back; before that nobody knows.
     func secondsLeft(_ id:UUID)->Int? {
         guard let entry=entries[id],entry.step.stage == .downloading else{return nil}
@@ -137,7 +154,7 @@ import GarlicCore
             var parts:[String]=[]
             if let fraction=step.fraction {
                 let percent=Int((fraction*100).rounded(.down))
-                parts.append(text(step.stage == .uploading ? "Sending to GarlicSaves, \(percent)%" : "Coming back from GarlicSaves, \(percent)%"))
+                parts.append(text(step.stage == .uploading ? "Uploading to GarlicSaves, \(percent)%" : "Downloading from GarlicSaves, \(percent)%"))
                 parts.append(size(step.done)+" / "+size(step.total))
             } else {
                 parts.append(text(step.stage == .uploading ? "Uploading…" : "Downloading…"))
@@ -151,11 +168,11 @@ import GarlicCore
     private func figures(_ entry:Entry)->String {
         let step=entry.step,elapsed=WorkClock.text(Int(Date().timeIntervalSince(entry.since)))
         switch step.stage {
-        case .preparing:return "Getting it ready"
+        case .preparing:return "Preparing"
         case .waiting:return (entry.note.isEmpty ? "In the queue" : entry.note)+", "+elapsed
-        case .processing:return "GarlicSaves is working on it, "+elapsed
+        case .processing:return "Processing on GarlicSaves, "+elapsed
         case .uploading,.downloading:
-            var parts=[step.stage == .uploading ? "Sending" : "Coming back"]
+            var parts=[step.stage == .uploading ? "Uploading" : "Downloading"]
             if step.total>0 {parts.append(WorkTrace.Step.amount(step.done,step.total,size))}
             if let speed=entry.speed.bytesPerSecond {parts.append(size(Int64(speed))+"/s")}
             if let left=entry.speed.secondsRemaining(total:step.total) {parts.append("about \(WorkClock.text(left)) left")}
@@ -176,8 +193,8 @@ import GarlicCore
             title+=" · "+count;short+=" · "+count
         }
         let entry=shown
-        let now=entry.map{figures($0)} ?? "Getting it ready"
-        let next=Display(title:title,short:short,detail:entry.map{detail($0)} ?? text("Preparing…"),
+        let now=entry.map{figures($0)} ?? "Preparing"
+        let next=Display(title:title,short:short,detail:entry.map{detail($0)} ?? text("Preparing…"),brief:entry.map{brief($0)} ?? "Preparing",
                          figures:total>1 ? "\(min(finished,total)) of \(total) done, "+now.prefix(1).lowercased()+now.dropFirst() : now,count:total,
                          current:entry?.step.fraction,overall:highest)
         guard next != display else{return}

@@ -34,10 +34,10 @@ struct WindowNote:View {
     let look:PadLook
     var body:some View {
         HStack(alignment:.firstTextBaseline,spacing:10) {
-            Image(systemName:"exclamationmark.triangle").font(.system(size:14)).foregroundStyle(look.accent).accessibilityHidden(true)
+            Image(systemName:"exclamationmark.triangle").font(.system(size:14)).foregroundStyle(Tone.orange).accessibilityHidden(true)
             text.font(.subheadline).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
-        }.padding(14).background(RoundedRectangle(cornerRadius:14).fill(look.soft))
+        }.padding(14).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft))
     }
 }
 
@@ -119,10 +119,13 @@ extension Model {
         let entries=Dictionary(version.entries.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
         guard version.source == .console else {
             // These never were on the PS5 as they are, so all of them have to be encrypted.
-            let parts=version.entries.map {(entry:SaveEntry)->SendSet.Part in
+            var parts=version.entries.map {(entry:SaveEntry)->SendSet.Part in
                 let state:GameSend.State=entry.step == .upload ? .ready : entry.step == .done ? .sent : .edited
-                return SendSet.Part(id:entry.id.uuidString,entry:entry,state:state,choice:false,back:false,file:nil,result:entry.result.flatMap{jobs[$0.id]},bytes:entry.bytes)
+                // The user's own save whose place a shared one takes.
+                let own=version.source == .community ? (jobs[entry.id]?.replaces).flatMap{originals[$0]} : nil
+                return SendSet.Part(id:entry.id.uuidString,entry:entry,state:state,choice:false,back:false,file:own,result:entry.result.flatMap{jobs[$0.id]},bytes:entry.bytes)
             }
+            if version.source == .community {parts+=ownSettings(game,with:parts,originals,jobs)}
             return SendSet(game:game,version:version,parts:parts)
         }
         func place(_ entry:SaveEntry)->PS5File? {
@@ -146,6 +149,20 @@ extension Model {
         }
         return SendSet(game:game,version:version,parts:parts)
     }
+    /// A shared save takes the place of everything. Only the settings of the same user stay.
+    private func ownSettings(_ game:GameEntries,with parts:[SendSet.Part],_ originals:[UUID:PS5File],_ jobs:[UUID:WorkItem])->[SendSet.Part] {
+        let going=Set(parts.map{SharedSaves.key($0.entry.slot)})
+        guard going.contains(where:{!SharedSaves.holdsSettings($0)}),!going.contains(where:SharedSaves.holdsSettings) else{return []}
+        let account=parts.compactMap{($0.result?.account ?? jobs[$0.entry.id]?.owner).flatMap{$0.isEmpty ? nil : $0.lowercased()}}.first
+        for version in game.versions where version.source == .console {
+            let mine=version.entries.compactMap {(entry:SaveEntry)->SendSet.Part? in
+                guard let file=originals[entry.id],SharedSaves.holdsSettings(SharedSaves.key(file.name)),account==nil || file.account?.lowercased()==account else{return nil}
+                return SendSet.Part(id:entry.id.uuidString,entry:entry,state:.untouched,choice:false,back:false,file:file,result:nil,bytes:Int64(clamping:file.size))
+            }
+            if !mine.isEmpty {return mine}
+        }
+        return []
+    }
     /// The places whose copy from the PS5 goes, because somebody ticked other saves than the edited ones there.
     func left(_ game:GameEntries,_ version:GameVersion,_ ticked:Set<UUID>?)->Set<String>? {
         guard let ticked,version.entries.contains(where:{ticked.contains($0.id)}) else{return nil}
@@ -163,18 +180,19 @@ extension Model {
         guard let console = selectedConsole else { throw GarlicError.told("Your PS5 was not found on the network.") }
         guard !sets.isEmpty, sets.allSatisfy({ !$0.parts.isEmpty }), sets.toEncrypt.isEmpty else { throw GarlicError.told("Some saves are not encrypted yet.") }
         guard !sets.tooBig else { throw GarlicError.told("These saves are more than 4 GB together.") }
-        guard sets.accounts.count <= 1 else { throw GarlicError.told("These saves are for different accounts. Send them one account at a time.") }
+        guard sets.accounts.count <= 1 else { throw GarlicError.told("These saves are for different accounts. Upload them one account at a time.") }
         let games = try sets.map { set -> (game: UploadGame, manifests: Set<URL>) in
             guard let title = set.title else { throw GarlicError.told("Choose the game these saves are for.") }
             let saves = try set.parts.map { part -> UploadSave in
-                if set.version.source == .console, part.state == .untouched {
+                if part.state == .untouched {
                     guard let file = part.file else { throw GarlicError.told("The copy of \(part.entry.title) is missing.") }
                     return UploadSave(file: url(of: file), original: file, untouched: true)
                 }
                 guard let item = part.result, let result = result(of: item) else { throw GarlicError.told("The encrypted copy of \(part.entry.title) is missing.") }
-                return UploadSave(file: result, original: set.version.source == .console ? part.file : nil)
+                return UploadSave(file: result, original: part.file)
             }
-            return (UploadGame(id: title, saves: saves), Set(saves.compactMap { $0.original.map { manifest(of: $0) } }))
+            // With a shared save, it is not the list the PS5 sent.
+            return (UploadGame(id: title, saves: saves), set.version.source == .console ? Set(saves.compactMap { $0.original.map { manifest(of: $0) } }) : [])
         }
         let account = sets.accounts.first, memory = try PS5Memory.load(console.host, in: ps5Folder), root = home.appendingPathComponent("Upload", isDirectory: true)
         return try await aside {
@@ -199,15 +217,15 @@ struct ConsoleGameTile:View {
     let toggle:()->Void
     private var fits:Bool {PS5Record.fits(entry.size)}
     private var detail:String {
-        guard fits else{return "Too big to send"}
+        guard fits else{return "Too big to upload"}
         return ([model.size(entry.size)]+(user.map{[$0]} ?? [])).joined(separator:", ")
     }
     var body:some View {
         Button(action:toggle) {
             VStack(alignment:.leading,spacing:3) {
-                CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:12,picture:model.library.pictures[entry.game])
+                CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:Corner.small,picture:model.library.pictures[entry.game])
                     .aspectRatio(0.8,contentMode:.fit)
-                    .overlay {RoundedRectangle(cornerRadius:12).strokeBorder(on ? look.button : Color.clear,lineWidth:3)}
+                    .overlay {RoundedRectangle(cornerRadius:Corner.small).strokeBorder(on ? look.button : Color.clear,lineWidth:3)}
                     .overlay(alignment:.topLeading) {TickMark(state:on ? .on : .off,look:look,onPicture:true).padding(10)}
                 Text(verbatim:entry.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading).padding(.top,7)
                 Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

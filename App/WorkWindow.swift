@@ -34,6 +34,13 @@ extension Model {
         let name = library.label(root) ?? library.gameName(root) ?? SaveInfo.tidy(file)
         return SaveInfo.isBackup(file) ? name + ", PS5 Backup" : name
     }
+    /// "European to American", when this job moves a save to another region.
+    func regionWords(_ item: WorkItem) -> String? {
+        guard item.operation == .encrypt, let to = item.game, let from = item.source.flatMap({ gameID(of: $0) }), from != to else { return nil }
+        func name(_ game: String) -> String { GameTitles.regions.entry(for: game)?.region.versionName.replacingOccurrences(of: " version", with: "") ?? game }
+        let words = (name(from), name(to))
+        return words.0 == words.1 ? from + " to " + to : words.0 + " to " + words.1
+    }
     /// Its size, the same number as on the pages.
     func workBytes(_ item: WorkItem) -> Int64 {
         if let file = download(item) { return Int64(clamping: file.size) }
@@ -54,9 +61,9 @@ private struct TraceSteps: View {
         let running = !trace.isOver && step.ended == nil
         return HStack(alignment: .firstTextBaseline, spacing: 14) {
             StepMark {
-                if step.trouble != nil { Image(systemName: "exclamationmark.triangle").font(.system(size: 13, weight: .medium)).foregroundStyle(.orange) }
+                if step.trouble != nil { Image(systemName: "exclamationmark.triangle").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.orange) }
                 else if running { ProgressView().controlSize(.small) }
-                else { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(.green) }
+                else { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: step.title(operation, running: running)).font(.subheadline)
@@ -80,8 +87,7 @@ struct WorkPage: View {
     let hide: () -> Void
     /// Something the window around it wants to say first.
     var note: Text?
-    @State private var asking = false
-    @State private var disconnecting = false
+    @Environment(\.ask) private var ask
     @State private var open = false
 
     private enum Stage { case waiting, running(WorkStep), done, failed(String) }
@@ -102,25 +108,46 @@ struct WorkPage: View {
         switch state {
         case .waiting: Text(LocalizedStringKey(model.busy ? "Waiting" : "Paused")).font(.subheadline).foregroundStyle(.secondary)
         case .running(let step): Text(verbatim: "\(Int((min(1, max(0, step.jobShare)) * 100).rounded(.down)))%").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-        case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green).accessibilityLabel(Text("Done"))
-        case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .medium)).foregroundStyle(.orange).accessibilityLabel(Text("Failed"))
+        case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tone.green).accessibilityLabel(Text("Done"))
+        case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .medium)).foregroundStyle(Tone.orange).accessibilityLabel(Text("Failed"))
         }
     }
     private func row(_ item: WorkItem) -> some View {
         let state = state(item), game = model.gameID(of: item.id) ?? "imported"
         return HStack(spacing: 14) {
-            CoverPicture(titleID: game, accent: look.accent, enabled: look.covers, width: 36, height: 45, corner: 6, picture: model.library.pictures[game])
+            CoverPicture(titleID: game, accent: look.accent, enabled: look.covers, width: 36, height: 45, corner: Corner.small, picture: model.library.pictures[game])
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: model.workTitle(item)).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 if case .failed(let words) = state { Text(verbatim: words).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                else { Text(verbatim: model.size(model.workBytes(item))).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+                else { Text(verbatim: [model.regionWords(item), model.size(model.workBytes(item))].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if model.canSendAgain(item) {
-                PillButton(title: item.state == .failed ? "Try Again" : "Send Again", look: look, style: .plain) { model.sendAgain(item.id) }.disabled(!model.signedIn)
+                PillButton(title: item.state == .failed ? "Try Again" : "Upload Again", look: look, style: .plain) { model.sendAgain(item.id) }.disabled(!model.signedIn)
             }
             mark(state)
         }.padding(.vertical, 8).frame(minHeight: 64).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
+    }
+
+    // MARK: Changing the region and re-signing
+
+    /// A copy is made for somewhere else, and the original stays.
+    private var makesCopy: Bool { model.shownWork?.operation == .resign || items.contains { model.regionWords($0) != nil } }
+    /// The four steps of one save.
+    private func steps(_ item: WorkItem) -> some View {
+        let job = item.leader ?? item.id, step = work.step(job), now: Int, end: String
+        let percent = step?.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" } ?? ""
+        if item.isDone { (now, end) = (4, "") } else if work.traces[job]?.steps.last?.kind == .checking { (now, end) = (3, "") } else {
+            switch step?.stage {
+            case .preparing, .uploading: (now, end) = (0, percent)
+            case .waiting, .processing: (now, end) = (1, step?.stage == .waiting ? work.brief(job) ?? "" : "")
+            case .downloading: (now, end) = (2, percent)
+            case nil: (now, end) = (-1, "")
+            }
+        }
+        return ForEach(Array(["Uploading to GarlicSaves", "Processing on GarlicSaves", "Downloading from GarlicSaves", "Checking the download"].enumerated()), id: \.offset) { place, title in
+            JobRow(title: title, end: place == now ? end : "", state: place < now ? .done : place == now ? .now : .next, look: look)
+        }
     }
 
     // MARK: Details
@@ -136,7 +163,7 @@ struct WorkPage: View {
         let traced = traced
         DetailsHead(open: $open) { model.workReport }
         if open {
-            if traced.isEmpty { Text("Nothing has been sent yet.").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 12) }
+            if traced.isEmpty { Text("Nothing has been uploaded yet.").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 12) }
             ForEach(traced, id: \.item.id) { one in
                 if items.count > 1 {
                     Text(verbatim: model.workTitle(one.item)).font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).padding(.top, one.item.id == traced[0].item.id ? 0 : 14).padding(.bottom, 6)
@@ -154,7 +181,7 @@ struct WorkPage: View {
                 Text(verbatim: "\(verb) carries on without it").font(.footnote).foregroundStyle(.secondary)
             }.lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            PillButton(title: "Disconnect from PS5", look: look) { disconnecting = true }.fixedSize()
+            RedButton(title: "Disconnect from PS5", sides: 20) { ask(model.disconnectQuestion) }.fixedSize()
         }
         .padding(.vertical, 12).padding(.horizontal, 26)
         .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 26) }
@@ -172,21 +199,18 @@ struct WorkPage: View {
 
     /// Nothing is left that could go on.
     private var over: Bool { !model.busy && !items.contains(where: \.isOpen) }
-    private var question: LocalizedStringKey {
-        switch model.shownWork?.operation {
-        case .encrypt: return "Stop Encrypting?"
-        case .resign: return "Stop Re-signing?"
-        case .decrypt, nil: return "Stop Decrypting?"
-        }
-    }
     @ViewBuilder private var buttons: some View {
         if over {
-            PillButton(title: "Done", look: look, style: .filled, height: 48, wide: true, action: hide)
+            PillButton(title: "Done", look: look, style: .filled, height: ButtonHeight.main, wide: true, action: hide)
         } else {
             HStack(spacing: 12) {
-                RedButton(title: "Stop", height: 48) { asking = true }
-                if model.busy { PillButton(title: "Hide", look: look, style: .soft, height: 48, wide: true, action: hide) } else {
-                    PillButton(title: "Resume", look: look, style: .filled, height: 48, wide: true) { if let run = model.shownWork { model.start(run.operation) } }
+                RedButton(title: "Stop", height: ButtonHeight.main) {
+                    guard let run = model.shownWork else { return model.pause() }
+                    // The note above the button says what stays.
+                    if makesCopy { model.stop(run.operation); hide() } else { ask(model.stopQuestion(run.operation)) }
+                }
+                if model.busy { PillButton(title: "Hide", look: look, style: .soft, height: ButtonHeight.main, wide: true, action: hide) } else {
+                    PillButton(title: "Resume", look: look, style: .filled, height: ButtonHeight.main, wide: true) { if let run = model.shownWork { model.start(run.operation) } }
                         .disabled(!model.signedIn || model.consoleBusy)
                 }
             }
@@ -206,7 +230,12 @@ struct WorkPage: View {
                     }
                     if let problem = model.problem, !model.busy { WindowNote(text: Text(verbatim: problem.title + ". " + problem.advice), look: look).padding(.bottom, 16) }
                     ForEach(items) { row($0) }
+                    if makesCopy, items.count == 1 { steps(items[0]) }
                     Rectangle().fill(look.line).frame(height: 1)
+                    if makesCopy, !over {
+                        Text(items.count == 1 ? "Stop deletes the unfinished copy. Your original stays unchanged." : "Stop deletes the unfinished copies. Your originals stay unchanged.")
+                            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+                    }
                     details
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.bottom, 12)
             }
@@ -215,12 +244,6 @@ struct WorkPage: View {
         }
         // Whoever comes here after something went wrong wants to know why.
         .onChange(of: model.problem != nil || (!model.busy && work.traces.values.contains { $0.steps.last?.trouble != nil }), initial: true) { _, wrong in if wrong { open = true } }
-        .modifier(DisconnectQuestion(model: model, asking: $disconnecting))
-        .alert(question, isPresented: $asking) {
-            Button("Stop", role: .destructive) { if let run = model.shownWork { model.stop(run.operation) } else { model.pause() } }
-            if model.busy { Button("Pause") { model.pause() } }
-            Button("Keep Going", role: .cancel) {}
-        } message: { Text("What is done stays. The other saves stay on this \(Here.device) as they were.") }
     }
 }
 
@@ -231,10 +254,11 @@ struct WorkWindow: View {
     let close: () -> Void
 
     private var title: LocalizedStringKey {
-        guard let run = model.shownWork else { return model.busy ? "Getting Your Saves Ready" : "Nothing Is Running" }
+        guard let run = model.shownWork else { return model.busy ? "Preparing Your Saves" : "Nothing Is Running" }
         let count = run.items.count, going = model.busy || model.restingWork?.operation == run.operation
         let failed = going ? 0 : model.items.filter { run.items.contains($0.id) && !$0.isDone }.count
         if failed > 0 { return failed == 1 ? "1 Save Did Not Work" : "\(failed) Saves Did Not Work" }
+        if model.items.contains(where: { run.items.contains($0.id) && model.regionWords($0) != nil }) { return going ? "Changing the Region" : "Region Changed" }
         switch run.operation {
         case .decrypt: return going ? (count == 1 ? "Decrypting Your Save" : "Decrypting \(count) Saves") : "Decrypting Is Done"
         case .encrypt: return going ? (count == 1 ? "Encrypting Your Save" : "Encrypting \(count) Saves") : "Encrypting Is Done"

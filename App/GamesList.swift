@@ -83,7 +83,7 @@ struct GamesList:View {
         return row {
             HStack(spacing:14) {
                 if picking {SaveTickButton(state:state,name:game.name,look:look,action:toggle)}
-                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:40,height:50,corner:7,picture:library.pictures[game.id])
+                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:40,height:50,corner:Corner.small,picture:library.pictures[game.id])
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:game.name).font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(narrow ? 2 : 1).multilineTextAlignment(.leading)
                     Group {

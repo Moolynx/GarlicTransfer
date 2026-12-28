@@ -138,7 +138,7 @@ struct PS5List {
         let list = try SmallDatabase(file, change: true)
         // The order of the columns is the same on every PS5, but not what they are called.
         guard var person = try list.run("SELECT * FROM user_info_tbl").first(where: { id($0) == user.id }), person.values.count == 14 else {
-            throw GarlicError.told("This user is not on your PS5 any more. Get a save from it to refresh its users.")
+            throw GarlicError.told("This user is not on your PS5 any more. Import a save from it to refresh its users.")
         }
         // Signed in, the main user, and saves may go both ways.
         for (column, value) in [(7, SmallDatabase.Value.text("np")), (8, .number(1)), (9, .number(1)), (10, .number(0)), (12, .number(1)), (13, .number(1))] { person.values[column] = value }
