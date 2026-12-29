@@ -18,11 +18,14 @@ struct LocalJob: Equatable {
     /// The row that runs, and how much of it is done.
     var at = 0
     var done: Int64 = 0
+    /// Bytes in a second, and the seconds that are left.
+    var speed: Double?
+    var left: Int?
 
     private var share: Double { rows.indices.contains(at) && rows[at].bytes > 0 ? min(1, Double(done) / Double(rows[at].bytes)) : 0 }
     var percent: Int { Int((share * 100).rounded(.down)) }
     private var before: Int64 { rows.prefix(at).reduce(0) { $0 + $1.bytes } }
-    private var total: Int64 { rows.reduce(0) { $0 + $1.bytes } }
+    var total: Int64 { rows.reduce(0) { $0 + $1.bytes } }
     var fraction: Double {
         // Saves are as long as they are big. The steps of an import have nothing in common.
         guard kind == .exporting else { return (Double(at) + share) / Double(max(1, rows.count)) }
@@ -31,9 +34,9 @@ struct LocalJob: Equatable {
     func figures(_ size: (Int64) -> String) -> String {
         guard kind == .exporting else {
             guard rows.indices.contains(at), rows[at].bytes > 0 else { return "Step \(min(at + 1, rows.count)) of \(rows.count)" }
-            return WorkTrace.Step.amount(min(done, rows[at].bytes), rows[at].bytes, size)
+            return TransferWords.line(done, rows[at].bytes, speed: speed, left: left, size)
         }
-        return WorkTrace.Step.amount(min(total, before + done), total, size) + (rows.count > 1 ? ", \(min(at, rows.count)) of \(rows.count) saves done" : "")
+        return TransferWords.line(before + done, total, speed: speed, left: left, size)
     }
     /// For the bar at the bottom.
     var short: String { kind == .exporting ? "Exporting" : "Importing" }
@@ -45,11 +48,13 @@ struct LocalJob: Equatable {
     /// It takes longer, so it is worth a window.
     @Published private(set) var isLong = false
     private var number = 0
+    private var speed = TransferSpeed()
 
     func begin(_ next: LocalJob) {
         number += 1
         job = next
         isLong = false
+        speed = TransferSpeed()
         let mine = number
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
@@ -65,7 +70,8 @@ struct LocalJob: Equatable {
     func step(_ index: Int, bytes: Int64 = 0) {
         guard var next = job, next.rows.indices.contains(index) else { return }
         next.at = index
-        next.done = 0
+        (next.done, next.speed, next.left) = (0, nil, nil)
+        speed = TransferSpeed()
         next.rows[index].bytes = bytes
         job = next
     }
@@ -78,6 +84,9 @@ struct LocalJob: Equatable {
             while next.at < next.rows.count - 1, left >= next.rows[next.at].bytes { left -= next.rows[next.at].bytes; next.at += 1 }
         }
         next.done = left
+        speed.add(bytes: all, at: ProcessInfo.processInfo.systemUptime)
+        next.speed = speed.bytesPerSecond
+        next.left = speed.secondsRemaining(total: next.kind == .exporting ? next.total : next.rows[next.at].bytes)
         if next != job { job = next }
     }
     /// Counts the bytes some work reads. It shows them a few times a second.

@@ -146,6 +146,8 @@ import GarlicCore
     @Published var readyExport: SaveExportRequest?
     /// Exports and imports, step by step.
     let localJob = LocalJobStore()
+    /// Backups of whole games on GarlicSaves.
+    let cloud = CloudStore()
     /// Copies what was picked in the Files app.
     var importTask: Task<Void, Never>?
     var pickingFiles = false
@@ -212,7 +214,7 @@ import GarlicCore
         garlic = GarlicSaves(signIn: saved)
         try? Disk.makeFolder(home)
         // Nothing in there was ever the only copy.
-        let left = TempFiles.all(home, but: [], start: true)
+        let left = TempFiles.all(home, but: [CloudStore.used(home)].compactMap { $0 }, start: true)
         if !left.isEmpty { Task.detached(priority: .utility) { TempFiles.remove(left) } }
 
         logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
@@ -226,6 +228,7 @@ import GarlicCore
         NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.watchForPS5() }.store(in: &watching)
         typedAddress = UserDefaults.standard.string(forKey: LastPS5.address) ?? ""
         log("App", "Opened")
+        cloud.open(self)
         let known = Set(line.items.map(\.id)).union(downloads.map(\.id))
         guard !lineLost else { return }
         library.prune(known)
@@ -249,15 +252,17 @@ import GarlicCore
             await lookForBackups()
             measureStorage()
             await checkAccount(force: signInRefused, age: 600)
+            await cloud.checkAccess()
             // The network needs a moment, too.
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             carryOn()
+            await cloud.goOn()
         }
     }
 
     var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
-    func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && working }
+    func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && (working || cloud.alone) }
 
     // MARK: One thing at a time
 

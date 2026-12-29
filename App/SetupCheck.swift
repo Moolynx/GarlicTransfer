@@ -1,4 +1,5 @@
 import SwiftUI
+import SafariServices
 import UIKit
 import GarlicCore
 
@@ -134,13 +135,13 @@ struct SetupFact: Identifiable {
     private func row(_ fact: SetupFact) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             StepMark { mark(fact.mark) }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: fact.title).font(.callout).foregroundStyle(fact.mark == .checking ? Color.secondary : Color.primary)
                 if !fact.detail.isEmpty { Text(verbatim: fact.detail).font(.footnote).foregroundStyle(.secondary) }
                 if let fix = fact.fix { button(fix).padding(.top, 6) }
             }.fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-        }.padding(.horizontal, inset).padding(.vertical, 12).frame(minHeight: 56, alignment: .center)
+        }.padding(.horizontal, inset).padding(.vertical, 7).frame(minHeight: 50, alignment: .center)
             .overlay(alignment: .top) { if fact.id != checker.facts.first?.id { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, inset) } }
     }
     var body: some View { VStack(spacing: 0) { ForEach(checker.facts) { row($0) } } }
@@ -159,6 +160,7 @@ struct SetupFact: Identifiable {
             Text(verbatim: checker.running ? "Checking…" : checker.words).font(.title3.weight(.semibold)).padding(.horizontal, 4)
             SettingCard(look: look) { SetupFacts(checker: checker, look: look, signIn: signIn, pair: pair, inset: 18) }
             PillButton(title: "Check Again", look: look) { Task { await checker.run(model) } }.disabled(checker.running)
+            ErrorCodeField(look: look).padding(.top, 10)
         }
         .task { await checker.run(model) }
     }
@@ -180,15 +182,46 @@ struct SetupFact: Identifiable {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: checker.running ? "Checking…" : checker.words).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 14)
+                    Text(verbatim: checker.running ? "Checking…" : checker.words).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 10)
                     Rectangle().fill(look.line).frame(height: 1)
                     SetupFacts(checker: checker, look: look, signIn: signIn, pair: pair)
                 }.padding(.horizontal, 26).padding(.bottom, 12)
             }
-            PillButton(title: "Done", look: look, height: ButtonHeight.main, wide: true, action: close).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
+            ErrorCodeField(look: look).padding(.horizontal, 26).padding(.top, 14)
+            PillButton(title: "Done", look: look, height: ButtonHeight.main, wide: true, action: close).padding(.horizontal, 26).padding(.top, 14).padding(.bottom, 20)
         }
         .background(look.raised.ignoresSafeArea())
         .task { await checker.run(model) }
         .modifier(WindowSize(wide: false))
     }
+}
+
+/// Explains the code a PS5 shows when something goes wrong. The page of GarlicSaves for it opens inside the app.
+struct ErrorCodeField: View {
+    let look: PadLook
+    @State private var text = ""
+    @State private var page: Page?
+    @FocusState private var typing: Bool
+    private struct Page: Identifiable { let id: URL }
+
+    private var place: URL? { PS5ErrorCode.read(text).flatMap(PS5ErrorCode.page) }
+    private func explain() {
+        guard let place else { return }
+        typing = false
+        page = Page(id: place)
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField("Error code on your PS5, such as CE-108255-1", text: $text).font(.subheadline).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.go)
+                .focused($typing).onSubmit(explain).padding(.horizontal, 18).frame(minHeight: ButtonHeight.normal).background(Capsule().fill(look.soft.opacity(0.7)))
+                .accessibilityLabel(Text("Error code on your PS5"))
+            PillButton(title: "Explain", look: look, action: explain).fixedSize().disabled(place == nil)
+        }
+        .sheet(item: $page) { WebPage(url: $0.id).ignoresSafeArea() }
+    }
+}
+private struct WebPage: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+    func updateUIViewController(_ page: SFSafariViewController, context: Context) {}
 }

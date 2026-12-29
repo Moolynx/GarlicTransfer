@@ -8,7 +8,10 @@ import GarlicCore
         WindowGroup {
             AppShell(model: model, library: model.library).modifier(OwnTextSize()).preferredColorScheme(model.looks.mode.scheme)
         }
+        // iPadOS brought something to the cloud, or back, while the app was asleep.
+        .backgroundTask(.urlSession(CloudMover.name)) { await wake() }
     }
+    @MainActor private func wake() async { await model.cloud.woke() }
 }
 
 /// The text size of the settings, on top of the one of iPadOS.
@@ -25,13 +28,13 @@ private struct OwnTextSize: ViewModifier {
 /// The windows that open over the pages. There is one at a time; the next one waits
 /// until the last one is gone.
 private enum AppWindow: Identifiable {
-    case get, send, region, work, setup, local, status, activity
+    case get, send, region, work, setup, local, status, activity, cloud, cloudJob
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
     case resignFiles, encryptedFiles(ImportQuestion)
     case facts(SaveEntry), backups(String)
     case pickFiles, pickToResign(String)
-    case replace(UUID, SaveFile)
+    case replace(UUID, SaveFile), newFiles(UUID)
 
     var id: String {
         switch self {
@@ -43,6 +46,8 @@ private enum AppWindow: Identifiable {
         case .local: return "local"
         case .status: return "status"
         case .activity: return "activity"
+        case .cloud: return "cloud"
+        case .cloudJob: return "cloud job"
         case .account(let draft): return "account" + draft.id.uuidString
         case .resignFiles: return "resign"
         case .encryptedFiles: return "encrypted"
@@ -51,6 +56,7 @@ private enum AppWindow: Identifiable {
         case .pickFiles: return "pick"
         case .pickToResign: return "pick to resign"
         case .replace(let copy, let file): return copy.uuidString + file.path
+        case .newFiles(let copy): return "new" + copy.uuidString
         }
     }
 }
@@ -72,6 +78,8 @@ private enum AppWindow: Identifiable {
     @State private var nextWindow: AppWindow?
     /// The next window was not asked for by a tap, but because the PS5 needs somebody.
     @State private var nextCalled = false
+    /// A window is on the screen, also while it still goes away.
+    @State private var shown = false
     @State private var editing: EditorRequest?
     @State private var question: AppQuestion?
     /// The PS5 status and the activity are not windows of their own. They hang below their buttons.
@@ -116,6 +124,8 @@ private enum AppWindow: Identifiable {
     private func openWaiting() {
         Task {
             try? await Task.sleep(nanoseconds: 700_000_000)
+            // When much else runs, the last one needs longer.
+            for _ in 0..<15 where shown && window == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
             closed()
         }
     }
@@ -271,10 +281,10 @@ private enum AppWindow: Identifiable {
                            uploadAfter = true
                            model.prepareShared(shared)
                        }
-                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
+                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
-                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
+                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
         switch page {
@@ -299,7 +309,9 @@ private enum AppWindow: Identifiable {
         case .local: LocalJobWindow(model: model, store: model.localJob, look: look) { self.window = nil }
         case .status:
             DashboardWindow(model: model, look: look, hangs: false, pair: { openSettings(.console) }, signIn: { openSettings(.garlicSaves) }, check: { open(.setup) }, ask: { question = $0 }) { self.window = nil }.modifier(WindowSize(wide: false))
-        case .activity: ActivityWindow(model: model, progress: model.workProgress, library: library, look: look, hangs: false, actions: actions) { self.window = nil }.modifier(WindowSize(wide: false))
+        case .activity: ActivityWindow(model: model, progress: model.workProgress, library: library, cloud: model.cloud, look: look, hangs: false, actions: actions) { self.window = nil }.modifier(WindowSize(wide: false))
+        case .cloud: CloudImportWindow(model: model, cloud: model.cloud, look: look, showJob: { open(.cloudJob) }) { self.window = nil }
+        case .cloudJob: CloudJobWindow(model: model, cloud: model.cloud, work: model.workProgress, look: look, openGame: { page = .game($0) }) { self.window = nil }
         case .setup:
             SetupWindow(model: model, look: look, signIn: { self.window = nil; openSettings(.garlicSaves) }, pair: { self.window = nil; openSettings(.console) }) { self.window = nil }
         case .region: RegionWindow(model: model, look: look) { open(.work) }
@@ -320,10 +332,11 @@ private enum AppWindow: Identifiable {
                 model.add(question, .asTheyAre(target)) { ids in uploadReady = ids; uploadAfter = true }
             }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
-        case .backups(let game): BackupsWindow(model: model, library: library, game: game, look: look) { self.window = nil }
+        case .backups(let game): BackupsWindow(model: model, library: library, cloud: model.cloud, game: game, look: look, showCloud: { open(.cloudJob) }) { self.window = nil }
         case .pickFiles: picker { model.importPicked($0) }
         case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
         case .replace(let copy, let file): picker { if let url = $0.first { model.replaceFile(file.path, of: copy, with: url) } }
+        case .newFiles(let copy): picker { urls in if let file = urls.first { model.addNewFile(file, to: copy) { question = $0 } } }
         }
     }
     private func picker(_ use: @escaping ([URL]) -> Void) -> some View {
@@ -344,7 +357,7 @@ private enum AppWindow: Identifiable {
     // MARK: Body
 
     private var pages: some View {
-        PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }, showStatus: { showStatus() }, ask: { question = $0 }, showLocal: { open(.local) }) { content($0) }
+        PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }, showStatus: { showStatus() }, ask: { question = $0 }, showLocal: { open(.local) }, showCloud: { open(.cloudJob) }, showGame: { page = .game($0) }) { content($0) }
             .environment(\.ask, AskAction { question = $0 })
             .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
             .asks($question, look)
@@ -358,7 +371,7 @@ private enum AppWindow: Identifiable {
     var body: some View {
         // Kept apart, or the compiler gives up on one long expression.
         AnyView(pages)
-            .background { Color.clear.sheet(item: $window, onDismiss: closed) { window in view(of: window).tint(look.accent).modifier(AskRoom(look: look)) } }
+            .background { Color.clear.sheet(item: $window, onDismiss: { shown = false; closed() }) { window in view(of: window).tint(look.accent).modifier(AskRoom(look: look)).onAppear { shown = true } } }
             .tint(look.accent)
             .onChange(of: model.finishedWork) { _, work in
                 guard let work, work.operation == .encrypt else { return }

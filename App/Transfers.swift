@@ -92,12 +92,10 @@ struct SendSubject {
 
     func end() { now = nil }
 
-    private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
-    /// "about 1:40 left"
-    static func left(_ now: Now) -> String? { now.left.map { "about \(WorkClock.text($0)) left" } }
-    /// "1.2 GB of 2 GB, 7.7 MB/s, about 1:40 left"
+    private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary) }
+    /// "1.2 of 2 GB, 7.7 MB/s, about 2 minutes left"
     static func words(_ now: Now) -> String {
-        ["\(size(now.done)) of \(size(now.total))", now.speed.map { size(Int64($0)) + "/s" }, left(now)].compactMap { $0 }.joined(separator: ", ")
+        TransferWords.line(now.done, now.total, speed: now.speed, left: now.left, size)
     }
 }
 
@@ -147,7 +145,7 @@ struct TransferBarText {
             }
         case nil:
             // What runs is more use to see. This is still there when it is done.
-            if workProgress.display != nil { return nil }
+            if workProgress.display != nil || cloud.job != nil { return nil }
             let count = sessionDownloadsToDecrypt.count
             if getPhase == .arrived, count > 0 {
                 return TransferBarText(title: count == 1 ? "1 save imported" : "\(count) saves imported", detail: "Tap to pick what to decrypt", over: true, calls: true)

@@ -47,7 +47,7 @@ struct UploadPackage: Sendable {
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try Disk.makeFolder(folder)
         do {
-            let user = try user(account, home: originals.first?.user, PS5List(memory.list).users)
+            let user = try user(account, home: originals.lazy.filter { $0.cloud != true }.map(\.user).first { !$0.isEmpty }, PS5List(memory.list).users)
             let ready = try games.enumerated().map { place, game -> [Ready] in
                 let ready = try game.saves.enumerated().map { index, save in try copy(save, to: folder.appendingPathComponent("\(place)-\(index)")) }
                 guard Set(ready.map { $0.name.lowercased() }).count == ready.count else { throw GarlicError.told("Two of these saves have the same place on the PS5.") }
@@ -63,7 +63,7 @@ struct UploadPackage: Sendable {
                 let game = games[index], entry = entries[index], place = PS5Record.folder(user: user.id, game: game.id)
                 let files = try ready[index].map { save in
                     let path = place + "/" + save.name, record: Data
-                    if let original = save.original { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
+                    if let original = save.original, original.cloud != true { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
                     return LinkFile(path: path, name: save.name, size: save.size, sha256: save.sha256, record: record, url: save.file, blocks: save.blocks)
                 }
                 return LinkUpload.Game(name: GameTitles.name(game.id), entry: entry, files: files, end: game.end.flatMap { PS5Record.isEnd($0, of: entry) ? $0 : nil } ?? PS5Record.end(of: entry))

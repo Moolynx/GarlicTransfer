@@ -157,7 +157,7 @@ struct AccountDraft: Identifiable {
                             Spacer(minLength: 0)
                             Button("Delete", role: .destructive) {
                                 ask(AppQuestion(title: "Delete This Account?", message: "Your saves stay as they are.", answers: [
-                                    .init(title: "Delete", detail: "Only takes it off this list", final: true) { model.removeAccount(id); dismiss() }]))
+                                    .init(title: "Delete", detail: "It is only taken off this list.", final: true) { model.removeAccount(id); dismiss() }]))
                             }.foregroundStyle(Tone.red).font(.subheadline.weight(.medium)).frame(minHeight: 44)
                         }.disabled(!model.canSaveAccounts).padding(.top, 14)
                     }

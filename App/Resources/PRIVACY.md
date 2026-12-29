@@ -24,6 +24,8 @@ GarlicSaves decrypts and encrypts your saves. It is a separate service with its 
 
 In **Import from Community**, the app asks GarlicSaves which of your games have shared saves, and the same for games you search for. It sends only the number of each game, remembers the answer for a day, and downloads the save you pick.
 
+With **Back Up to Cloud**, GarlicSaves keeps the encrypted saves of a game until you delete the backup in the app or on its website. The backup holds the number of the game, the names of the saves and a fingerprint of the PSN account, not the account itself. Nothing is backed up by itself. With **Explain** in Check My Setup, the page of GarlicSaves for the error code you typed opens.
+
 What GarlicSaves keeps, and for how long, is up to GarlicSaves. You can sign this iPad out on its website.
 
 ## PlayStation
@@ -42,7 +44,7 @@ Privacy Mode hides names, account IDs and addresses on the screen, so that you c
 
 - Saves: in Storage, or in the Files app.
 - PSN accounts and paired PS5s: in Settings.
-- The log: in Settings, under About.
+- The log: in Activity, under Show Log.
 - Everything: delete the app. The files that GarlicSaves has are not deleted by that.
 
 Copies that you exported or shared stay where you put them.

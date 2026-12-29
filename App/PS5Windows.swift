@@ -15,7 +15,7 @@ struct RedButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(Color.white.opacity(enabled ? 1 : 0.6))
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.white.opacity(enabled ? 1 : 0.6))
                 .padding(.horizontal, sides).frame(maxWidth: wide ? .infinity : nil, minHeight: height)
                 .background(Capsule().fill(Tone.redButton.opacity(enabled ? 1 : 0.4))).contentShape(Capsule())
         }.buttonStyle(.plain).hoverEffect(.highlight)

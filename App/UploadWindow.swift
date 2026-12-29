@@ -93,7 +93,7 @@ import GarlicCore
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = model.queueObstacle { return obstacle }
         if model.working { return model.workingWords }
-        if sets.contains(where: { $0.parts.contains { $0.file.map { $0.console != host } ?? false } }) {
+        if sets.contains(where: { $0.parts.contains { $0.file.map { $0.console != host && $0.cloud != true } ?? false } }) {
             return "These saves came from another PS5. They can only be uploaded to that one."
         }
         if sets.severalUsers { return "These games belong to different users of your PS5. Upload them one user at a time." }
@@ -321,7 +321,9 @@ import GarlicCore
             if set.tooBig {
                 WindowNote(text: Text("These saves are more than 4 GB together. The PS5 can't take them in one go, and uploading only some could remove the others. Nothing is uploaded."), look: look)
             }
-            if set.version.source == .console, !set.version.latest {
+            if set.version.cloud {
+                WindowNote(text: Text("This is a backup from the cloud. It returns the whole game to how it was then."), look: look)
+            } else if set.version.source == .console, !set.version.latest {
                 WindowNote(text: Text("This is an earlier copy. It returns the whole game to how it was then."), look: look)
             }
             if set.version.source != .console, set.version.source != .community, model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {

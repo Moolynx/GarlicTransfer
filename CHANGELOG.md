@@ -2,6 +2,28 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.1.0
+
+29 December 2026, based on GarlicTransfer 0.4.32
+
+### Cloud backup
+
+- **Back Up to Cloud** keeps a copy of a whole game on GarlicSaves, so it is still there when the iPad or the app is gone. It is in **Backup / Restore**, under **In the Cloud**. You choose the original from PS5 or your edits. Edits are encrypted first.
+- **Import from Cloud** is under **Get Saves** and lists all your backups by game, also when there is no save in the app. A backup comes back as a version of its own and replaces nothing.
+- The upload and the download go on while you use other apps or lock the iPad.
+- Every backup shows its date and size and can be deleted.
+- GarlicTransfer for Mac and PC reads the same backups. Only PS5 saves are listed.
+- Nothing is backed up by itself, and the app asks before it uses mobile data. If GarlicSaves does not keep backups for your account, none of this is shown.
+
+### Smaller things
+
+- Every transfer shows its size, speed and time left in the same way, in its window, in the bar at the bottom and in Activity.
+- **Check My Setup** explains the error code your PS5 shows.
+- **Add File** puts a new file into a decrypted save.
+- The number of files is at the top of a save.
+- Questions with one answer have two buttons, **Cancel** and what it does.
+- The next window always opens after a question, also when the iPad is busy.
+
 ## 1.0.0
 
 29 December 2026, based on GarlicTransfer 0.4.31

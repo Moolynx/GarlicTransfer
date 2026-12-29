@@ -8,6 +8,7 @@ struct BottomBar: View {
     @ObservedObject var model: Model
     @ObservedObject var work: WorkProgressStore
     @ObservedObject var local: LocalJobStore
+    @ObservedObject var cloud: CloudStore
     @ObservedObject var counter: TransferCounter
     let look: PadLook
     let showWork: () -> Void
@@ -15,11 +16,13 @@ struct BottomBar: View {
     /// The PS5 status, where it can be disconnected.
     let showStatus: () -> Void
     let showLocal: () -> Void
+    let showCloud: () -> Void
+    let showGame: (String) -> Void
     let ask: (AppQuestion) -> Void
 
     // MARK: Words
 
-    /// "Decrypting 1 save, 62%"
+    /// "Decrypting 1 save, 309 of 498 MB, 7 MB/s, about 30 seconds left"
     private var going: String? {
         guard let display = work.display, let operation = model.running ?? model.workRun?.operation else { return nil }
         let what: String
@@ -28,12 +31,12 @@ struct BottomBar: View {
         case .encrypt: what = "Encrypting"
         case .resign: what = "Re-signing"
         }
-        return "\(what) \(display.count == 1 ? "1 save" : "\(display.count) saves"), \(Int((display.overall * 100).rounded(.down)))%"
+        return "\(what) \(display.count == 1 ? "1 save" : "\(display.count) saves"), \(display.brief.prefix(1).lowercased() + display.brief.dropFirst())"
     }
     private func detail(_ bar: TransferBarText) -> String {
         if model.transferKind == .get, model.consoleWaits || model.getPhase == .closing, let going { return going }
         guard let now = counter.now, now.done > 0 else { return bar.detail }
-        return [privacyMode ? "" : bar.detail, "\(now.percent)%", TransferCounter.left(now) ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        return [privacyMode ? "" : bar.detail, TransferCounter.words(now)].filter { !$0.isEmpty }.joined(separator: ", ")
     }
     private func words(_ rest: Model.RestingWork) -> String {
         let count = rest.count == 1 ? "1 save" : "\(rest.count) saves"
@@ -133,6 +136,23 @@ struct BottomBar: View {
         }
     }
 
+    private func cloudRow(_ job: CloudJob) -> some View {
+        let out = job.kind == .backUp, title: String
+        switch job.phase {
+        case .done: title = out ? "Backed up to cloud" : "Imported from cloud"
+        case .failed: title = out ? "The cloud backup stopped" : "The import from cloud stopped"
+        default: title = out ? "Backing up to cloud" : "Importing from cloud"
+        }
+        let name = privacyMode ? "" : GameTitles.name(job.game), figures = cloud.figures { model.size($0) }
+        let open = { if job.phase == .done { cloud.dismiss(); showGame(job.game) } else { showCloud() } }
+        // Why it stopped can be a long story, and the bar is one line.
+        let more = job.phase == .failed ? "tap to see why" : job.phase == .moving || job.phase == .done ? figures : figures.prefix(1).lowercased() + figures.dropFirst()
+        return row(share: job.isOver ? 0 : cloud.fraction, title, [name, more].filter { !$0.isEmpty }.joined(separator: ", "), calls: true, tap: open) {
+            if job.phase == .done { button("Show the Game", open) } else { show(showCloud) }
+            if job.isOver { IconButton(symbol: "xmark", name: "Dismiss") { cloud.dismiss() }.padding(.trailing, -12) } else { stop(out ? "Stop Backing Up" : "Stop Importing") { cloud.stop() } }
+        }
+    }
+
     var body: some View {
         if let job = local.job, local.isLong {
             row(share: job.fraction, job.short + ", " + job.name, job.figures { model.size($0) }, tap: showLocal) {
@@ -141,12 +161,17 @@ struct BottomBar: View {
             }
         } else if let bar = model.transferBar {
             if model.consoleWaits, model.transferProblem == nil { connected(bar) } else { transfer(bar) }
+        } else if let job = cloud.job, job.phase == .preparing {
+            // Its edits may be encrypted meanwhile. That belongs to it.
+            cloudRow(job)
         } else if let display = work.display {
             row(share: display.current ?? display.overall, display.short, display.brief, tap: showWork) {
                 button("Pause") { model.pause() }
                 show(showWork)
                 stopWork
             }
+        } else if let job = cloud.job {
+            cloudRow(job)
         } else if let rest = model.restingWork {
             let waits = model.waitingForPS5.contains(rest.operation)
             row(share: 0, rest.paused ? "Paused" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), tap: showWork) {

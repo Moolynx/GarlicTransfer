@@ -68,6 +68,24 @@ public enum SaveFiles {
         try fm.copyItem(at:source,to:fresh)
         try put(fresh,at:target)
     }
+    /// The folders of a save a new file can go to. Empty text is the save itself.
+    public static func folders(_ files:[SaveFile])->[String] {
+        let homes=Set(files.filter{!$0.system && $0.state != .removed}.map{$0.path.split(separator:"/").dropLast().joined(separator:"/")})
+        return homes.isEmpty ? [""] : homes.sorted{$0.localizedStandardCompare($1) == .orderedAscending}
+    }
+    /// Where a new file would go.
+    public static func path(_ name:String,in home:String)->String {home.isEmpty ? name : home+"/"+name}
+    /// Puts a file into the save under its own name. One that is there already is replaced.
+    public static func add(_ source:URL,to home:String,in folder:URL,staging:URL)throws {
+        let path=path(source.lastPathComponent,in:home),target=try url(path,in:folder),fm=FileManager.default
+        guard !isSystem(path),!source.lastPathComponent.hasPrefix(".") else{throw GarlicError.told("The PS5 needs its own files as they are. Choose another file.")}
+        guard try source.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile==true else{throw GarlicError.told("Choose a file, not a folder.")}
+        try Disk.makeFolder(staging)
+        let fresh=staging.appendingPathComponent(UUID().uuidString)
+        defer{try? fm.removeItem(at:fresh)}
+        try fm.copyItem(at:source,to:fresh)
+        try put(fresh,at:target)
+    }
     private static func put(_ fresh:URL,at target:URL)throws {
         let fm=FileManager.default
         // The change has to look new, or it would not be noticed.

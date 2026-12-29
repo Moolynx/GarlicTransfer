@@ -6,8 +6,10 @@ import GarlicCore
 struct BackupsWindow: View {
     @ObservedObject var model: Model
     @ObservedObject var library: SaveLibraryStore
+    @ObservedObject var cloud: CloudStore
     let game: String
     let look: PadLook
+    let showCloud: () -> Void
     let close: () -> Void
     private enum Question {
         case restore(GameBackup, GameVersion), one(GameBackup, GameBackup.Save, GameVersion), untouched(GameVersion), delete(GameBackup)
@@ -18,6 +20,8 @@ struct BackupsWindow: View {
     /// Backed up since the window opened.
     @State private var kept = Set<String>()
     @State private var trouble: String?
+    /// The backups on GarlicSaves are shown.
+    @State private var away = false
     private var blocked: Bool { model.busy || model.shelving }
 
     // MARK: Words
@@ -58,7 +62,7 @@ struct BackupsWindow: View {
         return HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: model.moment(version.date)).font(.body.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
-                Text(verbatim: [model.origin(of: version, user: false), count == 1 ? "1 folder" : "\(count) folders", edits(edited)].compactMap { $0 }.joined(separator: ", "))
+                Text(verbatim: [model.origin(of: version, user: false), count == 1 ? "1 save" : "\(count) saves", edits(edited)].compactMap { $0 }.joined(separator: ", "))
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -112,7 +116,7 @@ struct BackupsWindow: View {
                 }.frame(minHeight: 48)
             }
             if others > 0 {
-                Text(verbatim: (others == 1 ? "The other folder is as " : "The other folders are as ") + came(version, others > 1) + " " + inside(version.date) + ".")
+                Text(verbatim: (others == 1 ? "The other save is as " : "The other saves are as ") + came(version, others > 1) + " " + inside(version.date) + ".")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
@@ -125,7 +129,7 @@ struct BackupsWindow: View {
             // Without edits and backups it already is as it came.
             if edited > 0 || !backups.isEmpty {
                 HStack(spacing: 8) {
-                    texts(fromPS5(version) ? "As It Came From Your PS5" : "As You Added It", "Without your edits").padding(.leading, 26)
+                    texts(fromPS5(version) ? "Original from PS5" : "Original", "Without your edits").padding(.leading, 26)
                     Spacer(minLength: 0)
                     PillButton(title: "Restore", look: look, height: ButtonHeight.row) { put(.untouched(version)) }.fixedSize().disabled(blocked || edited == 0)
                     Color.clear.frame(width: 44, height: 1)
@@ -139,11 +143,20 @@ struct BackupsWindow: View {
     private func newest(_ versions: [GameVersion]) -> Set<UUID> { Set(versions.lazy.compactMap { model.backups(of: $0).first?.id }.prefix(1)) }
     private var versions: [GameVersion] { model.gameEntries().first { $0.id == game }?.versions ?? [] }
 
+    private func tab(_ title: LocalizedStringKey, _ on: Bool, _ value: Bool) -> some View {
+        Button { away = value } label: {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(on ? Color.primary : Color.secondary).frame(maxWidth: .infinity, minHeight: 38).background(Capsule().fill(on ? look.soft : Color.clear)).contentShape(Capsule())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private var tabs: some View {
+        HStack(spacing: 0) { tab("On This \(Here.device)", !away, false); tab("In the Cloud", away, true) }.padding(4).background(Capsule().fill(look.soft.opacity(0.6)))
+    }
+
     // MARK: Questions
 
     private func title(_ asking: Question) -> String {
         switch asking {
-        case .one: return "Restore Only This Folder?"
+        case .one: return "Restore Only This Save?"
         case .untouched: return "Remove Your Edits?"
         case .delete: return "Delete This Backup?"
         case .restore: return "Restore the Whole Game?"
@@ -151,26 +164,29 @@ struct BackupsWindow: View {
     }
     private func whole(_ version: GameVersion) -> String {
         let count = version.entries.count
-        return (count == 1 ? "Your save folder from \(inside(version.date)) goes" : "All \(count) save folders from \(inside(version.date)) go") + " back to "
+        return (count == 1 ? "Your save goes" : "All \(count) saves go") + " back to "
     }
     private func detail(_ question: Question) -> String {
-        func after(_ version: GameVersion) -> String { (edited(version) > 0 ? " A backup of what you have now is made first." : "")  }
         switch question {
-        case .restore(let backup, let version): return whole(version) + "the backup from \(inside(backup.date))." + after(version)
-        case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other save folders stay as they are." + after(version)
-        case .untouched(let version): return whole(version) + "how \(came(version, version.entries.count > 1))." + after(version)
-        case .delete(let backup): return "The backup from \(inside(backup.date)) is deleted permanently. Your save folders stay as they are."
+        case .restore(let backup, let version): return whole(version) + "the backup from \(inside(backup.date))."
+        case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other saves stay as they are."
+        case .untouched(let version): return whole(version) + (fromPS5(version) ? "the original\(version.entries.count == 1 ? "" : "s") from PS5." : "how \(came(version, version.entries.count > 1)).")
+        case .delete(let backup): return model.moment(backup.date) + "."
         }
     }
     /// The window goes when the saves are back. If something went wrong, it says what.
     private func over(_ problem: String?) { if let problem { trouble = problem } else { close() } }
     private func put(_ asking: Question) {
-        let restore = { (detail: String, action: @escaping () -> Void) in AppQuestion.Answer(title: "Restore", detail: detail) { trouble = nil; action() } }, answer: AppQuestion.Answer
+        /// Your PS5 only changes when you upload, as the window says.
+        let restore = { (version: GameVersion, action: @escaping () -> Void) in
+            AppQuestion.Answer(title: "Restore", detail: edited(version) > 0 ? "What you have now gets a backup first." : "") { trouble = nil; action() }
+        }
+        let answer: AppQuestion.Answer
         switch asking {
-        case .restore(let backup, let version): answer = restore("Your PS5 only changes with the next upload.") { model.restore(backup, to: version, then: over) }
-        case .one(let backup, let save, let version): answer = restore("Your PS5 only changes with the next upload.") { model.restore(backup, to: version, only: save.id, then: over) }
-        case .untouched(let version): answer = restore("Your PS5 only changes with the next upload.") { model.restoreUntouched(version, then: over) }
-        case .delete(let backup): answer = .init(title: "Delete", detail: "This cannot be undone.", final: true) { model.delete([backup]) { trouble = $0 } }
+        case .restore(let backup, let version): answer = restore(version) { model.restore(backup, to: version, then: over) }
+        case .one(let backup, let save, let version): answer = restore(version) { model.restore(backup, to: version, only: save.id, then: over) }
+        case .untouched(let version): answer = restore(version) { model.restoreUntouched(version, then: over) }
+        case .delete(let backup): answer = .init(title: "Delete", detail: "This backup is deleted permanently. Your saves stay as they are.", final: true) { model.delete([backup]) { trouble = $0 } }
         }
         ask(AppQuestion(title: title(asking), message: detail(asking), answers: [answer]))
     }
@@ -183,11 +199,15 @@ struct BackupsWindow: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: GameTitles.name(game)).font(.body.weight(.medium))
-                        Text("A backup is always the whole game, with your edits. Your PS5 only changes when you upload.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(away ? "A copy of the whole game on GarlicSaves. It is still there when this \(Here.device) or the app is gone." : "A backup is always the whole game, with your edits. Your PS5 only changes when you upload.")
+                            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                    if cloud.allowed { tabs }
+                    if away { CloudTab(model: model, cloud: cloud, game: game, look: look, showJob: showCloud) } else {
                     if let trouble { WindowNote(text: Text(verbatim: trouble), look: look) }
                     LazyVStack(spacing: 16) { ForEach(versions) { card($0, unfolded) } }
                     if versions.isEmpty { Text("This game has no saves here any more.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 160) }
+                    }
                 }.padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 26)
             }
         }

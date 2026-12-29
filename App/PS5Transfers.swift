@@ -38,6 +38,8 @@ struct PS5File: Codable, Identifiable, Sendable {
     let size: UInt64, sum: String
     /// The PS5's own description of the save. It has to go back with it.
     let record: Data
+    /// It came back from a backup in the cloud. Then nobody knows what the PS5 said about it.
+    var cloud: Bool?
 
     var gameName: String { GameTitles.name(game) }
     var place: String { "Downloads/\(folder)/\(id.uuidString)" }

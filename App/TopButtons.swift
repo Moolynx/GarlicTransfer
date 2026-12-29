@@ -27,6 +27,7 @@ struct TopButtons<Lines: View>: View {
         Menu {
             MenuLine("Import from PS5", Text("Pick games and copy their saves here"), symbol: "gamecontroller", action: actions.library.download).disabled(!model.canDownload)
             MenuLine("Import from Files", Text("Add a save already on this \(Here.device)"), symbol: "folder", action: actions.pickFiles).disabled(model.busy)
+            if model.cloud.allowed { MenuLine("Import from Cloud", Text("Your backups on GarlicSaves"), symbol: "cloud", action: actions.showCloud) }
             MenuLine("Import from Community", Text("Saves other players shared"), symbol: "person.2") { actions.go(.community) }
         } label: { label("Get Saves", "arrow.down.to.line") }.fixedSize()
     }

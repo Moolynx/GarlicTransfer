@@ -70,6 +70,8 @@ extension Model {
         accountDate = nil
         signInRefused = false
         checkingAccount = false
+        cloud.changedAccount()
+        Task { await cloud.checkAccess() }
     }
 
     // MARK: The account

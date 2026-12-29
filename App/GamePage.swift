@@ -320,7 +320,21 @@ private struct FilesPanel:View {
 
     private var facts:String {
         let saved=model.when(entry.saved,inside:true),size=model.size(entry.bytes)
-        return saved.isEmpty ? size : "Last saved "+saved+", "+size
+        return ([saved.isEmpty ? size : "Last saved "+saved+", "+size]+[count].compactMap{$0}).joined(separator:", ")
+    }
+    /// How many files there are, were found or are selected. Nil while nobody can look inside.
+    private var count:String? {
+        guard let copy=entry.editable?.id,library.files[copy] != nil else{return nil}
+        let all=library.present(copy).count
+        if let picks=picks?.wrappedValue {
+            if picks.saves.contains(entry.id) {return all==1 ? "the only file selected" : "all \(all) files selected"}
+            if let some=picks.files[entry.id]?.count {return "\(some) of \(all) files selected"}
+        }
+        if looking {
+            let found=library.found(search,in:copy).count
+            return found==1 ? "1 file found" : "\(found) files found"
+        }
+        return all==1 ? "1 file" : "\(all) files"
     }
     private var names:some View {
         VStack(alignment:.leading,spacing:5) {
@@ -342,6 +356,9 @@ private struct FilesPanel:View {
         HStack(spacing:8) {
             if work != nil {PillButton(title:"Show Progress",look:look,action:actions.showWork)}
             else {
+                if picks==nil,let copy=entry.editable {
+                    Button {leaving();actions.newFiles(copy.id)} label:{pill("Add File")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy || model.shelving)
+                }
                 Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{pill("Export")}.hoverEffect(.highlight)
             }
             Menu {SaveMenu(model:model,entry:entry,work:work,actions:actions,beside:true)} label:{
@@ -437,17 +454,9 @@ private struct FilesPanel:View {
             small(model.size(bytes))
         }.foregroundStyle(.secondary).opacity(0.75).frame(minHeight:46)
     }
-    private func footer(_ copy:UUID,_ count:Int)->String {
-        if let picks=picks?.wrappedValue {
-            let all=library.present(copy).count
-            if picks.saves.contains(entry.id) {return all==1 ? "The only file selected" : "All \(all) files selected"}
-            if let some=picks.files[entry.id]?.count {return "\(some) of \(all) files selected"}
-        }
-        return (looking ? (count==1 ? "1 file found" : "\(count) files found") : count==1 ? "1 file" : "\(count) files")+(picks==nil ? ". Tap one to edit it, hold it for more." : ". Tap the ones you want.")
-    }
     @ViewBuilder private func files(_ copy:UUID)->some View {
         if let all=library.files[copy] {
-            let shown=order.sorted(library.found(search,in:copy),turned:turned),system=looking ? [] : all.filter(\.system),count=shown.count
+            let shown=order.sorted(library.found(search,in:copy),turned:turned),system=looking ? [] : all.filter(\.system)
             line
             titles(copy,shown.filter{$0.state != .removed}.map(\.path))
             List {
@@ -459,9 +468,6 @@ private struct FilesPanel:View {
                 if shown.isEmpty,looking {Text("No file has that name.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,minHeight:80).plainRow(20)}
             }
             .modifier(PlainRows()).scrollDismissesKeyboard(.immediately).refreshable {await model.lookAgain()}
-            if !low {line}
-            if !low {Text(verbatim:footer(copy,count))
-                .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth:.infinity,minHeight:38,alignment:.leading).padding(.horizontal,20)}
         } else {
             Group {
                 if library.missing.contains(copy) {Text("The files of this save are missing.").font(.subheadline).foregroundStyle(.secondary)} else {ProgressView()}

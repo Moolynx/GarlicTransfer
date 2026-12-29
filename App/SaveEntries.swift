@@ -56,6 +56,8 @@ struct GameVersion:Identifiable {
     /// Nothing newer came after it. The others are earlier copies.
     let latest:Bool
     let entries:[SaveEntry]
+    /// It came back from a backup in the cloud.
+    var cloud=false
     var bytes:Int64 {entries.reduce(Int64(0)){$0+$1.bytes}}
     var edited:Int {entries.filter{$0.step == .encrypt}.count}
     var ready:Int {entries.filter{$0.step == .upload}.count}
@@ -84,7 +86,7 @@ struct GameEntries:Identifiable {
         let left=versions.compactMap {(version:GameVersion)->GameVersion? in
             let entries=version.entries.filter(wanted)
             guard !entries.isEmpty else{return nil}
-            return GameVersion(id:version.id,game:version.game,source:version.source,date:version.date,owner:version.owner,user:version.user,latest:version.latest,entries:entries)
+            return GameVersion(id:version.id,game:version.game,source:version.source,date:version.date,owner:version.owner,user:version.user,latest:version.latest,entries:entries,cloud:version.cloud)
         }
         return left.isEmpty ? nil : GameEntries(id:id,name:name,versions:left)
     }
@@ -183,6 +185,7 @@ extension Model {
             var date:Date
             var owner=""
             var user=""
+            var cloud=false
             var entries:[SaveEntry]=[]
         }
         var order:[String]=[],groups:[String:Group]=[:]
@@ -190,7 +193,7 @@ extension Model {
             var key:String,group:Group
             if let base=place(of:entry,originals,jobs) {
                 key="ps5/"+base.user+"/"+base.folder
-                group=Group(source:.console,date:base.arrived,owner:base.user,user:base.userName)
+                group=Group(source:.console,date:base.arrived,owner:base.user,user:base.userName,cloud:base.cloud == true)
             } else if entry.newest.root != entry.newest.origin,let item=jobs[entry.id] {
                 // Several saves that were made for the same account at once.
                 key="made/"+item.batch.uuidString+"/"+item.account.lowercased()
@@ -208,12 +211,12 @@ extension Model {
         let sorted=order.compactMap{key in groups[key].map{(key:key,group:$0)}}.sorted{$0.group.date>$1.group.date}
         // The newest copy of each user of the PS5, and what was added after it.
         // Imported saves without a game have nothing to do with each other.
-        let newest=sorted.first{$0.group.source == .console}?.group.date
+        let newest=sorted.first{$0.group.source == .console && !$0.group.cloud}?.group.date
         var users=Set<String>()
         return sorted.enumerated().map {(index:Int,item:(key:String,group:Group))->GameVersion in
             let group=item.group,latest:Bool
             if game=="imported" {latest=true}
-            else if group.source == .console {latest=users.insert(group.owner).inserted}
+            else if group.source == .console,!group.cloud {latest=users.insert(group.owner).inserted}
             else if let newest {latest=group.date>newest}
             else {latest=index==0}
             // The PS5's own backups come after the saves people play with.
@@ -223,7 +226,7 @@ extension Model {
                 if order != .orderedSame {return order == .orderedAscending}
                 return a.original==nil && b.original != nil
             }
-            return GameVersion(id:item.key,game:game,source:group.source,date:group.date,owner:group.owner,user:group.user,latest:latest,entries:list)
+            return GameVersion(id:item.key,game:game,source:group.source,date:group.date,owner:group.owner,user:group.user,latest:latest,entries:list,cloud:group.cloud)
         }
     }
     /// The save on the PS5 that this one is, or that it takes the place of.
@@ -244,6 +247,7 @@ extension Model {
     }
     /// Where saves are from, when it was not simply the PS5. With several users it says whose they are.
     func origin(of version:GameVersion,user:Bool)->String? {
+        if version.cloud {return "From Cloud"}
         switch version.source {
         case .console:return user && !UserDefaults.standard.bool(forKey:"privacyMode") ? version.user : nil
         case .files:return "From Files"

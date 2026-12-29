@@ -18,7 +18,7 @@ enum TempFiles {
     ///   - start: the app only just started, so nothing is in use.
     static func all(_ home: URL, but keep: [URL], start: Bool = false) -> [URL] {
         let kept = Set(keep.map { $0.standardizedFileURL.path })
-        return (inside(FileManager.default.temporaryDirectory) + ["Staging", "Upload"].flatMap { inside(home.appendingPathComponent($0, isDirectory: true)) })
+        return (inside(FileManager.default.temporaryDirectory) + ["Staging", "Upload", "Cloud"].flatMap { inside(home.appendingPathComponent($0, isDirectory: true)) })
             .filter { !kept.contains($0.standardizedFileURL.path) && (start || !isShared($0)) }
     }
     static func size(_ files: [URL]) -> Int64 {
@@ -35,7 +35,7 @@ enum TempFiles {
 
 @MainActor extension Model {
     /// What is in use, although no job runs.
-    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, importQuestion?.folder, heldImport, uploadFolder].compactMap { $0 } }
+    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, importQuestion?.folder, heldImport, uploadFolder, cloud.folder].compactMap { $0 } }
     /// Somebody works with temporary files right now.
     private var usesTempFiles: Bool { busy || transferring || gettingShared || pickingFiles || offering > 0 }
 

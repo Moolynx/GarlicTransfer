@@ -65,8 +65,17 @@ struct QuestionWindow: View {
             }
         }
     }
+    /// With one answer there are two buttons, and what it does is said above them.
+    private var only: AppQuestion.Answer? { question.choices.isEmpty && question.answers.count == 1 ? question.answers[0] : nil }
     @ViewBuilder private var buttons: some View {
-        if question.choices.isEmpty {
+        if let only {
+            HStack(spacing: 10) {
+                PillButton(title: LocalizedStringKey(question.cancel), look: look, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
+                if only.final { RedButton(title: LocalizedStringKey(only.title), height: ButtonHeight.main, sides: 10, wide: true) { close(); only.action() } } else {
+                    PillButton(title: LocalizedStringKey(only.title), look: look, style: .filled, height: ButtonHeight.main, wide: true) { close(); only.action() }
+                }
+            }.padding(.top, 20).padding(.bottom, 14)
+        } else if question.choices.isEmpty {
             PillButton(title: LocalizedStringKey(question.cancel), look: look, style: .plain, wide: true, action: leave).keyboardShortcut(.cancelAction).padding(.top, 6)
         } else {
             HStack(spacing: 10) {
@@ -84,8 +93,11 @@ struct QuestionWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: question.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 if !question.message.isEmpty { Text(verbatim: question.message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8) }
+                if let only, !only.detail.isEmpty {
+                    Text(verbatim: only.detail + (only.detail.hasSuffix(".") ? "" : ".")).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                }
                 // Many users, or a small window with large text.
-                if !question.choices.isEmpty || !question.answers.isEmpty { ScrollView { list }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: question.choices.count < 7).padding(.top, 18) }
+                if only == nil, !question.choices.isEmpty || !question.answers.isEmpty { ScrollView { list }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: question.choices.count < 7).padding(.top, 18) }
                 buttons
             }
             .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 8).frame(maxWidth: 400)

@@ -48,7 +48,7 @@ extension Model {
         let ids=deletable(entries),count=entries.count,lost=backups(goingWith:entries)
         let bytes=size(entries.reduce(Int64(0)){$0+$1.bytes})
         return AppQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+note+" "+kept,answers:[
-            .init(title:(count==1 ? "Delete 1 Save" : "Delete \(count) Saves"),detail:"The untouched copies are deleted permanently, too"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
+            .init(title:"Delete",detail:"The untouched copies are deleted permanently, too"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
     }
     func question(deleting file:SaveFile,of copy:UUID)->AppQuestion {
         let back=file.state != .added
@@ -64,7 +64,7 @@ extension Model {
         if added>0 {words+=added==count ? " You added \(count==1 ? "it" : "them"), so nothing brings \(count==1 ? "it" : "them") back." : added==1 ? " The one you added cannot be brought back." : " The \(added) you added cannot be brought back."}
         let paths=Dictionary(files.map{($0.copy,Set($0.files.map(\.path)))},uniquingKeysWith:{$0.union($1)})
         return AppQuestion(title:"Delete \(title)?",message:words,answers:[
-            .init(title:"Delete \(title)",detail:entries.isEmpty ? kept : "The untouched copies of whole saves are deleted permanently, too"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
+            .init(title:"Delete",detail:entries.isEmpty ? kept : "The untouched copies of whole saves are deleted permanently, too"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
     }
     /// The job a save is waiting for, to pause it or take it out of the line.
     func waitingJob(of entry:SaveEntry)->WorkItem? {items.first{!$0.isDone && family(of:$0)==entry.id}}
@@ -193,7 +193,7 @@ struct GameMenu:View {
             if !locked.isEmpty {MenuLine("Decrypt All",locked.count==1 ? Text("1 save") : Text("\(locked.count) saves"),symbol:"lock.open") {model.decrypt(locked)}.disabled(!model.canDecrypt)}
         }
         Section {
-            if !folders.isEmpty {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(game.id)}}
+            if !folders.isEmpty || model.cloud.allowed {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(game.id)}}
             if !folders.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(folders)}}
             MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:game.name)}.disabled(originals.isEmpty)
         }

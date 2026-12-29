@@ -383,6 +383,26 @@ extension Model {
             try SaveFiles.replace(path, in: folder, with: source, staging: staging)
         }
     }
+    /// Adds a file to a decrypted save. Asks first where it goes, when there are several folders,
+    /// and before another file is replaced.
+    func addNewFile(_ file: URL, to id: UUID, ask: @escaping @MainActor (AppQuestion) -> Void) {
+        let known = library.present(id), folders = SaveFiles.folders(library.files[id] ?? []), name = file.lastPathComponent
+        // The picked copy is a temporary file, and somebody may take a while to answer.
+        pickingFiles = true
+        let over: () -> Void = { [weak self] in self?.pickingFiles = false }
+        let add = { [weak self] (home: String) in
+            self?.change(id, "Adding the file…", "File added.") { folder, _, staging in try SaveFiles.add(file, to: home, in: folder, staging: staging) }
+            over()
+        }
+        let check = { (home: String) in
+            let path = SaveFiles.path(name, in: home)
+            guard known.contains(where: { $0.path.lowercased() == path.lowercased() }) else { return add(home) }
+            ask(AppQuestion(title: "Replace \(name)?", message: "This save has a file with that name.", answers: [.init(title: "Replace", detail: "Undo Changes brings the old one back.") { add(home) }], cancelled: over))
+        }
+        guard folders.count > 1 else { return check(folders[0]) }
+        ask(AppQuestion(title: "Which Folder?", message: "\(name) can go to several folders of this save.", choices: folders.map { .init(id: $0.isEmpty ? "/" : $0, title: $0.isEmpty ? "The Save Itself" : $0) },
+                        go: { check($0 == "/" ? "" : $0) }, cancelled: over))
+    }
     func undoFile(_ path: String, of id: UUID) {
         change(id, "Putting the file back…", "File put back.") { folder, archive, staging in try SaveFiles.restore(path, in: folder, from: archive, staging: staging) }
     }

@@ -419,8 +419,10 @@ extension Model {
         // A save for another account or region goes when the one it was made of goes.
         let sources=Set(saves.filter{$0.root != $0.origin}.map(\.origin))
         let kept=needed.union(editedRoots).union(sources).union(labelled).union(queued).union(Set(originals.map(\.id)).subtracting(deletable))
+        // A backup from the cloud is no newer copy, although it came later.
+        let cloud=Set(downloads.filter{$0.cloud == true}.map(\.id))
         let copies:[SaveCleanup.Copy]=originals.map {(save:LibrarySave)->SaveCleanup.Copy in
-            SaveCleanup.Copy(id:save.id,slot:save.owner.lowercased()+"/"+save.slot.lowercased(),date:save.date)
+            SaveCleanup.Copy(id:save.id,slot:(cloud.contains(save.id) ? "cloud/" : "")+save.owner.lowercased()+"/"+save.slot.lowercased(),date:save.date)
         }
         let ids=SaveCleanup.removable(copies,keep:keep,protected:kept)
         // A decrypted save is there twice: its folder, and the untouched archive to compare it with.

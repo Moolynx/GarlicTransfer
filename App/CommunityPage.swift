@@ -39,7 +39,7 @@ extension Model {
 
     /// Newest first, one for each PS5 user.
     func ownSaves(_ game:String)->[OwnSaves] {
-        let groups=Dictionary(grouping:downloads.filter{$0.game==game}){$0.folder+"|"+$0.user}
+        let groups=Dictionary(grouping:downloads.filter{$0.game==game && $0.cloud != true}){$0.folder+"|"+$0.user}
         let all=groups.map {(id:String,mine:[PS5File])->OwnSaves in
             let accounts=Set(mine.compactMap(\.account)).filter(AccountID.belongsToSomebody)
             return OwnSaves(id:id,date:mine.map(\.arrived).max() ?? .distantPast,user:mine[0].user,name:mine[0].userName,
@@ -97,6 +97,7 @@ extension Model {
     @Published var chosen:CommunitySave?
     /// The chosen save is on its way, and this many of its bytes have arrived.
     @Published private(set) var arrived:Int64?
+    private var speed=TransferSpeed()
     /// By the number of a shared save. It never changes, so GarlicSaves is only asked once.
     @Published private var sizes:[Int:Int64]=[:]
     /// Games found by name.
@@ -125,6 +126,12 @@ extension Model {
     /// Nil when nobody knows yet.
     func count(_ game:String)->Int? {known[game]?.count}
     var fetching:Bool {arrived != nil}
+    /// How far the download is, once the size is known.
+    func progress(_ save:CommunitySave,_ words:(Int64)->String)->String {
+        guard let arrived else{return ""}
+        guard let bytes=size(save),bytes>0 else{return "Downloading"}
+        return TransferWords.line(arrived,bytes,speed:speed.bytesPerSecond,left:speed.secondsRemaining(total:bytes),words)
+    }
     /// Nil while nobody knows it.
     func size(_ save:CommunitySave)->Int64? {sizes[save.id]}
 
@@ -225,7 +232,7 @@ extension Model {
         guard getting==nil,let save=chosen,let game else{return}
         // The archive, its files, and what is made from them.
         if let bytes=size(save),let trouble=model.roomProblem(bytes*3) {problem=trouble;return}
-        problem=nil;arrived=0
+        problem=nil;arrived=0;speed=TransferSpeed()
         model.gettingShared=true
         getting=Task { [weak self] in
             var folder:URL?
@@ -236,6 +243,7 @@ extension Model {
                 try await model.garlic.downloadCommunitySave(save,to:zip) {done,total in
                     await MainActor.run {
                         guard let self,self.arrived != nil else{return}
+                        self.speed.add(bytes:done,at:ProcessInfo.processInfo.systemUptime)
                         self.arrived=done
                         if total>0 {self.know(total,save)}
                     }
@@ -451,17 +459,13 @@ struct CommunityPage:View {
             actions.bring(SharedImport(slots:slots.filter{parts.contains($0.id)},title:title,game:way.game,owner:owner,moves:way.moves,place:place),edit)
         }
     }
-    private func progress(_ save:CommunitySave)->String {
-        guard let bytes=store.size(save),bytes>0,let arrived=store.arrived else{return "Downloading"}
-        return "Downloading, \(Int(min(1,Double(arrived)/Double(bytes))*100))% of \(model.size(bytes))"
-    }
     @ViewBuilder private func bar(_ shared:String,_ way:Way)->some View {
         let ready=store.chosen != nil && !model.busy,wide=room.width>=960
         if let save=store.chosen,store.fetching {
             line
             HStack(spacing:16) {
                 VStack(alignment:.leading,spacing:4) {
-                    Text(verbatim:progress(save)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text(verbatim:store.progress(save){model.size($0)}).font(.subheadline.weight(.semibold)).monospacedDigit()
                     Text(adding ? "Then it is added to this \(Here.device), to be edited." : "Then it is encrypted, and the upload shows what it replaces.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 RedButton(title:"Stop") {store.stop()}

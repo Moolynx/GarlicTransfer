@@ -18,12 +18,14 @@ struct PadRootView<Page: View>: View {
     let showStatus: () -> Void
     let ask: (AppQuestion) -> Void
     let showLocal: () -> Void
+    let showCloud: () -> Void
+    let showGame: (String) -> Void
     @ViewBuilder let content: (PadPage) -> Page
 
     var body: some View {
         VStack(spacing: 0) {
             content(page).frame(maxWidth: .infinity, maxHeight: .infinity)
-            BottomBar(model: model, work: model.workProgress, local: model.localJob, counter: model.transferCounter, look: look, showWork: showWork, showTransfer: showTransfer, showStatus: showStatus, showLocal: showLocal, ask: ask)
+            BottomBar(model: model, work: model.workProgress, local: model.localJob, cloud: model.cloud, counter: model.transferCounter, look: look, showWork: showWork, showTransfer: showTransfer, showStatus: showStatus, showLocal: showLocal, showCloud: showCloud, showGame: showGame, ask: ask)
         }
         .background(look.ground.ignoresSafeArea())
         .tint(look.accent)

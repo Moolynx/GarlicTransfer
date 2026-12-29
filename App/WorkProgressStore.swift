@@ -29,7 +29,7 @@ import GarlicCore
         var detail:String
         /// What happens to the save that runs, in a few words.
         var brief:String
-        /// The figures alone, for the window that shows every save: "Downloading, 309 of 498 MB, 7 MB/s, about 0:27 left".
+        /// The figures alone, for the window that shows every save.
         var figures:String
         /// How many saves were started together.
         var count:Int
@@ -107,7 +107,7 @@ import GarlicCore
     }
     /// How far one job is, for its own row.
     func step(_ id:UUID)->WorkStep? {entries[id]?.step}
-    /// The same in a few words: "Downloading, 62%, about 0:27 left".
+    /// The same in a few words: "309 of 498 MB, 7 MB/s, about 30 seconds left".
     func brief(_ id:UUID)->String? {entries[id].map(brief)}
     private func brief(_ entry:Entry)->String {
         let step=entry.step
@@ -115,11 +115,7 @@ import GarlicCore
         case .preparing:return "Preparing"
         case .waiting:return entry.note.isEmpty ? "In the queue" : entry.note
         case .processing:return "Processing on GarlicSaves"
-        case .uploading,.downloading:
-            var parts=[step.stage == .uploading ? "Uploading" : "Downloading"]
-            if let fraction=step.fraction {parts.append("\(Int((fraction*100).rounded(.down)))%")}
-            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append("about \(WorkClock.text(left)) left")}
-            return parts.joined(separator:", ")
+        case .uploading,.downloading:return line(entry)
         }
     }
     /// A save is being packed, maybe together with others that wait.
@@ -138,6 +134,11 @@ import GarlicCore
     private func text(_ value:String)->String {localize?(value) ?? value}
     private func size(_ bytes:Int64)->String {ByteCountFormatter.string(fromByteCount:bytes,countStyle:.binary)}
 
+    private func line(_ entry:Entry)->String {
+        let step=entry.step
+        guard step.total>0 else{return step.stage == .uploading ? "Uploading" : "Downloading"}
+        return TransferWords.line(step.done,step.total,speed:entry.speed.bytesPerSecond,left:entry.speed.secondsRemaining(total:step.total),size)
+    }
     /// Prefer a save whose data is moving, because that is what has numbers.
     private var shown:Entry? {
         let active=order.compactMap{entries[$0]}
@@ -161,7 +162,7 @@ import GarlicCore
                 if step.done>0 {parts.append(size(step.done))}
             }
             if let speed=entry.speed.bytesPerSecond {parts.append(size(Int64(speed))+"/s")}
-            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append(text("About \(WorkClock.text(left)) left"))}
+            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append(text(TransferWords.left(left)))}
             return parts.joined(separator:" · ")
         }
     }
@@ -172,11 +173,7 @@ import GarlicCore
         case .waiting:return (entry.note.isEmpty ? "In the queue" : entry.note)+", "+elapsed
         case .processing:return "Processing on GarlicSaves, "+elapsed
         case .uploading,.downloading:
-            var parts=[step.stage == .uploading ? "Uploading" : "Downloading"]
-            if step.total>0 {parts.append(WorkTrace.Step.amount(step.done,step.total,size))}
-            if let speed=entry.speed.bytesPerSecond {parts.append(size(Int64(speed))+"/s")}
-            if let left=entry.speed.secondsRemaining(total:step.total) {parts.append("about \(WorkClock.text(left)) left")}
-            return parts.joined(separator:", ")
+            return line(entry)
         }
     }
     private func refresh() {

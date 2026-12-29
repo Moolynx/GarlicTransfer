@@ -26,6 +26,9 @@ struct PadActions {
     let activity:Binding<Bool>
     /// The same in a window of its own, where there is no button for it.
     let showActivity:()->Void
+    /// All backups on GarlicSaves, and the one that is on its way.
+    let showCloud:()->Void
+    let showCloudJob:()->Void
     /// The window that looks at everything a transfer needs.
     let checkSetup:()->Void
     /// The window of what the PS5 is doing.
@@ -40,6 +43,8 @@ struct PadActions {
     let exportEncrypted:(SaveEntry)->Void
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
+    /// Pick a file that is added to this decrypted save.
+    let newFiles:(UUID)->Void
     let details:(SaveEntry)->Void
     /// The backups of a game.
     let backups:(String)->Void
@@ -178,7 +183,7 @@ struct EntryStatus:View {
         }
         if let left=progress.secondsLeft(work.job) {
             let title=WorkProgressStore.Kind(work.operation).title
-            return "\(title), about \(WorkClock.text(left)) left"
+            return "\(title), \(TransferWords.left(left))"
         }
         switch work.operation {
         case .decrypt:return "Decrypting, \(percent)%"

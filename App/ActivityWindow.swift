@@ -10,6 +10,7 @@ import GarlicCore
     @ObservedObject var model: Model
     @ObservedObject var progress: WorkProgressStore
     @ObservedObject var library: SaveLibraryStore
+    @ObservedObject var cloud: CloudStore
     let look: PadLook
     /// Below its button. Without room beside it, it is a window of its own.
     let hangs: Bool
@@ -63,9 +64,13 @@ import GarlicCore
             guard let date = library.uploaded(save.id), date > cleared else { continue }
             list.append(Done(id: "sent-" + save.id.uuidString, gameID: save.gameID, title: model.title(of: save), text: "Uploaded to PS5 " + model.when(date, inside: true), date: date, bytes: save.bytes))
         }
+        for one in cloud.made where one.date > cleared {
+            list.append(Done(id: "cloud-" + one.id.uuidString, gameID: one.game, title: privacyMode ? "Game" : GameTitles.name(one.game), text: "Backed up to cloud " + model.when(one.date, inside: true), date: one.date, bytes: one.bytes))
+        }
+        let away = Set(model.downloads.lazy.filter { $0.cloud == true }.map(\.id))
         for (key, group) in Dictionary(grouping: saves.filter { $0.kind == .original && $0.date > cleared }, by: { $0.session + $0.gameID }) {
             guard let first = group.first else { continue }
-            list.append(Done(id: "got-" + key, gameID: first.gameID, title: first.game + ", " + (group.count == 1 ? "1 save" : "\(group.count) saves"), text: "Imported from PS5 " + model.when(first.date, inside: true),
+            list.append(Done(id: "got-" + key, gameID: first.gameID, title: first.game + ", " + (group.count == 1 ? "1 save" : "\(group.count) saves"), text: (away.contains(first.id) ? "Imported from cloud " : "Imported from PS5 ") + model.when(first.date, inside: true),
                              date: first.date, bytes: group.reduce(Int64(0)) { $0 + $1.bytes }))
         }
         return Array(list.filter { !hidden.contains($0.id) }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }.prefix(80))
@@ -140,6 +145,25 @@ import GarlicCore
             }.buttonStyle(.plain).hoverEffect(.highlight).overlay(alignment: .bottom) { line }
         }
     }
+    /// A backup on its way to the cloud, or back.
+    @ViewBuilder private var cloudRow: some View {
+        if let job = cloud.job, !job.isOver {
+            VStack(spacing: 10) {
+                Button { close(); actions.showCloudJob() } label: {
+                    HStack(spacing: 14) {
+                        cover(job.game)
+                        VStack(alignment: .leading, spacing: 5) {
+                            words((job.kind == .backUp ? "Backing up " : "Importing ") + (privacyMode ? "a game" : GameTitles.name(job.game)), cloud.figures { model.size($0) })
+                            ProgressView(value: cloud.fraction).tint(look.accent)
+                        }
+                        Spacer(minLength: 0)
+                        arrow
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).hoverEffect(.highlight)
+                RedButton(title: "Stop", wide: true) { cloud.stop() }
+            }.padding(.vertical, 10).overlay(alignment: .bottom) { line }
+        }
+    }
     private func doneRow(_ done: Done) -> some View {
         let item = done.item.flatMap { id in model.items.first { $0.id == id } }, opens = !done.problem && done.gameID != "imported"
         return HStack(spacing: 14) {
@@ -164,19 +188,20 @@ import GarlicCore
     var body: some View {
         let open = model.items.filter { !$0.isDone && !troubled($0) }, runs = open.filter(running), waits = open.filter { !running($0) }, finished = finished
         let moving = model.transferring, going = open.first?.operation
-        let height = 178 + (moving ? rowHeight : 0) + CGFloat(runs.count) * 125 + CGFloat(waits.count + max(1, finished.count)) * rowHeight + (open.isEmpty && !moving ? rowHeight : 0) + (model.restingWork == nil ? 0 : 56)
+        let height = 178 + (moving ? rowHeight : 0) + CGFloat(runs.count + (cloud.isBusy ? 1 : 0)) * 125 + CGFloat(waits.count + max(1, finished.count)) * rowHeight + (open.isEmpty && !moving && !cloud.isBusy ? rowHeight : 0) + (model.restingWork == nil ? 0 : 56)
         VStack(spacing: 0) {
             if !hangs { WindowTitle(title: "Activity", close: close) { EmptyView() } }
             List {
                 Group {
                     section("Now", waits.contains(where: model.canTakeOut) ? "Clear Waiting" : nil) { Task { await model.takeOut(Set(waits.filter(model.canTakeOut).map(\.id))) } }
                     if moving { transfer }
+                    cloudRow
                     ForEach(runs) { runningRow($0) }
                     ForEach(waits) { waitingRow($0) }
                     if let going, !model.busy, model.restingWork != nil {
                         PillButton(title: model.restingWork?.paused == true ? "Resume" : "Start", look: look, wide: true) { model.start(going) }.disabled(!model.signedIn || model.consoleBusy).padding(.vertical, 5)
                     }
-                    if open.isEmpty, !moving {
+                    if open.isEmpty, !moving, !cloud.isBusy {
                         Text(LocalizedStringKey(model.busy ? model.status : "Nothing is running.")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight: rowHeight)
                     }
                     section("Finished", finished.contains { !$0.problem } ? "Clear" : nil, clear).padding(.top, 10)
@@ -202,7 +227,7 @@ struct ActivityButton: View {
     var body: some View {
         IconButton(symbol: "clock", name: "Activity", background: actions.activity.wrappedValue ? look.soft : nil) { actions.activity.wrappedValue = true }
             .popover(isPresented: actions.activity, arrowEdge: .top) {
-                ActivityWindow(model: model, progress: model.workProgress, library: model.library, look: look, hangs: width == .regular, actions: actions) { actions.activity.wrappedValue = false }
+                ActivityWindow(model: model, progress: model.workProgress, library: model.library, cloud: model.cloud, look: look, hangs: width == .regular, actions: actions) { actions.activity.wrappedValue = false }
                     .presentationBackground(look.raised)
             }
     }
