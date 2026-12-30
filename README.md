@@ -40,7 +40,7 @@ open GarlicTransfer.xcodeproj
 
 `swift test` runs the tests. The lists of games come from `Scripts/game_lists.py`.
 
-How the app works, looks and speaks is in [How It Works](docs/How%20It%20Works.md), [Design Rules](docs/Design%20Rules.md) and [Word List](docs/Word%20List.md).
+Everything else, from the plans to the words it uses, is in the [Handbook](Handbook.md).
 
 ## About
 
