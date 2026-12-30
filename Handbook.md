@@ -6,10 +6,10 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Collected so far. Nothing here is built yet. The first four keep up with GarlicTransfer 0.4.37.
+Approved on 31 December 2026 and being built as 1.3.0. The first four keep up with GarlicTransfer 0.4.37.
 
 - [ ] **Console settings stop an upload.** If the PS5 asks for console settings, the upload ends on both connections and nothing is answered. The window says to select only Saved Data and to start again. Until now, the app answers with blank values.
-- [ ] **A page for Priority.** In Settings, GarlicSaves: the plan, the days left, the day it ends or renews, and whether it has cloud backups. **Get Priority** or **Renew Priority** opens the plans page of GarlicSaves. GarlicSaves gives the longer plans one name, so the days left come from the end date, never from the name.
+- [ ] **A page for Priority.** In Settings, GarlicSaves: the plan, the days left, the day it ends or renews, and whether it has cloud backups. With 7 days or less and no automatic renewal, the days turn orange, with a triangle. **Get Priority** or **Renew Priority** opens the plans page of GarlicSaves. GarlicSaves gives the longer plans one name, so the days left come from the end date, never from the name.
 - [ ] **New limits of the free queue.** Free accounts get a number of transfer keys in 12 hours. When they are used up, the app says so in the words of GarlicSaves and does not try again. The words about free saves per day go, and the free queue counts as full at 500.
 - [ ] **A full free queue does not stop the PS5.** Transfer keys have an allowance of their own. Import from PS5 and Upload to PS5 without edits only stop when the free queue is closed.
 - [ ] **Cloud space left.** In Settings, GarlicSaves: what is left of the 25 GB, how many percent are used, and a bar, such as **18.8 GB left** and **25% of 25 GB used**. From 80% on, the bar and the number turn orange, with a triangle. A full cloud says **No space left** and stays orange, because red is for deleting. GarlicSaves is not known to send this number, so the app counts the sizes of all backups in the account, also those it does not list.
@@ -20,7 +20,6 @@ Collected so far. Nothing here is built yet. The first four keep up with GarlicT
 - [ ] **Themes and app icons are named by colour.** Gold, Blue, Red, Teal, Purple, Green, White and Neon. What is picked now stays picked.
 - [ ] **White looks light.** The only light theme (now Onion) is shown in its own colours and switches the app to Light, as Neon does with Dark.
 - [ ] **Words in Appearance.** Mode, not Light or Dark. Refresh Covers with **Refresh**, not New Pictures with Refresh Cover Art. The heading in the list is Display, not Look.
-- [ ] **No build number.** It goes from the About page, the log, and the names, texts, tags and files of releases. Only the version is shown, such as **1.3.0**.
 - [ ] **Professional wording everywhere.** All texts of the app are checked against How It Is Written and Professional Wording.
 - [ ] **Cloud right after getting Priority.** The app asks again for cloud access as soon as the plan changes, not only once a day.
 - [ ] **One name for the untouched copy.** The Export menu says "PS5 Original", and the bar for selected saves says "PS5 Originals". Everywhere else it is "Original from PS5".
@@ -443,7 +442,7 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 
 ### Making a Release
 
-1. Raise `MARKETING_VERSION` in `project.yml`. A version is only released once, so the version alone says which one it is. iPadOS and Feather still need a build number inside the app. It is 605 plus the number of the **App** run, and it is never shown.
+1. Raise `MARKETING_VERSION` in `project.yml`. The build number counts up automatically: 605 plus the number of the **App** run.
 2. Add the version to the [Changelog](CHANGELOG.md), with the GarlicTransfer version it is based on.
 3. Run **App** under Actions. It runs the tests and makes the IPA.
 4. Run **Publish** with the number of that run. It makes the release and updates the source for Feather. Releases are only made this way.
