@@ -140,7 +140,8 @@ extension Model: WorkHost {
 
         func finished() -> Int {
             let ids = Set(batch.map(\.id)), done = Set(items.filter { ids.contains($0.id) && $0.isDone }.map(\.id))
-            if !done.isEmpty { finishedWork = FinishedWork(operation: operation, saves: done) }
+            // The upload goes on by itself, and nobody sees the copies that were made for it.
+            if !done.isEmpty, !isForUpload(workRun) { finishedWork = FinishedWork(operation: operation, saves: done) }
             return done.count
         }
         do {
