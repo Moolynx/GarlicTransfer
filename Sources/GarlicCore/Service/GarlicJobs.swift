@@ -68,7 +68,7 @@ extension GarlicSaves {
     public func send(_ file: URL, for operation: Operation, account: String, news: @escaping @Sendable (String) async -> Void = { _ in }, tell: @escaping @Sendable (WorkNews) async -> Void = { _ in }, progress: @escaping TransferProgress = { _, _ in }) async throws -> Job {
         if let left = await rests.left(.jobs) { throw GarlicError.slowDown(left) }
         let size = try Disk.size(of: file)
-        guard size > 0, size <= Self.largestSave else { throw GarlicError.told("This save is too big for GarlicSaves.") }
+        guard size > 0, size <= Self.largestSave else { throw GarlicError.told("This save is too large for GarlicSaves.") }
         var form = Form()
         form.add("operation", operation.rawValue)
         form.add("platform", "ps5")
@@ -124,7 +124,10 @@ extension GarlicSaves {
             }
             throw GarlicError.unclear(Task.isCancelled ? "it was stopped while it was on its way" : "the connection broke")
         }
-        if answer.status == 429, !GarlicQueue.isDailyLimit(words(answer.body) ?? "") {
+        let reason = words(answer.body) ?? ""
+        // Asking again would not help for hours. Other jobs may still go.
+        guard !GarlicQueue.isKeyLimit(reason) else { throw GarlicError.answered(answer.status, reason) }
+        if answer.status == 429, !GarlicQueue.isDailyLimit(reason) {
             let rest = answer.rest ?? 60
             await rests.rest(.jobs, for: rest)
             throw GarlicError.slowDown(rest)
@@ -271,6 +274,6 @@ extension GarlicSaves {
     /// Throws when a request for session keys would only be turned away. Better to know before the PS5 is asked.
     public func checkSessionKeys() async throws {
         if let left = await rests.left(.jobs) { throw GarlicError.slowDown(left) }
-        if let left = await rests.left(.keys) { throw GarlicError.told("The last request for session keys got lost. Wait \(Int(left.rounded(.up))) seconds, then try again.") }
+        if let left = await rests.left(.keys) { throw GarlicError.told("The last request for session keys was not confirmed. Wait \(Int(left.rounded(.up))) seconds, then try again.") }
     }
 }

@@ -20,12 +20,12 @@ struct Secrets {
         entry[kSecValueData] = secret
         entry[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let answer = SecItemAdd(entry as CFDictionary, nil)
-        guard answer == errSecSuccess else { throw GarlicError.told("The Keychain of this \(Here.device) did not keep it (\(answer)).") }
+        guard answer == errSecSuccess else { throw GarlicError.told("The Keychain of this \(Here.device) could not save it (\(answer)).") }
     }
 
     func forget(_ name: String) throws {
         let answer = SecItemDelete(place(name) as CFDictionary)
-        guard answer == errSecSuccess || answer == errSecItemNotFound else { throw GarlicError.told("The Keychain of this \(Here.device) did not let go of it (\(answer)).") }
+        guard answer == errSecSuccess || answer == errSecItemNotFound else { throw GarlicError.told("The Keychain of this \(Here.device) could not delete it (\(answer)).") }
     }
 }
 
@@ -35,6 +35,7 @@ enum SavedSignIn {
 
     static func load() -> SignIn? { secrets["sign-in"].flatMap { try? JSONDecoder().decode(SignIn.self, from: $0) } }
     static func keep(_ signIn: SignIn) throws { try secrets.keep(JSONEncoder().encode(signIn), as: "sign-in") }
+    static func forget() throws { try secrets.forget("sign-in") }
 }
 
 /// What a PS5 gave this iPad when they were paired: 32 secret bytes for each PS5.

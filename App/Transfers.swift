@@ -138,7 +138,7 @@ struct TransferBarText {
             }
         case .get:
             switch getPhase {
-            case .choosing: return TransferBarText(title: getGames.isEmpty ? "Pick your games" : "Your PS5 is still connected", detail: getGames.isEmpty ? "Your PS5 is waiting" : "Import more games, or disconnect it to play", calls: true)
+            case .choosing: return TransferBarText(title: getGames.isEmpty ? "Pick your games" : "Your PS5 is still connected", detail: getGames.isEmpty ? "Your PS5 is connected" : "Import more games, or disconnect it to play", calls: true)
             case .copying: return TransferBarText(title: "Importing from your PS5", detail: getGames.first { $0.state == .copying }.map { GameTitles.name($0.titleID) } ?? "")
             case .closing: return TransferBarText(title: "Your PS5 is restarting", detail: "Wait for its home screen")
             case .start, .connecting, .arrived, .ended: return TransferBarText(title: "Connecting to your PS5", detail: transferStep, calls: getWantsPower)
@@ -300,7 +300,7 @@ struct TransferBarText {
     // MARK: Getting saves
 
     func startGetting() {
-        guard canTransfer, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
+        guard canTransfer, keyObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
         dismissTransfer()
         sessionDownloads = []
         downloadEntries = []
@@ -339,8 +339,8 @@ struct TransferBarText {
         tell(message)
         let power = message.contains("power button")
         if power { callWindow() }
-        if power || message.hasPrefix("Waiting for your PS5 to agree") { getStep = max(getStep, 1) }
-        if message.hasPrefix("Your PS5 agreed") || message.hasPrefix("Reading ") { getStep = 2 }
+        if power || message.hasPrefix("Waiting for your PS5 to accept") { getStep = max(getStep, 1) }
+        if message.hasPrefix("Your PS5 accepted") || message.hasPrefix("Reading ") { getStep = 2 }
         getWantsPower = power || (getWantsPower && getStep < 2)
     }
 
@@ -376,7 +376,7 @@ struct TransferBarText {
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        throw GarlicError.told("Your PS5 waited four minutes for an answer. Imported saves are kept. Restart your PS5 before you connect again.")
+        throw GarlicError.told("Your PS5 got no answer for four minutes and disconnected. Imported saves are kept. Restart your PS5 before you connect again.")
     }
 
     func getGames(_ ids: Set<UInt32>) {
@@ -469,7 +469,7 @@ struct TransferBarText {
     }
 
     func startUpload(_ sets: [SendSet]) {
-        guard canTransfer, knowsPS5, queueObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
+        guard canTransfer, knowsPS5, keyObstacle == nil, let console = selectedConsole, let approval = Pairings.load(console.host) else { return }
         dismissTransfer()
         // From now on the doors belong to the upload.
         let porch = porch, before = closingPorch

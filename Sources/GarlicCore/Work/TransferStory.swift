@@ -97,11 +97,11 @@ public struct TransferStory: Sendable, Equatable {
         default:
             if starts("Place ") || starts("Waiting for GarlicSaves") || starts("A PS5 is working out") || starts("The connection broke") { note(words) }
             else if starts("Connecting to your PS5") || (starts("Your PS5 chose") && words.contains("Connecting")) { begin(.secure, "Setting up a secure connection", "Secure connection ready", result: "GarlicSaves made the session keys", at: date) }
-            else if starts("Waiting for your PS5 to agree") { begin(.agree, "Waiting for your PS5 to agree", "Your PS5 agreed", at: date) }
-            else if starts("Press the power button") {
-                begin(.agree, "Waiting for your PS5 to agree", "Your PS5 agreed", at: date)
+            else if starts("Waiting for your PS5 to accept") { begin(.agree, "Waiting for your PS5 to accept", "Your PS5 accepted", at: date) }
+            else if starts("Hold the power button") {
+                begin(.agree, "Waiting for your PS5 to accept", "Your PS5 accepted", at: date)
                 note(words)
-            } else if starts("Your PS5 agreed") { begin(.opening, "Opening the saves on your PS5", "Opened the saves on your PS5", at: date) }
+            } else if starts("Your PS5 accepted") { begin(.opening, "Opening the saves on your PS5", "Opened the saves on your PS5", at: date) }
             else if starts("Reading the list of saves") { begin(.list, "Reading the list of saves", "List of saves received", at: date) }
             else if starts("Checking your saves") { begin(.files, "Checking your saves", "Checked your saves", at: date) }
             else if words == "Waiting for your PS5" || starts("On your PS5, open") { begin(.ready, "Waiting for your PS5", "Your PS5 found this \(Here.device)", at: date) }

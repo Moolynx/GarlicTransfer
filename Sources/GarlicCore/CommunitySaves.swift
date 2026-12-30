@@ -170,7 +170,7 @@ public enum SharedSaves {
     public static func unpack(_ archive:URL,game:String,to folder:URL)throws->[SharedSlot] {
         let zip=try ZipArchive(archive),listed=zip.files
         guard !listed.isEmpty,listed.count<=maxFiles,listed.reduce(0,{$0+$1.size})<=maxBytes else {
-            throw GarlicError.told("This shared save has too many files or is too big.")
+            throw GarlicError.told("This shared save has too many files or is too large.")
         }
         guard listed.contains(where:{$0.name.split(separator:"/").suffix(2).map(String.init)==["sce_sys","param.sfo"]}) else {
             throw GarlicError.told("This file is not a decrypted save. Add encrypted saves with Files to Decrypt instead.")
@@ -201,7 +201,7 @@ public enum SharedSaves {
             let fields=SaveInfo.fields(sfo.bytes)
             let stored=notes?.encrypted_name ?? fields["SAVEDATA_DIRECTORY"] ?? ""
             let file=stored.lowercased().hasPrefix("sdimg_") ? stored : "sdimg_"+stored
-            guard !stored.isEmpty,PS5Image.isSlot(file) else{throw GarlicError.told("This shared save does not say which slot it belongs to.")}
+            guard !stored.isEmpty,PS5Image.isSlot(file) else{throw GarlicError.told("The slot of this shared save is unknown.")}
             guard !slots.contains(where:{$0.id==key(file)}) else{throw GarlicError.told("This shared save holds the same slot twice.")}
             slots.append(SharedSlot(id:key(file),fileName:file,folder:place,about:SaveInfo.name(fields),bytes:sizes[index]))
         }

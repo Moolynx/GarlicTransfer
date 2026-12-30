@@ -84,16 +84,33 @@ import GarlicCore
     let check: () -> Void
     let ask: (AppQuestion) -> Void
     let close: () -> Void
+    @ObservedObject private var cloud: CloudStore
     @State private var height: CGFloat = 560
     @AppStorage("privacyMode") private var privacyMode = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
+
+    init(model: Model, look: PadLook, hangs: Bool, pair: @escaping () -> Void, signIn: @escaping () -> Void, check: @escaping () -> Void, ask: @escaping (AppQuestion) -> Void, close: @escaping () -> Void) {
+        self.model = model
+        self.look = look
+        self.hangs = hangs
+        self.pair = pair
+        self.signIn = signIn
+        self.check = check
+        self.ask = ask
+        self.close = close
+        cloud = model.cloud
+    }
 
     // MARK: Keeping the numbers fresh
 
     /// Asks again every 30 seconds for as long as the window is in front.
     private func keepFresh() async {
         guard scenePhase == .active else { return }
+        Task {
+            await model.checkAccount()
+            await model.cloud.checkSpace(age: 600)
+        }
         while !Task.isCancelled {
             await model.refreshNumbers()
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
@@ -148,24 +165,58 @@ import GarlicCore
         if model.numbersFailed { return (trouble, model.numbers == nil ? "Not answering" : "Not answering, showing the last numbers") }
         guard let numbers = model.numbers, numbers.isFresh() else { return (Color.secondary, model.askingNumbers ? "Checking…" : "No recent numbers") }
         if numbers.workers == 0 { return (trouble, "No workers online, jobs have to wait") }
+        if model.keyObstacle != nil { return (trouble, "Free queue closed") }
         if model.queueObstacle != nil { return (trouble, "Free queue full") }
         return busy(numbers) ? (trouble, "Busy, jobs may take longer") : (good, "Running normally")
     }
-    @ViewBuilder private var account: some View {
-        if model.signedIn {
-            Text(LocalizedStringKey(model.garlicSavesSummary)).font(.footnote).lineLimit(1).fixedSize()
-                .padding(.horizontal, 10).frame(minHeight: 26).background(Capsule().fill(look.soft))
-        } else {
-            PillButton(title: "Sign In", look: look, style: .plain) {
-                close()
-                signIn()
-            }
-        }
+    /// The days and the room that are left, and whether one of them needs attention.
+    private var left: (words: String, warns: Bool)? {
+        guard let account = model.garlicAccount, account.hasPriority() else { return nil }
+        let words = PriorityWords(account), space = cloud.space
+        let parts = [words.state == "Active" ? nil : words.state, space.map { $0.left == 0 ? "cloud full" : "cloud \($0.inWords) used" }].compactMap { $0 }
+        return parts.isEmpty ? nil : (parts.joined(separator: ", "), words.warns || space?.isTight == true)
     }
-    private var serviceRow: some View {
+    private func leftWords(_ left: (words: String, warns: Bool)) -> some View {
+        HStack(spacing: 5) {
+            if left.warns { Image(systemName: "exclamationmark.triangle").font(.system(size: 11, weight: .semibold)).accessibilityHidden(true) }
+            Text(verbatim: left.words).lineLimit(1)
+        }.font(.footnote).foregroundStyle(left.warns ? Tone.orange : Color.primary)
+    }
+    private func servicePlan(_ state: (dot: Color, detail: LocalizedStringKey)) -> some View {
+        let detail = Text(state.detail).font(.footnote).foregroundStyle(Color.secondary)
+        return Button { close(); signIn() } label: {
+            HStack(alignment: .top, spacing: 13) {
+                Circle().fill(state.dot).frame(width: 8, height: 8).padding(.top, 9)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 13) {
+                        Text(verbatim: "GarlicSaves").font(.callout.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(LocalizedStringKey(model.garlicSavesSummary)).font(.footnote).lineLimit(1).fixedSize()
+                            .padding(.horizontal, 10).frame(minHeight: 26).background(Capsule().fill(look.soft))
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).frame(width: 12).accessibilityHidden(true)
+                    }
+                    if let left {
+                        // Below each other when both do not fit in one line.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 13) {
+                                detail.lineLimit(1)
+                                Spacer(minLength: 0)
+                                leftWords(left).fixedSize()
+                                Color.clear.frame(width: 12, height: 1)
+                            }
+                            VStack(alignment: .leading, spacing: 4) { detail; leftWords(left) }
+                        }
+                    } else { detail.fixedSize(horizontal: false, vertical: true) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.vertical, 10).frame(minHeight: 60).contentShape(Rectangle()).accessibilityElement(children: .combine)
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the GarlicSaves settings"))
+    }
+    @ViewBuilder private var serviceRow: some View {
         let state = service
-        return StateRow(dot: state.dot, name: "GarlicSaves", detail: state.detail, stacked: typeSize.isAccessibilitySize) {
-            account
+        if model.signedIn { servicePlan(state) } else {
+            StateRow(dot: state.dot, name: "GarlicSaves", detail: state.detail, stacked: typeSize.isAccessibilitySize) {
+                PillButton(title: "Sign In", look: look, style: .plain) { close(); signIn() }
+            }
         }
     }
 

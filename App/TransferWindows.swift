@@ -261,7 +261,7 @@ struct ConsoleGameTile:View {
     let toggle:()->Void
     private var fits:Bool {PS5Record.fits(entry.size)}
     private var detail:String {
-        guard fits else{return "Too big to upload"}
+        guard fits else{return "Too large to upload"}
         return ([model.size(entry.size)]+(user.map{[$0]} ?? [])).joined(separator:", ")
     }
     var body:some View {

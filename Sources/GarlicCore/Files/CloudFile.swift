@@ -44,7 +44,7 @@ public enum CloudFile {
         var names = Set<String>(), left = largest
         guard GameID.isPS5(head.title), (1...2048).contains(head.files.count) else { throw GarlicError.told("This is not a backup of a PS5 game.") }
         for file in head.files {
-            guard PS5Image.isSlot(file.name), names.insert(file.name.lowercased()).inserted, file.size > 0, file.size <= left else { throw GarlicError.told("This backup has saves the app does not know.") }
+            guard PS5Image.isSlot(file.name), names.insert(file.name.lowercased()).inserted, file.size > 0, file.size <= left else { throw GarlicError.told("This backup contains saves of an unknown type.") }
             left -= file.size
         }
     }
@@ -53,10 +53,10 @@ public enum CloudFile {
 
     /// What the start will say. Nothing is read but the sizes.
     public static func head(_ files: [(name: String, file: URL)], game: String, account: String) throws -> Head {
-        guard AccountID.belongsToSomebody(account) else { throw GarlicError.told("Nobody knows which account these saves are for.") }
+        guard AccountID.belongsToSomebody(account) else { throw GarlicError.told("The account of these saves is unknown.") }
         let head = Head(title: game, owner: owner(account), files: try files.map { Slot(name: $0.name, size: Int64(try Disk.size(of: $0.file))) })
         try check(head)
-        guard try size(head) <= largest else { throw GarlicError.told("This game is larger than 25 GB. A cloud backup cannot be that big.") }
+        guard try size(head) <= largest else { throw GarlicError.told("This game is larger than 25 GB. A cloud backup cannot be that large.") }
         return head
     }
     /// How long the whole file is.
@@ -76,7 +76,7 @@ public enum CloudFile {
     /// Writes the file in parts, because that is how it is sent. Each part goes as soon as it arrived.
     /// - Returns: how long all of it is.
     public static func write(_ head: Head, _ files: [URL], into folder: URL, part length: Int = part) throws -> Int64 {
-        guard files.count == head.files.count else { throw GarlicError.told("This backup has saves the app does not know.") }
+        guard files.count == head.files.count else { throw GarlicError.told("This backup contains saves of an unknown type.") }
         try Disk.makeFolder(folder)
         let parts = Parts(folder, length)
         defer { parts.close() }
@@ -155,7 +155,7 @@ public enum CloudFile {
                         Disk.counter?(bytes.count)
                     }
                 }
-                guard PS5Image.isImage(place) else { throw GarlicError.told("This backup has saves the app does not know.") }
+                guard PS5Image.isImage(place) else { throw GarlicError.told("This backup contains saves of an unknown type.") }
                 return Save(name: slot.name, file: place, size: UInt64(slot.size), sha256: Data(own.finalize()).hexText)
             }
             guard try reader.read(upToCount: 33) == Data(hash.finalize()) else { throw GarlicError.told("The download is damaged. Import it again.") }

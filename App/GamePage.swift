@@ -520,7 +520,7 @@ private struct FilesPanel:View {
             } else {
                 let original=entry.step == .decrypt ? entry.original : nil
                 Text("This save is encrypted").font(.headline)
-                Text(original==nil ? "The app cannot look inside. An upload signs it for your account when it has to." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
+                Text(original==nil ? "The app cannot read it. An upload signs it for your account if needed." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:340)
                 if let original {
                     PillButton(title:"Decrypt",look:look,style:.strong,height:ButtonHeight.normal) {model.decrypt([original.id])}.disabled(original.blocked != nil || !model.canDecrypt).padding(.top,8)

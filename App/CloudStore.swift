@@ -56,6 +56,11 @@ struct CloudJob: Codable, Equatable {
     @Published private(set) var allowed = false { didSet { if allowed != oldValue { model?.objectWillChange.send() } } }
     /// Nil until somebody looked.
     @Published private(set) var backups: [CloudBackup]?
+    /// How full the cloud was when GarlicSaves was last asked.
+    @Published private(set) var space: CloudSpace?
+    /// GarlicSaves said whether this account may keep backups.
+    @Published private(set) var known = false
+    private var lookedAt: Date?
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     @Published private(set) var job: CloudJob?
@@ -79,7 +84,7 @@ struct CloudJob: Codable, Equatable {
     private var closing = false
 
     private static let most = 3
-    private static let allowedKey = "cloudAllowedFor", askedKey = "cloudAsked"
+    private static let allowedKey = "cloudAllowedFor", askedKey = "cloudAsked", spaceKey = "cloudSpace"
     private var ticketFile: URL? { model?.home.appendingPathComponent("cloud.json") }
     private var madeFile: URL? { model?.home.appendingPathComponent("cloud-made.json") }
     private static func folder(_ job: UUID, _ home: URL) -> URL { home.appendingPathComponent("Cloud", isDirectory: true).appendingPathComponent(job.uuidString, isDirectory: true) }
@@ -95,6 +100,8 @@ struct CloudJob: Codable, Equatable {
     func open(_ model: Model) {
         self.model = model
         allowed = model.signIn.map { UserDefaults.standard.string(forKey: Self.allowedKey) == $0.installation } ?? false
+        known = model.signIn.map { [$0.installation, "not " + $0.installation].contains(UserDefaults.standard.string(forKey: Self.allowedKey) ?? "") } ?? false
+        space = allowed ? UserDefaults.standard.data(forKey: Self.spaceKey).flatMap { try? JSONDecoder().decode(CloudSpace.self, from: $0) } : nil
         made = madeFile.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Made].self, from: $0) } ?? []
         mover.landing = { [weak self] job in self?.landing(job) }
         mover.sent = { [weak self] job, part, bytes in self?.sent(job, part, bytes) }
@@ -125,23 +132,40 @@ struct CloudJob: Codable, Equatable {
 
     // MARK: Who may
 
-    /// Asks once a day whether this account may keep backups.
-    func checkAccess() async {
+    /// Asks once a day whether this account may keep backups, and right away when its plan changed.
+    func checkAccess(again: Bool = false) async {
         guard let model, let signIn = model.signIn, !model.signInRefused else { if allowed { allowed = false }; return }
         let known = UserDefaults.standard.string(forKey: Self.allowedKey), asked = UserDefaults.standard.object(forKey: Self.askedKey) as? Date
         allowed = known == signIn.installation
-        if allowed || known == "not " + signIn.installation, let asked, abs(asked.timeIntervalSinceNow) < 86_400 { return }
-        do { keep(try await model.garlic.cloudBackups()) } catch {}
+        if !again, allowed || known == "not " + signIn.installation, let asked, abs(asked.timeIntervalSinceNow) < 86_400 { return }
+        await look(for: signIn)
     }
-    private func keep(_ list: [CloudBackup]?) {
+    /// How full the cloud is, for the pages that show it.
+    func checkSpace(age: TimeInterval) async {
+        guard let model, let signIn = model.signIn, !model.signInRefused, allowed || !known, listing == nil else { return }
+        if let lookedAt, abs(lookedAt.timeIntervalSinceNow) < age { return }
+        await look(for: signIn)
+    }
+    private func look(for signIn: SignIn) async {
+        guard let model else { return }
+        do {
+            let shelf = try await model.garlic.cloudShelf()
+            if model.signIn == signIn { keep(shelf) }
+        } catch {}
+    }
+    private func keep(_ shelf: CloudShelf?) {
         guard let signIn = model?.signIn else { return }
-        UserDefaults.standard.set((list == nil ? "not " : "") + signIn.installation, forKey: Self.allowedKey)
+        UserDefaults.standard.set((shelf == nil ? "not " : "") + signIn.installation, forKey: Self.allowedKey)
         UserDefaults.standard.set(Date(), forKey: Self.askedKey)
-        allowed = list != nil
-        backups = list
+        lookedAt = Date()
+        known = true
+        allowed = shelf != nil
+        backups = shelf?.backups
+        space = shelf.map { CloudSpace(count: $0.count, used: $0.used) }
+        UserDefaults.standard.set(space.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.spaceKey)
     }
-    /// Another account signed in.
-    func changedAccount() { allowed = false; backups = nil; problem = nil }
+    /// Another account signed in, or nobody any more.
+    func changedAccount() { allowed = false; known = false; backups = nil; space = nil; lookedAt = nil; problem = nil }
 
     // MARK: The list
 
@@ -151,9 +175,9 @@ struct CloudJob: Codable, Equatable {
         problem = nil
         listing = Task {
             do {
-                let list = try await model.garlic.cloudBackups()
-                keep(list)
-                if list == nil { problem = "GarlicSaves does not keep backups for this account." }
+                let shelf = try await model.garlic.cloudShelf()
+                keep(shelf)
+                if shelf == nil { problem = "GarlicSaves does not keep backups for this account." }
             } catch { problem = error.localizedDescription }
             loading = false
             listing = nil
@@ -166,6 +190,8 @@ struct CloudJob: Codable, Equatable {
             do {
                 try await model.garlic.deleteCloud(backup.id)
                 backups?.removeAll { $0.id == backup.id }
+                lookedAt = nil
+                space = space.map { CloudSpace(count: max(0, $0.count - 1), used: max(0, $0.used - backup.bytes)) }
                 made.removeAll { $0.backup == backup.id }
                 keepMade()
                 model.log("Cloud", "Deleted a backup", GameTitles.name(backup.game) + ", " + model.size(backup.bytes))
@@ -310,7 +336,7 @@ struct CloudJob: Codable, Equatable {
         guard let model, let (entries, version) = version(game, id) else { return }
         var accounts: [String: Set<UUID>] = [:]
         for save in model.sendSet(entries, version, back: []).toEncrypt {
-            guard let account = model.originalAccount(of: [save]) else { throw GarlicError.told("Nobody knows whose saves these are. Encrypt them first, then back them up.") }
+            guard let account = model.originalAccount(of: [save]) else { throw GarlicError.told("The account of these saves is unknown. Encrypt them first, then back them up.") }
             accounts[account, default: []].insert(save)
         }
         guard !accounts.isEmpty else { return }
@@ -379,7 +405,7 @@ struct CloudJob: Codable, Equatable {
             do {
                 do { try await model.garlic.finishCloud(id) } catch {
                     // The answer may have been lost on the way.
-                    guard try await model.garlic.cloudBackups()?.contains(where: { $0.id == id }) == true else { throw error }
+                    guard try await model.garlic.cloudShelf()?.backups.contains(where: { $0.id == id }) == true else { throw error }
                 }
                 guard let over = job, over.backup == id else { return }
                 made = (made + [Made(id: over.id, game: over.game, date: Date(), bytes: over.total, version: over.version ?? "", edits: over.edits, backup: id)]).suffix(40)
@@ -507,7 +533,7 @@ extension Model {
             files = originals.map { ($0.name, url(of: $0)) }
             accounts = Set(originals.compactMap { file in (file.account ?? consoleUsers.first { $0.id == file.user }?.account)?.lowercased() })
         }
-        guard accounts.count == 1, let account = accounts.first, AccountID.belongsToSomebody(account) else { throw GarlicError.told("Nobody knows which PSN account these saves belong to.") }
+        guard accounts.count == 1, let account = accounts.first, AccountID.belongsToSomebody(account) else { throw GarlicError.told("The PSN account of these saves is unknown.") }
         return (files, account)
     }
 

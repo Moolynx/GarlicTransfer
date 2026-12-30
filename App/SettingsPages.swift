@@ -4,7 +4,7 @@ import GarlicCore
 
 /// Every page of the settings.
 enum SettingsPage: Hashable {
-    case garlicSaves, accounts, console, appearance, themes, customTheme, textSize, appIcon
+    case garlicSaves, accounts, console, appearance, customTheme
     case storage, background, about, credits, legal, findAccountID, setup
     case document(LegalDocument)
 
@@ -13,7 +13,7 @@ enum SettingsPage: Hashable {
         switch self {
         case .findAccountID: return .accounts
         case .setup: return .console
-        case .themes, .customTheme, .textSize, .appIcon: return .appearance
+        case .customTheme: return .appearance
         case .credits, .legal, .document: return .about
         case .garlicSaves, .accounts, .console, .appearance, .storage, .background, .about: return self
         }
@@ -45,7 +45,7 @@ enum SettingsPage: Hashable {
             SettingsBlock(id: "ps5", title: "PS5", lines: [
                 SettingsLine(page: .console, title: "My PS5", symbol: "gamecontroller", value: console)
             ]),
-            SettingsBlock(id: "look", title: "Look", lines: [
+            SettingsBlock(id: "look", title: "Display", lines: [
                 SettingsLine(page: .appearance, title: "Appearance", symbol: "paintbrush")
             ]),
             SettingsBlock(id: "saves", title: "Saves", lines: [
@@ -78,10 +78,7 @@ enum SettingsPage: Hashable {
     @ViewBuilder private func morePages(_ page: SettingsPage) -> some View {
         switch page {
         case .appearance: AppearancePage(model: model, look: look)
-        case .themes: ThemesPage(model: model, look: look)
         case .customTheme: CustomThemePage(model: model, look: look)
-        case .textSize: TextSizePage(look: look)
-        case .appIcon: AppIconPage(look: look)
         case .credits: CreditsPage(look: look)
         case .legal: LegalPage(look: look)
         case .document(let document): LegalDocumentView(document: document, look: look) { path.append(.document($0)) }
@@ -179,20 +176,20 @@ private struct OutsideMark: View {
 @MainActor private struct GarlicSavesPage: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.ask) private var ask
     @ObservedObject var model: Model
     let look: PadLook
     @StateObject private var approval = ApprovalPage()
     /// The code was asked for in Privacy Mode. Without it nobody can tell whether the page is right.
     @State private var showsCode = false
-    private static let dashboard = URL(string: "https://garlicsaves.com/dashboard")!
+    @State private var height: CGFloat = 600
 
     private var state: LocalizedStringKey {
         switch model.accountState {
-        case .signedOut: return "You are not signed in."
-        case .checking: return "Checking your account…"
         case .confirmed: return "Signed in"
-        case .refused: return "You were signed out. Your saves are kept. Sign in again to continue."
+        case .checking: return "Checking your account…"
         case .silent: return "GarlicSaves did not answer, so your account could not be checked."
+        case .signedOut, .refused: return ""
         }
     }
     private var name: String {
@@ -200,95 +197,94 @@ private struct OutsideMark: View {
         let name = model.garlicAccount?.name ?? signIn.name ?? ""
         return privacyMode && !name.isEmpty ? "Hidden" : name
     }
-    private func day(_ date: Date) -> String { date.formatted(date: .abbreviated, time: .omitted) }
-    private var priority: String {
-        let account = model.garlicAccount, end = account?.supporterUntil
-        guard model.hasPriority else {
-            if let end, end < Date() { return "Ended " + day(end) }
-            return "None"
-        }
-        if account?.renews == true, let next = account?.nextRenewal { return "Renews " + day(next) }
-        if let end { return "Until " + day(end) }
-        return "Active"
-    }
 
-    private func value(_ text: String) -> some View {
-        Text(verbatim: text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-    }
+    // MARK: Signed in
+
     private var account: some View {
-        SettingCard(look: look) {
-            SettingRow(title: "Account", detail: state, look: look, first: true) { value(name) }
-            if model.signIn != nil {
-                SettingRow(title: "Priority", detail: "Saves with Priority go before the free ones", look: look) { value(priority) }
+        SettingsColumn(title: "GarlicSaves", look: look) {
+            SettingCard(look: look) {
+                Link(destination: GarlicPages.dashboard) {
+                    SettingRow(title: "Account", detail: state, look: look, first: true) {
+                        HStack(spacing: 9) {
+                            Text(verbatim: name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            OutsideMark()
+                        }
+                    }
+                }.hoverEffect(.highlight).accessibilityHint(Text("Opens your page on the GarlicSaves website"))
             }
-        }
+            if let account = model.garlicAccount { PriorityCard(account: account, cloud: model.cloud, look: look) }
+            SettingCard(look: look) {
+                SettingPart(look: look, first: true) {
+                    PillButton(title: "Sign Out", look: look) { ask(model.signOutQuestion) }.disabled(!model.canSignOut)
+                    Text(model.canSignOut ? "To use another account, sign out first. Your saves stay on this \(Here.device)." : "You can sign out when the current work is done.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }.buttonStyle(.plain)
     }
 
     // MARK: Signing in
 
-    @ViewBuilder private var waiting: some View {
-        if let code = model.signInCode {
-            Text("Open the page and approve this \(Here.device). It should show the same code. The page closes by itself when you are done.").font(.callout)
-            if privacyMode && !showsCode {
-                PillButton(title: "Show the Code", look: look) { showsCode = true }
-            } else {
-                Text(verbatim: code.code).font(.system(.title2, design: .monospaced).weight(.semibold)).textSelection(.enabled)
-            }
-        }
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text(model.signInCode == nil ? "Asking GarlicSaves…" : "Waiting for you to approve it").font(.footnote).foregroundStyle(.secondary)
-        }
-        ButtonRow {
+    private var waiting: some View {
+        VStack(spacing: 16) {
             if let code = model.signInCode {
-                PillButton(title: "Open the Approval Page", look: look, style: .filled) { approval.open(code.page) }
+                Text("Open the page and approve this \(Here.device). It should show the same code. The page closes automatically when you are done.").font(.callout).foregroundStyle(.secondary)
+                if privacyMode && !showsCode {
+                    PillButton(title: "Show the Code", look: look) { showsCode = true }
+                } else {
+                    Text(verbatim: code.code).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                }
             }
-            PillButton(title: "Cancel", look: look) { model.cancelSignIn() }
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(model.signInCode == nil ? "Asking GarlicSaves…" : "Waiting for your approval").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let code = model.signInCode {
+                PillButton(title: "Open the Approval Page", look: look, style: .filled, height: ButtonHeight.main) { approval.open(code.page) }
+            }
+            PillButton(title: "Cancel", look: look, style: .plain) { model.cancelSignIn() }
         }
     }
     @ViewBuilder private var start: some View {
-        let signedIn = model.signedIn
-        if !signedIn {
-            Text("GarlicSaves decrypts, encrypts and re-signs your saves. You sign in once and this \(Here.device) stays signed in.").font(.callout)
+        let refused = model.accountState == .refused
+        Text(refused ? "GarlicSaves signed you out. Your saves are kept." : "Sign in to GarlicSaves to decrypt and encrypt your saves.").font(.subheadline).foregroundStyle(.secondary)
+        PillButton(title: "Sign In", look: look, style: .filled, height: ButtonHeight.main) { model.startSignIn() }.disabled(model.working).padding(.top, 14)
+        if model.working { Text("You can sign in when the current work is done.").font(.footnote).foregroundStyle(.secondary) }
+        if let words = model.signInProblem { Text(verbatim: model.shown(words, privacy: privacyMode)).font(.footnote).foregroundStyle(Tone.orange) }
+    }
+    /// Without an account there is only one thing to do here.
+    private var empty: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: "cloud").font(.system(size: 44, weight: .light)).foregroundStyle(.secondary).padding(.bottom, 6).accessibilityHidden(true)
+                Text(model.signingIn ? "Sign In to GarlicSaves" : "Not Signed In").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                if model.signingIn { waiting } else { start }
+            }
+            .multilineTextAlignment(.center).frame(maxWidth: 420).padding(.horizontal, 24).padding(.bottom, 60)
+            .frame(maxWidth: .infinity, minHeight: height)
         }
-        PillButton(title: signedIn ? "Sign In Again" : "Sign In to GarlicSaves", look: look, style: signedIn ? .soft : .filled) { model.startSignIn() }
-            .disabled(model.working)
-        if model.working { Text("You can sign in when the work is done.").font(.footnote).foregroundStyle(.secondary) }
-        if let words = model.signInProblem {
-            Text(verbatim: model.shown(words, privacy: privacyMode)).font(.footnote).foregroundStyle(Tone.orange)
-        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { space in space.size.height } action: { value in height = value }
+        .background(look.ground.ignoresSafeArea()).navigationTitle("GarlicSaves").navigationBarTitleDisplayMode(.inline)
     }
 
     var body: some View {
-        SettingsColumn(title: "GarlicSaves", look: look) {
-            account
-            SettingCard(look: look) {
-                SettingPart(look: look, first: true) {
-                    if model.signingIn { waiting } else { start }
+        Group { if model.signedIn { account } else { empty } }
+            // Approved, refused or cancelled: nobody needs the page any more.
+            .onChange(of: model.signInCode) { _, code in
+                guard code == nil else { return }
+                approval.close()
+                showsCode = false
+            }
+            .onDisappear { approval.close() }
+            .task(id: "\(scenePhase) \(model.signedIn)") {
+                guard scenePhase == .active, model.signedIn else { return }
+                await model.checkAccount(force: true)
+                await model.cloud.checkSpace(age: 60)
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                    await model.checkAccount()
                 }
             }
-            SettingCard(look: look) {
-                Link(destination: Self.dashboard) {
-                    SettingRow(title: "Your Page at GarlicSaves", detail: "Your jobs, Priority and signed-in devices", look: look, first: true) { OutsideMark() }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        // Approved, refused or cancelled: nobody needs the page any more.
-        .onChange(of: model.signInCode) { _, code in
-            guard code == nil else { return }
-            approval.close()
-            showsCode = false
-        }
-        .onDisappear { approval.close() }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            await model.checkAccount(force: true)
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
-                await model.checkAccount()
-            }
-        }
     }
 }
 
@@ -386,7 +382,7 @@ private struct ConsoleUsers: View {
     var body: some View {
         Text("On Your PS5").font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 4).padding(.bottom, -12).accessibilityAddTraits(.isHeader)
         SettingCard(look: look) { ForEach(Array(model.consoleUsers.enumerated()), id: \.element.id) { index, user in row(index + 1, user) } }
-        SettingNote("The users of your PS5 when it was last connected. Add yours, so the app knows who your saves belong to.")
+        SettingNote("The users of your PS5 when it was last connected. Add yours, so your saves are assigned to the right account.")
         if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(Tone.orange).padding(.horizontal, 4) }
     }
 }
@@ -501,7 +497,10 @@ private struct ConsoleUsers: View {
     private func trouble(_ problem: PlainProblem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             WindowNote(text: Text(verbatim: problem.title + "\n" + model.shown(problem.advice, privacy: privacyMode)), look: look)
-            PillButton(title: "Dismiss", look: look, style: .plain) { model.transferProblem = nil }.padding(.horizontal, 4)
+            HStack(spacing: 20) {
+                if problem.priorityHelps { GetPriority(look: look) }
+                PillButton(title: "Dismiss", look: look, style: .plain) { model.transferProblem = nil }
+            }.padding(.horizontal, 4)
         }
     }
 
@@ -549,7 +548,7 @@ private struct ConsoleUsers: View {
     }
     private var transfers: some View {
         SettingCard(look: look) {
-            WideRow(title: "Transfer Type", detail: "Usually 3. Try another one only if your PS5 says it is another model than expected.",
+            WideRow(title: "Transfer Type", detail: "Usually 3. Change it only if your PS5 reports a different model.",
                     look: look, first: true, width: 170) {
                 Picker("Transfer Type", selection: $model.transferHardware) {
                     Text(verbatim: "1").tag(UInt32(1))
@@ -566,7 +565,7 @@ private struct ConsoleUsers: View {
             consoles
             SettingCard(look: look) {
                 NavigationLink(value: SettingsPage.setup) {
-                    SettingRow(title: "Check My Setup", detail: "Looks at your network, your PS5 and GarlicSaves, and says what to do", look: look, first: true) { SettingValue(value: "") }
+                    SettingRow(title: "Check My Setup", detail: "Checks your network, your PS5 and GarlicSaves, and shows what to do", look: look, first: true) { SettingValue(value: "") }
                 }
             }
             searches
@@ -580,78 +579,83 @@ private struct ConsoleUsers: View {
 
 @MainActor private struct AppearancePage: View {
     @ObservedObject private var icons = AppIconStore.shared
+    @ObservedObject private var pictures = GameCovers.shared
     @AppStorage("downloadGameCovers") private var covers = true
     @AppStorage("ipadTextScale") private var textScale = 0.0
     @ObservedObject var model: Model
     let look: PadLook
 
-    private func link(_ title: LocalizedStringKey, _ value: String, to page: SettingsPage, first: Bool = false) -> some View {
-        NavigationLink(value: page) { SettingRow(title: title, look: look, first: first) { SettingValue(value: value) } }
+    /// As many next to each other as fit.
+    private func choices<Content: View>(_ side: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: side, maximum: side), spacing: 2)], alignment: .leading, spacing: 2, content: content)
+    }
+
+    // MARK: Themes
+
+    private func ring(_ on: Bool) -> some View { Circle().strokeBorder(on ? Color.primary : Color.clear, lineWidth: 2) }
+    private func theme(_ theme: Theme) -> some View {
+        let on = !model.looks.isOwn && model.looks.theme == theme
+        return Button { model.looks.use(theme) } label: {
+            ZStack {
+                Circle().fill(theme.button)
+                // The only one with light pages.
+                if theme == .white { Circle().fill(theme.ground(.light)).padding(6) }
+            }.frame(width: 32, height: 32).padding(5).overlay { ring(on) }.frame(width: 46, height: 46).contentShape(Rectangle())
+        }.hoverEffect(.highlight).accessibilityLabel(Text("\(theme.name) theme")).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private var custom: some View {
+        let on = model.looks.isOwn
+        return NavigationLink(value: SettingsPage.customTheme) {
+            Image(systemName: on ? "pencil" : "plus").font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? look.onButton : Color.primary)
+                .frame(width: 32, height: 32).background(Circle().fill(on ? look.button : look.soft)).padding(5).overlay { ring(on) }.frame(width: 46, height: 46).contentShape(Rectangle())
+        }.hoverEffect(.highlight).accessibilityLabel(Text("Custom Theme")).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: The page
+
+    private func icon(_ icon: AppIcon) -> some View {
+        let on = icon == icons.icon
+        return Button { icons.choose(icon) } label: {
+            Image(icon.preview).resizable().interpolation(.high).scaledToFit().frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: Corner.small, style: .continuous)).padding(5)
+                .overlay { RoundedRectangle(cornerRadius: Corner.row, style: .continuous).strokeBorder(on ? Color.primary : Color.clear, lineWidth: 2) }
+                .frame(width: 58, height: 58).contentShape(Rectangle())
+        }.hoverEffect(.highlight).accessibilityLabel(Text("\(icon.title) icon")).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private var size: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: "A").font(.system(size: 13)).accessibilityHidden(true)
+            Slider(value: $textScale, in: -2...3, step: 1).tint(look.accent).accessibilityLabel(Text("Text Size"))
+            Text(verbatim: "A").font(.system(size: 22)).accessibilityHidden(true)
+        }
     }
 
     var body: some View {
         SettingsColumn(title: "Appearance", look: look) {
             SettingCard(look: look) {
-                WideRow(title: "Light or Dark", look: look, first: true) {
-                    Picker("Light or Dark", selection: $model.looks.mode) {
+                WideRow(title: "Mode", look: look, first: true) {
+                    Picker("Mode", selection: Binding(get: { model.looks.mode }, set: { model.looks.choose($0) })) {
                         ForEach(Looks.Mode.allCases, id: \.self) { mode in Text(verbatim: mode.rawValue).tag(mode) }
                     }.pickerStyle(.segmented).labelsHidden()
                 }
-                link("Themes", model.looks.name, to: .themes)
-                SettingRow(title: "Game Covers", detail: "From PlayStation, kept on this \(Here.device)", look: look) { Toggle("Game Covers", isOn: $covers).labelsHidden() }
-                SettingRow(title: "New Pictures", detail: "Downloads every cover again", look: look) {
-                    RefreshCoversButton(model: model).labelStyle(.titleOnly).font(.subheadline)
+                WideRow(title: "Theme", detail: LocalizedStringKey(model.looks.name), look: look, width: 430) {
+                    choices(46) {
+                        ForEach(Theme.allCases, id: \.self) { theme($0) }
+                        custom
+                    }
                 }
+                WideRow(title: "App Icon", detail: LocalizedStringKey(icons.icon.title), look: look, width: 358) { choices(58) { ForEach(AppIcon.allCases) { icon($0) } } }
+            }
+            if let problem = icons.problem { SettingNote(LocalizedStringKey(problem)) }
+            SettingCard(look: look) {
+                WideRow(title: "Text Size", detail: textScale == 0 ? "System default" : LocalizedStringKey(String(format: "%+d", Int(textScale))), look: look, first: true) { size }
             }
             SettingCard(look: look) {
-                link("Text Size", textScale == 0 ? "System default" : String(format: "%+d", Int(textScale)), to: .textSize, first: true)
-                link("App Icon", icons.icon.title, to: .appIcon)
-            }
-        }.buttonStyle(.plain)
-    }
-}
-
-@MainActor private struct ThemesPage: View {
-    @Environment(\.colorScheme) private var scheme
-    @ObservedObject var model: Model
-    let look: PadLook
-
-    private func frame(_ on: Bool) -> some View {
-        RoundedRectangle(cornerRadius: Corner.row).strokeBorder(on ? Color.primary : Color.primary.opacity(0.18), lineWidth: on ? 2 : 1)
-    }
-    private func tile(_ theme: Theme) -> some View {
-        let on = !model.looks.isOwn && model.looks.theme == theme
-        return Button { model.looks.use(theme) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    RoundedRectangle(cornerRadius: Corner.small).fill(theme.card(scheme)).frame(height: 32)
-                    Spacer(minLength: 0)
-                    Capsule().fill(theme.button).frame(width: 90, height: 16)
-                }.padding(14).frame(height: 104).background(RoundedRectangle(cornerRadius: Corner.row).fill(theme.ground(scheme))).overlay { frame(on) }
-                Text(verbatim: theme.name).font(.subheadline).foregroundStyle(on ? Color.primary : Color.secondary)
-            }.contentShape(Rectangle())
-        }.accessibilityAddTraits(on ? .isSelected : [])
-    }
-    private var custom: some View {
-        let on = model.looks.isOwn
-        return NavigationLink(value: SettingsPage.customTheme) {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: "pencil").font(.system(size: 20)).foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 104)
-                    .background(RoundedRectangle(cornerRadius: Corner.row).fill(look.raised)).overlay { frame(on) }.accessibilityHidden(true)
-                HStack {
-                    Text("Custom Theme").font(.subheadline).foregroundStyle(on ? Color.primary : Color.secondary)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                SettingRow(title: "Game Covers", detail: "From PlayStation, kept on this \(Here.device)", look: look, first: true) { Toggle("Game Covers", isOn: $covers).labelsHidden() }
+                SettingRow(title: "Refresh Covers", detail: "Downloads all covers again", look: look) {
+                    PillButton(title: pictures.refreshing ? "Refreshing…" : "Refresh", look: look, height: ButtonHeight.row) { pictures.refresh(model.librarySaves().map(\.gameID) + model.gamesOnPS5) }
+                        .disabled(!covers || pictures.refreshing)
                 }
-            }.contentShape(Rectangle())
-        }.accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    var body: some View {
-        SettingsColumn(title: "Themes", look: look) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
-                ForEach(Theme.allCases, id: \.self) { theme in tile(theme) }
-                custom
             }
         }.buttonStyle(.plain)
     }
@@ -666,8 +670,8 @@ private struct ConsoleUsers: View {
     private var sample: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Before the Boss").font(.callout.weight(.medium))
-                Text("2 files changed").font(.footnote).foregroundStyle(look.accent)
+                Text("Main Save").font(.callout.weight(.medium))
+                Text("Edited, 2 files").font(.footnote).foregroundStyle(look.accent)
             }
             Spacer(minLength: 12)
             Text("Upload to PS5").font(.subheadline.weight(.semibold)).foregroundStyle(look.onButton).lineLimit(1).minimumScaleFactor(0.7)
@@ -688,9 +692,9 @@ private struct ConsoleUsers: View {
         SettingsColumn(title: "Custom Theme", look: look) {
             sample
             SettingCard(look: look) {
-                row("Accent", "Icons, links and what's selected", first: true, look.accent, .accent)
+                row("Accent", "Icons, links and selected items", first: true, look.accent, .accent)
                 row("Buttons", "The main button on each page", look.button, .button)
-                row("Background", "Behind everything", look.ground, .ground)
+                row("Background", "The page behind the cards", look.ground, .ground)
                 row("Cards", "Panels and rows", look.raised, .card)
             }
             if model.looks.isOwn {
@@ -699,28 +703,6 @@ private struct ConsoleUsers: View {
                 }
             }
         }.buttonStyle(.plain)
-    }
-}
-
-@MainActor private struct TextSizePage: View {
-    @AppStorage("ipadTextScale") private var textScale = 0.0
-    let look: PadLook
-
-    var body: some View {
-        SettingsColumn(title: "Text Size", look: look) {
-            SettingCard(look: look) {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Before the Boss").font(.title3.weight(.semibold))
-                    Text("This is how words look in the app.").font(.callout).foregroundStyle(.secondary)
-                    HStack(spacing: 14) {
-                        Text(verbatim: "A").font(.footnote).accessibilityHidden(true)
-                        Slider(value: $textScale, in: -2...3, step: 1).accessibilityLabel(Text("Text Size"))
-                        Text(verbatim: "A").font(.title2).accessibilityHidden(true)
-                    }
-                    PillButton(title: "Use the System Size", look: look, style: .plain) { textScale = 0 }.disabled(textScale == 0)
-                }.padding(20)
-            }
-        }
     }
 }
 
@@ -738,15 +720,15 @@ private struct ConsoleUsers: View {
         SettingsColumn(title: "Background Work", look: look) {
             SettingCard(look: look) {
                 row("Keep the Screen On", "While the app is working", first: true, $model.switches.keepAwake)
-                row("Go On in the Background", "When you leave the app or lock the \(Here.device)", $model.switches.inBackground).disabled(model.working)
-                row("Tell Me When It's Done", "With a notification, when you are in another app", $model.switches.notify)
+                row("Continue in the Background", "When you leave the app or lock the \(Here.device)", $model.switches.inBackground).disabled(model.working)
+                row("Notify When Done", "When you are in another app", $model.switches.notify)
             }
-            SettingNote("\(Here.system) decides how long an app may go on in the background. Keep this app open while saves go to or from your PS5.")
+            SettingNote("\(Here.system) decides how long an app may continue in the background. Keep this app open while saves are transferred to or from your PS5.")
             SettingCard(look: look) {
                 row("Start Right Away", "Begin as soon as you choose what to decrypt or encrypt", first: true, $model.switches.startAtOnce)
-                row("Carry On After an Interruption", "Finish what was left when you open the app again", $model.switches.carryOn)
+                row("Resume After an Interruption", "Finish what was left when you open the app again", $model.switches.carryOn)
             }
-            SettingNote("Transfers with your PS5 never start again by themselves.")
+            SettingNote("Transfers with your PS5 are never restarted automatically.")
         }
     }
 }
@@ -776,7 +758,7 @@ private struct ConsoleUsers: View {
                 NavigationLink(value: SettingsPage.credits) { SettingRow(title: "Credits", look: look, first: true) { SettingValue(value: "") } }
                 NavigationLink(value: SettingsPage.legal) { SettingRow(title: "Licences and Privacy", look: look) { SettingValue(value: "") } }
                 Link(destination: ProjectLinks.home) {
-                    SettingRow(title: "Source Code and Contact", detail: "On GitHub, where everyone can read along", look: look) { OutsideMark() }
+                    SettingRow(title: "Source Code and Contact", detail: "Open source on GitHub", look: look) { OutsideMark() }
                 }
             }
             SettingNote("This is an unofficial app. Sony has not made or approved it.")

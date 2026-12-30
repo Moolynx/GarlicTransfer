@@ -108,7 +108,7 @@ enum GameSort:String,CaseIterable {
         case .saved:return turned ? "Oldest first" : "Newest first"
         case .attention:return turned ? "Edited or ready to upload last" : "Edited or ready to upload first"
         case .name:return turned ? "Z to A" : "A to Z"
-        case .size:return turned ? "Smallest first" : "Biggest first"
+        case .size:return turned ? "Smallest first" : "Largest first"
         case .added:return turned ? "First download first" : "Latest download first"
         }
     }

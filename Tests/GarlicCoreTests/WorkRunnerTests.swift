@@ -297,7 +297,7 @@ final class WorkRunnerTests: FolderCase {
         XCTAssertEqual(host.line[other]?.state, .waiting)
         jobs.refuse = [0: .json(#"{"error":"Daily limit of 50 jobs reached"}"#, 429)]
         let limit = await fails(host, .decrypt, jobs)
-        XCTAssertEqual(PlainProblem.explain(limit).title, "Your free saves for today are used up")
+        XCTAssertEqual(PlainProblem.explain(limit).title, "You have reached a limit at GarlicSaves")
         XCTAssertEqual(host.line[other]?.state, .waiting)
     }
 

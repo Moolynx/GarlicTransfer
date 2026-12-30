@@ -8,25 +8,25 @@ final class TransferStoryTests: XCTestCase {
     }
     private let connecting: [(Double, String)] = [
         (0, "[GarlicSaves] Checking the queue of GarlicSaves"), (1, "[GarlicSaves] GarlicSaves has 4 jobs waiting"), (1, "Connecting to your PS5"), (2, "[PS5] Asking for session keys"),
-        (3, "[PS5] GarlicSaves works on the session keys"), (8, "Waiting for your PS5 to agree")]
+        (3, "[PS5] GarlicSaves works on the session keys"), (8, "Waiting for your PS5 to accept")]
 
     func testConnecting() {
         let events = story(connecting).events
-        XCTAssertEqual(events.map(\.title), ["Checked GarlicSaves", "Secure connection ready", "Waiting for your PS5 to agree"])
+        XCTAssertEqual(events.map(\.title), ["Checked GarlicSaves", "Secure connection ready", "Waiting for your PS5 to accept"])
         XCTAssertEqual(events.map(\.fact), ["4 jobs waiting", "GarlicSaves made the session keys", ""])
         XCTAssertEqual(events.map(\.state), [.done, .done, .now])
         XCTAssertEqual(events.map { $0.seconds(Date(timeIntervalSince1970: 1_000_032)) }, [1, 7, 24])
     }
     func testImporting() {
-        let events = story(connecting + [(9, "Press the power button on your PS5 until it beeps, then let go"), (47, "Your PS5 agreed. Opening its saves"), (48, "[PS5] Asking for session keys"),
+        let events = story(connecting + [(9, "Hold the power button on your PS5 until it beeps, then release it"), (47, "Your PS5 accepted. Opening its saves"), (48, "[PS5] Asking for session keys"),
             (55, "Reading the list of saves"), (70, "[PS5] List of saves: 18432 bytes."), (70, "[PS5] Your PS5 has saves of 14 games."), (71, "[PS5] Folders called like another version: A is of B."),
             (90, "[PS5] Importing PPSA01234, 760.2 MB.")]).events
-        XCTAssertEqual(events.map(\.title), ["Checked GarlicSaves", "Secure connection ready", "Your PS5 agreed", "Opened the saves on your PS5", "List of saves received", "Importing Some Game"])
+        XCTAssertEqual(events.map(\.title), ["Checked GarlicSaves", "Secure connection ready", "Your PS5 accepted", "Opened the saves on your PS5", "List of saves received", "Importing Some Game"])
         XCTAssertEqual(events.suffix(2).map(\.fact), ["14 games", "760.2 MB"])
         XCTAssertEqual(events[2].seconds(), 39)
         XCTAssertEqual(Set(events.map(\.id)).count, events.count)
         // Afterwards nothing runs any more.
-        XCTAssertEqual(story(connecting, running: false).events.last?.title, "Your PS5 agreed")
+        XCTAssertEqual(story(connecting, running: false).events.last?.title, "Your PS5 accepted")
     }
     /// The queue is asked while the app already does something else.
     func testUploading() {
@@ -43,7 +43,7 @@ final class TransferStoryTests: XCTestCase {
     }
     func testTrouble() {
         let stopped = story(connecting + [(20, "[App] Stopped.")], running: false).events
-        XCTAssertEqual(stopped.last?.title, "Waiting for your PS5 to agree")
+        XCTAssertEqual(stopped.last?.title, "Waiting for your PS5 to accept")
         XCTAssertEqual(stopped.last?.fact, "Stopped by you")
         XCTAssertEqual(stopped.last?.state, .trouble)
         let broken = story(connecting + [(20, "[App] The PS5 did not answer.")], running: false, problem: 6).events

@@ -120,7 +120,7 @@ final class GarlicSavesTests: FolderCase {
 
     func testRefusedAndOldCodes() async throws {
         let code = SignInCode(code: "A", page: GarlicSaves.home, device: "d", every: 0.01, ends: Date().addingTimeInterval(5))
-        for (status, part) in [(403, "did not let"), (404, "no longer valid"), (410, "no longer valid")] {
+        for (status, part) in [(403, "declined the sign-in"), (404, "no longer valid"), (410, "no longer valid")] {
             let garlic = FakeGarlic.client(nil) { _, _, _ in .json("{}", status) }
             do { _ = try await garlic.signIn(with: code); XCTFail("refused") } catch { XCTAssertTrue(error.localizedDescription.contains(part)) }
         }
@@ -134,7 +134,7 @@ final class GarlicSavesTests: FolderCase {
 
     func testTooManyCodesAreNotAskedForAgain() async {
         let rests = Rests(), garlic = FakeGarlic.client(nil, rests: rests) { _, _, _ in .json("{}", 429, ["Retry-After": "1800"]) }
-        for _ in 0..<3 { do { _ = try await garlic.signInCode(); XCTFail("no more") } catch { XCTAssertTrue(error.localizedDescription.contains("too many codes")) } }
+        for _ in 0..<3 { do { _ = try await garlic.signInCode(); XCTFail("no more") } catch { XCTAssertTrue(error.localizedDescription.contains("Too many codes")) } }
         XCTAssertEqual(FakeGarlic.requests.count, 1)
         let left = await rests.left(.codes)
         XCTAssertEqual(left ?? 0, 1800, accuracy: 5)
@@ -144,7 +144,7 @@ final class GarlicSavesTests: FolderCase {
         let garlic = FakeGarlic.client { _, _, _ in .json(#"{"username":"me","supporter":true,"supporter_until":"2030-01-01T00:00:00.5Z","auto_renew":true,"extra":1}"#) }
         let account = try await garlic.account()
         XCTAssertEqual(account.name, "me")
-        XCTAssertTrue(account.renews)
+        XCTAssertEqual(account.renews, true)
         XCTAssertTrue(account.hasPriority(at: Date(timeIntervalSince1970: 1_800_000_000)))
         XCTAssertFalse(account.hasPriority(at: Date(timeIntervalSince1970: 1_900_000_000)))
         XCTAssertTrue(GarlicAccount(name: "a", isSupporter: true).hasPriority())
@@ -157,6 +157,38 @@ final class GarlicSavesTests: FolderCase {
             XCTAssertTrue(GarlicSaves.isSignedOut(error))
             XCTAssertFalse(error.localizedDescription.contains("the-key"), "the key must not get into a message")
         }
+    }
+
+    func testPlans() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), day = 86_400.0
+        func account(_ kind: String, _ days: Double, _ more: String = "") async throws -> GarlicAccount {
+            let end = ISO8601DateFormatter().string(from: now.addingTimeInterval(days * day))
+            return try await FakeGarlic.client { _, _, _ in .json("{\"username\":\"me\",\"supporter\":\(days > 0),\"subscription_type\":\"\(kind)\",\"supporter_until\":\"\(end)\"\(more)}") }.account()
+        }
+        let long = try await account("supporter", 27.2)
+        XCTAssertEqual([long.plan, .other], [.supporter, .other])
+        XCTAssertEqual(long.daysLeft(at: now), 28)
+        XCTAssertEqual(long.renews, false, "it is paid once")
+        XCTAssertFalse(long.endsSoon(at: now))
+        let short = try await account("one-time", 7)
+        XCTAssertEqual(short.plan, .thirtyDays)
+        XCTAssertTrue(short.endsSoon(at: now))
+        let monthly = try await account("monthly", 3, #","auto_renew":true"#), silent = try await account("monthly", 3)
+        XCTAssertEqual(monthly.daysLeft(at: now), 3)
+        XCTAssertFalse(monthly.endsSoon(at: now), "it goes on without anybody doing something")
+        XCTAssertNil(silent.renews)
+        XCTAssertTrue(silent.endsSoon(at: now))
+        let over = try await account("supporter", -2)
+        XCTAssertTrue(over.hadPriority(at: now))
+        XCTAssertNil(over.daysLeft(at: now))
+        XCTAssertFalse(GarlicAccount(name: "a", isSupporter: false).hadPriority(at: now))
+        let pack = try await account("50 jobs", 90, #","limits":{"single_use_job_limit":50,"single_use_jobs_used":50,"single_use_jobs_remaining":0}"#)
+        XCTAssertEqual(pack.plan, .jobs)
+        XCTAssertFalse(pack.hasPriority(at: now))
+        XCTAssertTrue(pack.hadPriority(at: now))
+        let old = try await account("monthly", 20, #","limits":{"single_use_job_limit":50,"single_use_jobs_used":50,"single_use_jobs_remaining":0}"#)
+        XCTAssertTrue(old.hasPriority(at: now), "old numbers do not end a plan that runs by the day")
+        XCTAssertEqual(["Supporter 120 days", "annual", "day-pass", "20_jobs", "gold"].map(PriorityPlan.init), [.fourMonths, .year, .day, .jobs, .other])
     }
 
     // MARK: Sending
@@ -316,10 +348,27 @@ final class GarlicSavesTests: FolderCase {
         XCTAssertTrue(news.all.contains("Place 1 of 4 in the queue"))
     }
 
+    func testUsedUpKeysAreNotAskedForAgain() async throws {
+        let words = "Free PPR limit of 15 derivations per 12 hours reached. Try again when earlier derivations expire."
+        let rests = Rests(), garlic = FakeGarlic.client(rests: rests) { _, _, _ in .json("{\"error\":\"\(words)\"}", 429, ["Retry-After": "9000"]) }, key = Data(count: 16)
+        await expect(.answered(429, words)) { _ = try await garlic.sessionKeys(caller: key, listener: key) { _ in } }
+        XCTAssertEqual(FakeGarlic.requests.count, 1)
+        let jobs = await rests.left(.jobs)
+        XCTAssertNil(jobs, "saves have nothing to do with it")
+        let problem = PlainProblem.transfer(GarlicError.answered(429, words))
+        XCTAssertEqual(problem.title, "The free transfer keys are used up")
+        XCTAssertTrue(problem.advice.hasPrefix("Free accounts get 15 of them in 12 hours."))
+        XCTAssertTrue(problem.priorityHelps)
+        for other in ["Free PPR derivations are temporarily disabled.", "The free pairing allowance on this network has been used. Keep your existing account and try again later."] {
+            XCTAssertTrue(PlainProblem.transfer(GarlicError.answered(429, other)).priorityHelps, other)
+        }
+        XCTAssertFalse(PlainProblem.transfer(GarlicError.answered(429, "Priority accounts are limited to 15 jobs per minute.")).priorityHelps)
+    }
+
     func testLostRequestsForKeysMakeTheNextOneWait() async throws {
         let rests = Rests(), garlic = FakeGarlic.client(rests: rests) { _, _, _ in .cut }, key = Data(count: 16)
         do { _ = try await garlic.sessionKeys(caller: key, listener: key) { _ in }; XCTFail("cut") } catch { guard case .unclear? = error as? GarlicError else { return XCTFail("\(error)") } }
-        do { _ = try await garlic.sessionKeys(caller: key, listener: key) { _ in }; XCTFail("waits") } catch { XCTAssertTrue(error.localizedDescription.contains("got lost")) }
+        do { _ = try await garlic.sessionKeys(caller: key, listener: key) { _ in }; XCTFail("waits") } catch { XCTAssertTrue(error.localizedDescription.contains("was not confirmed")) }
         XCTAssertEqual(FakeGarlic.requests.count, 1)
         // Saves may still go.
         let jobs = await rests.left(.jobs)
@@ -380,15 +429,18 @@ final class GarlicQueueTests: XCTestCase {
     }
 
     func testTheFreeQueue() throws {
-        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":249"#), at: now), .open)
-        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":250"#), at: now), .full)
-        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":250,"free_queue_closed":false"#), at: now), .open, "the server knows better")
+        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":499"#), at: now), .open)
+        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":500"#), at: now), .full)
+        XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":500,"free_queue_closed":false"#), at: now), .open, "the server knows better")
         XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":0,"free_queue_closed":true"#), at: now), .closed)
         XCTAssertEqual(GarlicQueue.free(try numbers(#","free_queued":0,"free_queue_closed":true,"free_queue_reopen_in":60"#), at: now), .full)
         XCTAssertNil(GarlicQueue.free(try numbers(), at: now))
-        XCTAssertNil(GarlicQueue.free(try numbers(#","free_queued":250"#), at: now.addingTimeInterval(61)), "old numbers stop nobody")
-        XCTAssertNil(GarlicQueue.obstacle(try numbers(#","free_queued":300"#), priority: true, at: now))
-        XCTAssertEqual(GarlicQueue.obstacle(try numbers(#","free_queued":300"#), priority: false, at: now), GarlicQueue.fullText)
+        XCTAssertNil(GarlicQueue.free(try numbers(#","free_queued":500"#), at: now.addingTimeInterval(61)), "old numbers stop nobody")
+        XCTAssertNil(GarlicQueue.obstacle(try numbers(#","free_queued":500"#), priority: true, at: now))
+        XCTAssertEqual(GarlicQueue.obstacle(try numbers(#","free_queued":500"#), priority: false, at: now), GarlicQueue.fullText)
+        XCTAssertNil(GarlicQueue.keyObstacle(try numbers(#","free_queued":500"#), priority: false, at: now), "keys do not wait behind saves")
+        XCTAssertEqual(GarlicQueue.keyObstacle(try numbers(#","free_queued":0,"free_queue_closed":true"#), priority: false, at: now), GarlicQueue.closedText)
+        XCTAssertNil(GarlicQueue.keyObstacle(try numbers(#","free_queued":0,"free_queue_closed":true"#), priority: true, at: now))
         XCTAssertNil(GarlicQueue.obstacle(nil, priority: false))
     }
 
@@ -400,6 +452,7 @@ final class GarlicQueueTests: XCTestCase {
         XCTAssertEqual(try load(100), .busy)
         XCTAssertEqual(try load(300), .tooMuch)
         XCTAssertEqual(try load(300, priority: true), .fine)
+        XCTAssertEqual(GarlicQueue.load(try GarlicNumbers(Data(#"{"queued":520,"free_queued":500,"workers_online":9,"timestamp":1800000000}"#.utf8)), priority: false, at: now), .busy, "free saves have a queue of their own")
         XCTAssertEqual(try load(0, 0, priority: true), .nobody)
         XCTAssertTrue(GarlicQueue.isCrowded(try numbers(), before: false))
         let calm = try GarlicNumbers(Data(#"{"queued":30,"workers_online":100}"#.utf8))
@@ -414,7 +467,7 @@ final class GarlicQueueTests: XCTestCase {
             XCTAssertFalse(GarlicQueue.isDailyLimit(text), text)
             XCTAssertFalse(GarlicQueue.isClosed(text), text)
         }
-        XCTAssertEqual(PlainProblem.explain(GarlicError.answered(429, "Daily limit of 50 jobs reached")).title, "Your free saves for today are used up")
+        XCTAssertEqual(PlainProblem.explain(GarlicError.answered(429, "Daily limit of 50 jobs reached")).title, "You have reached a limit at GarlicSaves")
         XCTAssertEqual(PlainProblem.explain(GarlicError.told(GarlicQueue.fullText)).title, "The free queue is full")
         XCTAssertEqual(PlainProblem.transfer(GarlicError.told(GarlicQueue.fullText)).title, "The free queue is full")
         XCTAssertEqual(PlainProblem.transfer(GarlicError.tooLate).title, "GarlicSaves was too slow")

@@ -67,7 +67,7 @@ public struct RememberedPriority:Codable,Equatable,Sendable {
     /// Nil when the server said there is no Priority.
     public init?(_ answer:GarlicAccount,account:String,now:Date=Date()) {
         guard answer.hasPriority(at:now) else{return nil}
-        self.account=account;until=answer.supporterUntil;renews=answer.renews
+        self.account=account;until=answer.supporterUntil;renews=answer.renews ?? false
     }
     /// A plan that renews itself does not end because the check could not be made.
     public func active(for account:String,at now:Date=Date())->Bool {

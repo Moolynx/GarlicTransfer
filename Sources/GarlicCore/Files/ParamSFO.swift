@@ -26,7 +26,7 @@ public struct ParamSFO: Sendable {
     public private(set) var bytes: Data
     private let fields: [Field]
 
-    static let damaged = GarlicError.told("This save does not say which game and which account it belongs to.")
+    static let damaged = GarlicError.told("The game and the account of this save are unknown.")
 
     public init(_ data: Data) throws {
         let bytes = Data(data)

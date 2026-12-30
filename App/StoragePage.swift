@@ -177,7 +177,7 @@ struct StoragePage:View {
                 HStack {
                     VStack(alignment:.leading,spacing:4) {
                         Text("Temporary Files").font(.callout.weight(.semibold))
-                        Text("Deleted by itself after each job").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Text("Deleted automatically after each job").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength:12)
                     Text(verbatim:model.tempBytes==0 ? "None" : model.size(model.tempBytes)).font(.subheadline).monospacedDigit()

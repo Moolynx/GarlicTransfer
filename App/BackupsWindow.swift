@@ -169,7 +169,7 @@ struct BackupsWindow: View {
     private func detail(_ question: Question) -> String {
         switch question {
         case .restore(let backup, let version): return whole(version) + "the backup from \(inside(backup.date))."
-        case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other saves stay as they are."
+        case .one(let backup, let save, let version): return "\(name(save, version)) goes back to the backup from \(inside(backup.date)). The other saves stay unchanged."
         case .untouched(let version): return whole(version) + (fromPS5(version) ? "the original\(version.entries.count == 1 ? "" : "s") from PS5." : "how \(came(version, version.entries.count > 1)).")
         case .delete(let backup): return model.moment(backup.date) + "."
         }
@@ -179,14 +179,14 @@ struct BackupsWindow: View {
     private func put(_ asking: Question) {
         /// Your PS5 only changes when you upload, as the window says.
         let restore = { (version: GameVersion, action: @escaping () -> Void) in
-            AppQuestion.Answer(title: "Restore", detail: edited(version) > 0 ? "What you have now gets a backup first." : "") { trouble = nil; action() }
+            AppQuestion.Answer(title: "Restore", detail: edited(version) > 0 ? "Your current saves are backed up first." : "") { trouble = nil; action() }
         }
         let answer: AppQuestion.Answer
         switch asking {
         case .restore(let backup, let version): answer = restore(version) { model.restore(backup, to: version, then: over) }
         case .one(let backup, let save, let version): answer = restore(version) { model.restore(backup, to: version, only: save.id, then: over) }
         case .untouched(let version): answer = restore(version) { model.restoreUntouched(version, then: over) }
-        case .delete(let backup): answer = .init(title: "Delete", detail: "This backup is deleted permanently. Your saves stay as they are.", final: true) { model.delete([backup]) { trouble = $0 } }
+        case .delete(let backup): answer = .init(title: "Delete", detail: "This backup is deleted permanently. Your saves stay unchanged.", final: true) { model.delete([backup]) { trouble = $0 } }
         }
         ask(AppQuestion(title: title(asking), message: detail(asking), answers: [answer]))
     }
@@ -199,7 +199,7 @@ struct BackupsWindow: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: GameTitles.name(game)).font(.body.weight(.medium))
-                        Text(away ? "A copy of the whole game on GarlicSaves. It is still there when this \(Here.device) or the app is gone." : "A backup is always the whole game, with your edits. Your PS5 only changes when you upload.")
+                        Text(away ? "A copy of the whole game on GarlicSaves. It stays available if this \(Here.device) is lost or the app is deleted." : "A backup is always the whole game, with your edits. Your PS5 only changes when you upload.")
                             .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if cloud.allowed { tabs }

@@ -65,7 +65,7 @@ public final class LinkDownload: @unchecked Sendable {
         times.mark("connected")
         try await agree(over: command)
         times.mark("agreed")
-        news(.step("Your PS5 agreed. Opening its saves"))
+        news(.step("Your PS5 accepted. Opening its saves"))
         // The PS5 opens this door when it is ready. A refused try costs nothing.
         data = try await caller.open(port: ports.data, patience: switching, pause: 0.3)
         times.mark("opened")
@@ -79,7 +79,7 @@ public final class LinkDownload: @unchecked Sendable {
 
     private func agree(over command: LinkChannel) async throws {
         let approval = try LinkApproval(user: user, console: console, hardware: hardware)
-        news(.step("Waiting for your PS5 to agree"))
+        news(.step("Waiting for your PS5 to accept"))
         let (number, first) = try await stop.run { () -> (UInt8, UInt32) in
             var wait = LinkWait(310)
             let number = try command.ask(LinkCommand.approve, approval.bytes, &wait)
@@ -87,7 +87,7 @@ public final class LinkDownload: @unchecked Sendable {
         }
         var answer = first
         if answer == LinkResult.pressPower {
-            news(.step("Press the power button on your PS5 until it beeps, then let go"))
+            news(.step("Hold the power button on your PS5 until it beeps, then release it"))
             answer = try await stop.run {
                 var wait = LinkWait(310)
                 return try command.answer(to: LinkCommand.approve, number, limit: 4096, &wait).result
@@ -99,10 +99,10 @@ public final class LinkDownload: @unchecked Sendable {
     /// Why a PS5 says no, as found out by the GarlicTransfer project.
     static func refusal(_ answer: UInt32) -> String {
         switch answer {
-        case 0x06: return "Your PS5 said no. Sign in to PSN on the PS5 with the paired user, then try again."
-        case 0x11: return "Your PS5 does not know the paired user any more. Pair it again."
+        case 0x06: return "Your PS5 refused the connection. Sign in to PSN on the PS5 with the paired user, then try again."
+        case 0x11: return "Your PS5 no longer recognises the paired user. Pair it again."
         case 0x17: return "Your PS5 is another model than expected. Choose the other PS5 model in Settings, then try again."
-        default: return "Your PS5 said no (0x\(String(answer, radix: 16))). Pair it again, or restart it and try once more."
+        default: return "Your PS5 refused (0x\(String(answer, radix: 16))). Pair it again, or restart it and try once more."
         }
     }
 
@@ -163,7 +163,7 @@ public final class LinkDownload: @unchecked Sendable {
     /// - Returns: the files, and the record that closed the list. An upload sends both back.
     public func fetch(entry: UInt32, inside: String, expected: UInt64, to folder: URL, progress: @escaping LinkProgress) async throws -> (files: [LinkFile], end: Data) {
         let data = try open()
-        guard expected <= Self.largestSave else { throw LinkError.declined("The saves of this game are more than 4 GB together. That is more than a PS5 takes back.") }
+        guard expected <= Self.largestSave else { throw LinkError.declined("The saves of this game are more than 4 GB together. That is more than a PS5 accepts.") }
         let counter = LinkCounter(total: expected)
         return try await counter.reporting(to: progress) { [stop] in
             try await stop.run {
@@ -228,7 +228,7 @@ public final class LinkDownload: @unchecked Sendable {
             }
         }
         if let answer, answer != LinkResult.fine {
-            throw LinkError.declined("Your PS5 did not end Data Transfer. Restart it yourself.")
+            throw LinkError.declined("Your PS5 did not end Data Transfer. Restart it.")
         }
     }
 }

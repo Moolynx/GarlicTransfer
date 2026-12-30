@@ -79,9 +79,9 @@ public actor GameBackups {
 
     /// The folder of one save in a backup, and what its edits have to add up to.
     public func copy(of save: UUID, in id: UUID) throws -> (folder: URL, sum: String) {
-        guard let backup = list.first(where: { $0.id == id }), let one = backup.saves.first(where: { $0.id == save }) else { throw GarlicError.told("This backup is gone.") }
+        guard let backup = list.first(where: { $0.id == id }), let one = backup.saves.first(where: { $0.id == save }) else { throw GarlicError.told("This backup no longer exists.") }
         let folder = url(backup).appendingPathComponent(one.folder, isDirectory: true)
-        guard files.fileExists(atPath: folder.path) else { throw GarlicError.told("“\(one.name)” is not in this backup any more. Somebody moved or deleted it in the Files app.") }
+        guard files.fileExists(atPath: folder.path) else { throw GarlicError.told("“\(one.name)” is no longer in this backup. It was moved or deleted in the Files app.") }
         return (folder, one.sum)
     }
 

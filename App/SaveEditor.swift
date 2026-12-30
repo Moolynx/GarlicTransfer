@@ -468,7 +468,7 @@ struct SaveEditorPage:View {
                     HStack {
                         (editor.hits.count==1 ? Text("1 match") : (editor.more ? Text("More than \(editor.hits.count) matches") : Text("\(editor.hits.count) matches"))).font(.footnote).foregroundStyle(.secondary)
                         Spacer(minLength:8)
-                        if editor.mode == .number,editor.hits.count>1 {PillButton(title:"Narrow It Down",look:look,style:.plain,height:ButtonHeight.row) {narrowing=true}}
+                        if editor.mode == .number,editor.hits.count>1 {PillButton(title:"Refine Search",look:look,style:.plain,height:ButtonHeight.row) {narrowing=true}}
                     }.frame(minHeight:44).padding(.top,14)
                     ForEach(editor.hits.prefix(300)) {hit in row(hit)}
                     if editor.hits.count>300 {Text("The first 300 are listed.").font(.caption).foregroundStyle(.secondary).padding(.top,10)}
@@ -569,7 +569,7 @@ private struct NarrowWindow:View {
     }
     var body:some View {
         VStack(spacing:0) {
-            WindowTitle(title:"Narrow It Down",close:close) {EmptyView()}
+            WindowTitle(title:"Refine Search",close:close) {EmptyView()}
             ScrollView {
                 VStack(alignment:.leading,spacing:26) {
                     Text("\(editor.searched) is in \(editor.hits.count) places. This finds the one that counts.").font(.subheadline).foregroundStyle(.secondary)
@@ -598,7 +598,7 @@ private struct NarrowWindow:View {
                         TextField("",text:$number).font(.body).monospacedDigit().keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
                             .padding(.horizontal,16).frame(width:200,height:48).overlay {RoundedRectangle(cornerRadius:Corner.row).strokeBorder(Color.secondary.opacity(0.6),lineWidth:1)}
                     }
-                    if unsaved {WindowNote(text:Text("Save your changes first. The editor goes on with the save you pick."),look:look)}
+                    if unsaved {WindowNote(text:Text("Save your changes first. The editor continues with the save you pick."),look:look)}
                     if let note {WindowNote(text:Text(verbatim:note),look:look)}
                 }.padding(.horizontal,26).padding(.vertical,12)
             }

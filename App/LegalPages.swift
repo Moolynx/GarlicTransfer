@@ -35,6 +35,13 @@ enum ProjectLinks {
     static let files = URL(string: "https://github.com/Moolynx/GarlicTransfer/blob/main/")!
 }
 
+/// The pages of GarlicSaves that the app opens.
+enum GarlicPages {
+    static let dashboard = URL(string: "https://garlicsaves.com/dashboard")!
+    static let plans = URL(string: "https://garlicsaves.com/plans/priority")!
+    static let account = URL(string: "https://garlicsaves.com/account")!
+}
+
 /// One of the texts, readable without a connection.
 struct LegalDocumentView: View {
     let document: LegalDocument

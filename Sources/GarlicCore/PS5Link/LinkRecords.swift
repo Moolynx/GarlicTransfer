@@ -23,6 +23,9 @@ public enum LinkError: LocalizedError, Equatable {
     case unexpected(String)
     /// The PS5, or a check in this app, said no.
     case declined(String)
+    /// The PS5 wants console settings along with the saves. This app has none, and blank
+    /// ones could take the place of the real ones, so nothing is answered.
+    case settingsAsked(begun: Bool)
 
     public var errorDescription: String? {
         switch self {
@@ -33,6 +36,8 @@ public enum LinkError: LocalizedError, Equatable {
         case .timedOut(let detail): return detail
         case .unexpected(let detail): return "Unexpected answer from the PS5: \(detail)"
         case .declined(let detail): return detail
+        case .settingsAsked(let begun):
+            return "Your PS5 asked for console settings as well. Start Data Transfer again and select only Saved Data." + (begun ? " Check the saves on your PS5 first, because some were already sent." : " Nothing was sent.")
         }
     }
 
@@ -130,6 +135,7 @@ enum LinkCommand {
     static let ready: UInt8 = 0xB1
     static let fetch: UInt8 = 0xB2
     static let endSession: UInt8 = 0xB3
+    /// A console setting. Only asked for when the person also selected the settings of the console.
     static let systemValue: UInt8 = 0xB4
     static let userValue: UInt8 = 0xB5
 }

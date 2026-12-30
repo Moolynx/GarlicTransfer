@@ -106,14 +106,14 @@ final class SaveLibraryRulesTests:XCTestCase {
 final class PlainProblemTests:XCTestCase {
     func testTooLargeNamesTheLimit() {
         let problem=PlainProblem.explain(GarlicError.turnedAway(400,"File too large: sdimg_playline0 is 507MB, max is 64MB"))
-        XCTAssertEqual(problem.title,"This save is too big for GarlicSaves right now")
+        XCTAssertEqual(problem.title,"This save is too large for GarlicSaves at the moment")
         XCTAssertTrue(problem.advice.contains("64 MB"))
         XCTAssertTrue(problem.canRetry)
         XCTAssertTrue(problem.technical.contains("507MB"))
     }
     func testCommonFailures() {
         XCTAssertFalse(PlainProblem.explain(GarlicError.answered(401,"no")).canRetry)
-        XCTAssertTrue(PlainProblem.explain(GarlicError.answered(503,"busy")).title.contains("having trouble"))
+        XCTAssertTrue(PlainProblem.explain(GarlicError.answered(503,"busy")).title.contains("has a problem"))
         XCTAssertEqual(PlainProblem.explain(URLError(.notConnectedToInternet)).title,"You are offline")
         XCTAssertTrue(PlainProblem.explain(URLError(.timedOut)).title.contains("reached"))
         // A save that may have arrived must not offer a blind retry.

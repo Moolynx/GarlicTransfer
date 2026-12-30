@@ -143,19 +143,6 @@ private actor CoverStore {
     }
 }
 
-/// Gets the covers of every game in the app again.
-struct RefreshCoversButton: View {
-    @ObservedObject var model: Model
-    @ObservedObject private var covers = GameCovers.shared
-    @AppStorage("downloadGameCovers") private var enabled = true
-
-    var body: some View {
-        Button { covers.refresh(model.librarySaves().map(\.gameID) + model.gamesOnPS5) } label: {
-            Label(covers.refreshing ? "Refreshing Cover Art…" : "Refresh Cover Art", systemImage: "photo.on.rectangle.angled")
-        }.tint(.primary).disabled(!enabled || covers.refreshing)
-    }
-}
-
 /// A game's cover. Without one, the picture inside the save, then a plain tile.
 struct CoverPicture: View {
     let titleID: String

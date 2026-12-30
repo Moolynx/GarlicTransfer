@@ -396,7 +396,7 @@ private struct StartPage:View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 PadNotices(model:model,look:look,style:style,actions:actions)
-                step(1,"Pair Your PS5","So saves can move between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
+                step(1,"Pair Your PS5","Required to transfer saves between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
                 step(2,"Sign in to GarlicSaves","GarlicSaves decrypts and encrypts your saves.",done:model.signedIn,next:model.isPaired && !model.signedIn,"Sign In",actions.signIn)
                 step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.canDownload,actions.library.download)
                 Text("Already have save files? Drop them anywhere on this page.").font(.subheadline).foregroundStyle(.secondary).padding(.top,6)

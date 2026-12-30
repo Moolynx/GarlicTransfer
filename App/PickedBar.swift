@@ -49,7 +49,7 @@ struct PickedBar:View {
     }
     private func uploadObstacle(_ picks:[Pick])->String? {
         if model.working {return model.workingWords}
-        return picks.count>1 && picks.contains{!GameID.isPS5($0.game.id)} ? "Some don't say which game they are for. Upload those one at a time." : nil
+        return picks.count>1 && picks.contains{!GameID.isPS5($0.game.id)} ? "The game of some saves is unknown. Upload those one at a time." : nil
     }
     private func upload(_ picks:[Pick]) {
         var choice=SendChoice()
@@ -118,7 +118,7 @@ struct PickedBar:View {
     private var export:some View {
         Menu {
             let originals=Set(entries.compactMap{$0.original?.id}),copies=Set(entries.compactMap{$0.editable?.id})
-            Button("PS5 Originals (\(originals.count))") {model.exportOriginals(originals,name:"Saves")}.disabled(originals.isEmpty)
+            Button("Originals from PS5 (\(originals.count))") {model.exportOriginals(originals,name:"Saves")}.disabled(originals.isEmpty)
             Button("Decrypted Files (\(copies.count))") {model.exportDecrypted(Array(copies),name:"Saves")}
                 .disabled(copies.isEmpty || model.busy || model.shelving)
         } label:{mark("Export","square.and.arrow.up")}.foregroundStyle(Color.primary)

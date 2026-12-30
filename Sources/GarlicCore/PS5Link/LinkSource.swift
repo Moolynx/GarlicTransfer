@@ -61,7 +61,7 @@ public struct LinkUpload: Sendable {
                 throw LinkError.declined("“\(file.name)” does not match what the PS5 expects. Prepare the upload again.")
             }
             total += file.size
-            guard total <= LinkDownload.largestSave else { throw LinkError.declined("These saves are more than 4 GB together. That is more than a PS5 takes.") }
+            guard total <= LinkDownload.largestSave else { throw LinkError.declined("These saves are more than 4 GB together. That is more than a PS5 accepts.") }
             if let blocks = file.blocks {
                 let parts = (file.size + UInt64(LinkCipher.block) - 1) / UInt64(LinkCipher.block)
                 guard UInt64(blocks.count) == parts, try file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(UInt64.init) == file.size else {
@@ -354,7 +354,7 @@ public final class LinkSource: @unchecked Sendable {
                     let wait = LinkWait(farewell)
                     while finish == .cleanEnd, !wait.over, !state.hasCommandEnded { try await Task.sleep(nanoseconds: 100_000_000) }
                     if finish == .cleanEnd, state.hasCommandEnded { return }
-                    throw LinkError.broken("everything was sent, but your PS5 did not confirm it. Look at the saves on your PS5 before you send them again")
+                    throw LinkError.broken("everything was sent, but your PS5 did not confirm it. Check the saves on your PS5 before you upload them again")
                 }
             }
             throw LinkError.broken("the upload ended early")
@@ -437,11 +437,12 @@ public final class LinkSource: @unchecked Sendable {
                 var wait = LinkWait(6 * 3600)
                 let header = try channel.receiveHeader(&wait)
                 // The speed test announces four million bytes and never sends them.
-                if header.command == LinkCommand.echo, header.bodySize == 4_000_000 { return (header, Data()) }
+                if header.command == LinkCommand.echo && header.bodySize == 4_000_000 || header.command == LinkCommand.systemValue { return (header, Data()) }
                 return (header, try channel.receiveBody(header.bodySize, limit: LinkCipher.largest, &wait))
             }
             state.sign()
             news(.detail("Commands: \(header.name), \(header.bodySize) bytes."))
+            guard header.command != LinkCommand.systemValue else { throw LinkError.settingsAsked(begun: state.hasBegun) }
             switch header.command {
             case LinkCommand.approve, LinkCommand.identify:
                 let approval = try LinkApproval(body)
@@ -477,7 +478,7 @@ public final class LinkSource: @unchecked Sendable {
                 state.getReady()
                 news(.step("Your PS5 is getting ready. That takes about a minute"))
                 return
-            case LinkCommand.finish, LinkCommand.ready, LinkCommand.systemValue:
+            case LinkCommand.finish, LinkCommand.ready:
                 try await reply(channel, header.answer(LinkResult.fine))
                 return
             default:
@@ -525,7 +526,7 @@ public final class LinkSource: @unchecked Sendable {
                 if state.isAllSent { return error == .ended ? .cleanEnd : .roughEnd }
                 if state.isBetweenGames { continue }
                 if state.hasBegun {
-                    throw LinkError.broken("at most \(state.sent) of \(state.loaded?.upload.files.count ?? 0) saves went across. Look at your PS5 before you try again")
+                    throw LinkError.broken("at most \(state.sent) of \(state.loaded?.upload.files.count ?? 0) saves were uploaded. Check your PS5 before you try again")
                 }
                 lost += 1
                 if lost > 5 { throw error }
@@ -537,9 +538,9 @@ public final class LinkSource: @unchecked Sendable {
     private func refusal(_ upload: LinkUpload) -> String {
         let left = upload.games.filter { !state.has($0.entry) }.map(\.name)
         guard left.count < upload.games.count else {
-            return "Your PS5 did not take the saves. It may already have them. Delete the saves of \(upload.games.count == 1 ? "this game" : "these games") on the PS5, then send them again."
+            return "Your PS5 did not accept the saves. It may already have them. Delete the saves of \(upload.games.count == 1 ? "this game" : "these games") on the PS5, then send them again."
         }
-        return "Your PS5 took everything but the saves of \(left.joined(separator: " and ")). It may already have them. Delete them on the PS5, then send only \(left.count == 1 ? "that game" : "those games") again."
+        return "Your PS5 accepted everything except the saves of \(left.joined(separator: " and ")). It may already have them. Delete them on the PS5, then send only \(left.count == 1 ? "that game" : "those games") again."
     }
 
     /// Over IPv6 the PS5 either has the address it told, or one of the same home network.
@@ -556,9 +557,10 @@ public final class LinkSource: @unchecked Sendable {
             // After the last file the PS5 only has to say goodbye.
             var wait = LinkWait(6 * 3600, quiet: state.isAllSent ? 60 : nil)
             let header: LinkHeader
-            do { header = try channel.receiveHeader(&wait) } catch LinkError.timedOut where state.isAllSent { throw LinkError.broken("no goodbye") }
+            do { header = try channel.receiveHeader(&wait) } catch LinkError.timedOut where state.isAllSent { throw LinkError.broken("the end was not confirmed") }
             state.sign()
             news(.detail("Saves: \(header.name), \(header.bodySize) bytes."))
+            guard header.command != LinkCommand.systemValue else { throw LinkError.settingsAsked(begun: state.hasBegun) }
             wait = LinkWait(6 * 3600, quiet: 60)
             if header.command == LinkCommand.echo {
                 try echo(header, over: channel, &wait)
@@ -573,8 +575,6 @@ public final class LinkSource: @unchecked Sendable {
                 for step in 0..<7 { try channel.send(header.answer(step < 6 ? LinkResult.busy : LinkResult.fine), Data(), &wait) }
             case LinkCommand.fetch:
                 try serve(request: body, header, of: cargo, over: channel, &wait)
-            case LinkCommand.systemValue:
-                try serve(systemValue: body, header, over: channel, &wait)
             case LinkCommand.userValue:
                 try serve(userValue: body, header, of: cargo.upload, over: channel, &wait)
             case LinkCommand.ready:
@@ -640,15 +640,6 @@ public final class LinkSource: @unchecked Sendable {
         guard state.isAllSent else { return news(.detail("The saves of \(game.name) are across.")) }
         times.mark("all sent")
         news(.detail("All \(upload.files.count) files sent. Waiting for the PS5 to confirm."))
-    }
-
-    private func serve(systemValue question: Data, _ header: LinkHeader, over channel: LinkChannel, _ wait: inout LinkWait) throws {
-        guard let key = question.number(at: 0, as: UInt32.self), let size = question.number(at: 8, as: UInt64.self), size <= UInt64(LinkCipher.block) else {
-            throw LinkError.unexpected("a request for a system value")
-        }
-        try channel.send(header.answer(LinkResult.fine), Data(), &wait)
-        try channel.send(Data("GRP5".utf8) + question.slice(0, 4) + Data(little: UInt64(question.slice(4, 1)[0])) + question.slice(8, 8), &wait)
-        try channel.send(key == 0x0202_0000 ? Data(little: UInt32(1)) : Data(count: Int(size)), &wait)
     }
 
     /// Values of the PS5 user. Only what came from this very PS5 goes back to it.

@@ -29,11 +29,15 @@ public struct GarlicAccount: Decodable, Sendable, Equatable {
     public let name: String
     public let isSupporter: Bool
     public let supporterUntil: Date?
-    public let plan: String?
-    public let renews: Bool
+    public let plan: PriorityPlan
+    /// Nil when GarlicSaves does not say it.
+    public let renews: Bool?
     public let nextRenewal: Date?
+    /// What is left of a plan that is sold by the job.
+    public let jobsLeft: Int?
 
-    private enum Key: String, CodingKey { case username, supporter, supporter_until, subscription_type, auto_renew, next_renewal }
+    private enum Key: String, CodingKey { case username, supporter, supporter_until, subscription_type, auto_renew, next_renewal, limits }
+    private struct Limits: Decodable { let single_use_job_limit: Int?, single_use_jobs_used: Int?, single_use_jobs_remaining: Int? }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -41,18 +45,25 @@ public struct GarlicAccount: Decodable, Sendable, Equatable {
         name = try values.decode(String.self, forKey: .username)
         isSupporter = try values.decodeIfPresent(Bool.self, forKey: .supporter) ?? false
         supporterUntil = try date(.supporter_until)
-        plan = try values.decodeIfPresent(String.self, forKey: .subscription_type)
-        renews = try values.decodeIfPresent(Bool.self, forKey: .auto_renew) ?? false
+        plan = PriorityPlan(try values.decodeIfPresent(String.self, forKey: .subscription_type) ?? "")
+        renews = plan.isPaidOnce ? false : try? values.decodeIfPresent(Bool.self, forKey: .auto_renew)
         nextRenewal = try date(.next_renewal)
+        // Only counts when the three numbers fit together. Old ones must not end a plan that runs by the day.
+        let limits = plan.countsJobs ? try? values.decodeIfPresent(Limits.self, forKey: .limits) : nil
+        jobsLeft = limits.flatMap { all in
+            guard let most = all.single_use_job_limit, let used = all.single_use_jobs_used, let left = all.single_use_jobs_remaining, most > 0, used >= 0, left >= 0, used + left == most else { return nil }
+            return left
+        }
     }
 
-    public init(name: String, isSupporter: Bool, supporterUntil: Date? = nil) {
+    public init(name: String, isSupporter: Bool, supporterUntil: Date? = nil, plan: PriorityPlan = .other, renews: Bool? = nil, nextRenewal: Date? = nil, jobsLeft: Int? = nil) {
         self.name = name
         self.isSupporter = isSupporter
         self.supporterUntil = supporterUntil
-        plan = nil
-        renews = false
-        nextRenewal = nil
+        self.plan = plan
+        self.renews = renews
+        self.nextRenewal = nextRenewal
+        self.jobsLeft = jobsLeft
     }
 
     static func date(_ text: String) -> Date? {
@@ -65,13 +76,48 @@ public struct GarlicAccount: Decodable, Sendable, Equatable {
     }
 
     /// Whether its saves go into the Priority Queue. Without an end date it lasts for ever.
-    public func hasPriority(at now: Date = Date()) -> Bool { isSupporter && (supporterUntil.map { $0 > now } ?? true) }
+    public func hasPriority(at now: Date = Date()) -> Bool { isSupporter && jobsLeft != 0 && (supporterUntil.map { $0 > now } ?? true) }
+
+    /// Priority that is over, and not one that was never there.
+    public func hadPriority(at now: Date = Date()) -> Bool { !hasPriority(at: now) && (jobsLeft == 0 || supporterUntil.map { $0 <= now } ?? false) }
+
+    /// A day that has begun counts. Nil when there is no Priority, or no end.
+    public func daysLeft(at now: Date = Date()) -> Int? {
+        guard hasPriority(at: now), let end = renews == true ? nextRenewal ?? supporterUntil : supporterUntil, end > now else { return nil }
+        return Int((end.timeIntervalSince(now) / 86_400).rounded(.up))
+    }
+
+    /// Time to renew it by hand.
+    public func endsSoon(at now: Date = Date()) -> Bool { renews != true && daysLeft(at: now).map { $0 <= 7 } ?? false }
+}
+
+/// The plans of GarlicSaves. It calls the longer ones by one name, so only the end date says how long they run.
+public enum PriorityPlan: String, Sendable, Equatable {
+    case monthly, thirtyDays, day, supporter, fourMonths, year, jobs, other
+
+    init(_ words: String) {
+        let name = words.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
+        switch name {
+        case "monthly": self = .monthly
+        case "one_time", "onetime", "one_off", "oneoff": self = .thirtyDays
+        case "day_pass", "daypass", "24h", "24_hour", "24_hour_pass", "pass_24h": self = .day
+        case "supporter", "supporter_65", "supporter_65_days": self = .supporter
+        case "single", "single_use", "pack", "job_pack", "jobs_pack": self = .jobs
+        case _ where ["120", "four_month", "4_month"].contains { name.contains($0) }: self = .fourMonths
+        case _ where ["365", "annual", "year"].contains { name.contains($0) }: self = .year
+        case _ where name.range(of: "^[0-9]+_jobs?$", options: .regularExpression) != nil: self = .jobs
+        default: self = .other
+        }
+    }
+
+    var isPaidOnce: Bool { ![.monthly, .other].contains(self) }
+    var countsJobs: Bool { [.jobs, .day].contains(self) }
 }
 
 extension GarlicSaves {
     /// Asks for a code. GarlicSaves only gives out a few of them each hour.
     public func signInCode() async throws -> SignInCode {
-        let tooMany = GarlicError.told("GarlicSaves gave out too many codes. Try again in an hour.")
+        let tooMany = GarlicError.told("Too many codes were requested from GarlicSaves. Try again in an hour.")
         guard await rests.left(.codes) == nil else { throw tooMany }
         let asked = Date(), answer = try await ask(request("api/v1/device/code", json: ["name": "GarlicTransfer"]), patience: 20)
         if answer.status == 429 {
@@ -123,7 +169,7 @@ extension GarlicSaves {
                 return SignIn(key: reply.worker_key, installation: reply.installation_id, name: reply.username)
             case 202: wait = code.every
             case 429, 500...599: wait = max(code.every, min(60, answer.rest ?? 10))
-            case 403: throw GarlicError.told("GarlicSaves did not let this app in. Ask for a new code to try again.")
+            case 403: throw GarlicError.told("GarlicSaves declined the sign-in. Request a new code to try again.")
             case 404, 410: throw over
             default: try accept(answer)
             }

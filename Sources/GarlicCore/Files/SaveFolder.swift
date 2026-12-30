@@ -6,7 +6,7 @@ public struct SaveTooFull: LocalizedError, Sendable {
     public let image: Int64
     public var errorDescription: String? {
         func size(_ bytes: Int64) -> String { String(format: "%.1f MB", Double(bytes) / 1_048_576) }
-        return "The files in this save (\(size(files))) no longer fit in its PS5 save (\(size(image))). Put back smaller files, or use a bigger save slot."
+        return "The files in this save (\(size(files))) no longer fit in its PS5 save (\(size(image))). Put back smaller files, or use a larger save slot."
     }
 }
 
@@ -46,7 +46,7 @@ public struct SaveFolder: Sendable, Equatable {
     static func parts(of folder: URL) throws -> [Part] {
         let wanted: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
         let base = folder.standardizedFileURL.path + "/"
-        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: wanted) else { throw GarlicError.told("The folder of this save is gone.") }
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: wanted) else { throw GarlicError.told("The folder of this save no longer exists.") }
         var parts: [Part] = []
         for case let file as URL in walker {
             try Task.checkCancellation()
@@ -204,6 +204,6 @@ public enum Together {
 
     /// Exactly the names that were sent have to come back.
     public static func check(_ came: [String], for sent: [String]) throws {
-        guard came.sorted() == sent.sorted(), Set(sent).count == sent.count else { throw GarlicError.told("GarlicSaves sent back other saves than it got. Your saves are unchanged.") }
+        guard came.sorted() == sent.sorted(), Set(sent).count == sent.count else { throw GarlicError.told("GarlicSaves returned other saves than it received. Your saves are unchanged.") }
     }
 }

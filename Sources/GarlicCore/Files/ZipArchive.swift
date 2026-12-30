@@ -250,7 +250,7 @@ public struct ZipArchive: Sendable {
     ///   makes the way to GarlicSaves shorter. Encrypted saves never get smaller.
     public static func pack(_ items: [Item], to archive: URL, smaller: Bool = false, atMost limit: Int = Int(UInt32.max) - 1) throws {
         // Larger archives would need a newer kind of ZIP, which GarlicSaves may not know.
-        let limit = min(limit, Int(UInt32.max) - 1), tooBig = GarlicError.told("These files are too big for one ZIP.")
+        let limit = min(limit, Int(UInt32.max) - 1), tooBig = GarlicError.told("These files are too large for one ZIP.")
         guard (1..<most).contains(items.count) else { throw GarlicError.told("There is nothing to pack, or too much of it.") }
         try Disk.write(archive) { file in
             var members: [Member] = [], known = Set<String>(), place = 0
@@ -306,7 +306,7 @@ private final class Squeezer {
     init() throws {
         stream.initialize(to: z_stream())
         guard deflateInit2_(stream, Self.level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
-            throw GarlicError.told("This \(Here.device) has too little memory to pack your save.")
+            throw GarlicError.told("This \(Here.device) does not have enough memory to pack your save.")
         }
     }
 

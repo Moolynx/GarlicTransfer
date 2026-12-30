@@ -93,7 +93,7 @@ struct ExportLines:View {
     let entry:SaveEntry
     let actions:PadActions
     var body:some View {
-        if entry.original != nil {Button("PS5 Original") {model.export(entry,.original)}}
+        if entry.original != nil {Button("Original from PS5") {model.export(entry,.original)}}
         if entry.editable != nil {Button("Decrypted Files") {model.export(entry,.decrypted)}.disabled(model.busy || model.shelving)}
         if entry.result != nil || entry.editable != nil {Button("Encrypted Save") {actions.exportEncrypted(entry)}.disabled(model.busy)}
     }

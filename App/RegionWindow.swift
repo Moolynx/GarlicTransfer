@@ -153,7 +153,7 @@ struct RegionWindow:View {
             if destination == game?.id {
                 Text("Choose a different ID.").font(.footnote).foregroundStyle(Tone.orange)
             } else if let match, match != .matching {
-                Text(match == .differentGame ? "This ID looks like another game." : "The list does not know this ID.").font(.footnote).foregroundStyle(Tone.orange)
+                Text(match == .differentGame ? "This ID looks like another game." : "This ID is not in the list.").font(.footnote).foregroundStyle(Tone.orange)
                 Toggle("I checked this ID", isOn: $sure).font(.subheadline).tint(look.accent)
             }
         }
@@ -200,7 +200,7 @@ struct RegionWindow:View {
         Button {helping.toggle()} label:{
             HStack {
                 VStack(alignment:.leading,spacing:4) {
-                    Text("The Game Won't Load It?").font(.callout.weight(.medium)).foregroundStyle(Color.primary)
+                    Text("If the Game Does Not Load It").font(.callout.weight(.medium)).foregroundStyle(Color.primary)
                     Text("Try again with a small save from the new region").font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:8)
@@ -255,7 +255,7 @@ struct RegionWindow:View {
                         versionPart.padding(.top,4)
                         accountPart.padding(.top,4)
                         helpPart
-                        Text("This makes a new save and leaves yours as it is. It doesn't work for every game.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        Text("This creates a new save, and yours stays unchanged. It does not work for every game.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         if !problem.isEmpty {WindowNote(text:Text(verbatim:problem),look:look)}
                     }.padding(.horizontal,26).padding(.vertical,8)
                 }

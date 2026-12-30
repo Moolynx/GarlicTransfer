@@ -279,11 +279,6 @@ final class PS5LinkTests: XCTestCase {
             let list = try data.ask(0xB2, Data(little: UInt32(1)) + Data(little: UInt32(1)), &wait)
             XCTAssertEqual(try data.answer(to: 0xB2, list, limit: 10_000_000, &wait).body, Fake.list)
 
-            let system = try data.ask(0xB4, Data(hexText: "00000202" + "07000000" + "0400000000000000")!, &wait)
-            XCTAssertEqual(try data.answer(to: 0xB4, system, limit: 0, &wait).result, 0)
-            XCTAssertEqual(try data.receive(&wait).hexText, "47525035" + "00000202" + "0700000000000000" + "0400000000000000")
-            XCTAssertEqual(try data.receive(&wait), Data(little: UInt32(1)))
-
             for (user, key, expected) in [(0x1A2B_3C4D, 0x101, "6d650000000000000000"), (0x1A2B_3C4D, 0x8C0, "41550000000000000000"), (0x1111_1111, 0x8C0, "00000000000000000000"), (0x1A2B_3C4D, 0x999, "00000000000000000000")] as [(UInt32, UInt32, String)] {
                 let question = Data(little: user) + Data(little: key) + Data(little: UInt32(1)) + Data(little: UInt32(0)) + Data(little: UInt64(10))
                 let value = try data.ask(0xB5, question, &wait)
@@ -331,6 +326,34 @@ final class PS5LinkTests: XCTestCase {
         }
     }
 
+    /// Blank console settings could take the place of the real ones. So the upload ends on both
+    /// connections before anything is answered, whichever one the PS5 asks on.
+    func testConsoleSettingsEndTheUpload() async throws {
+        for (onCommand, late) in [(true, false), (false, false), (false, true)] {
+            let setup = try setup(second: [40]), console = setup.console, answered = Counted()
+            let work = Task { try await setup.source.run() }
+            _ = try? await console.stop.run {
+                let command = try console.call(console.ports.command)
+                try console.approve(command)
+                let data = try console.call(console.ports.data)
+                if late { _ = try console.fetch(44, over: data) }
+                var wait = LinkWait(5)
+                let asked = onCommand ? command : data, other = onCommand ? data : command
+                _ = try asked.ask(0xB4, Data(hexText: "00000202" + "07000000" + "0400000000000000")!, &wait)
+                if (try? asked.receive(&wait)) != nil { answered.add(1, 1) }
+                if (try? other.receive(&wait)) != nil { answered.add(1, 1) }
+            }
+            do { try await work.value; XCTFail("settings were asked for") } catch {
+                XCTAssertEqual(error as? LinkError, .settingsAsked(begun: late))
+                let problem = PlainProblem.transfer(error)
+                XCTAssertEqual(problem.title, "The upload was stopped")
+                XCTAssertTrue(problem.advice.contains("select only Saved Data"))
+                XCTAssertEqual(problem.advice.contains("Nothing was sent"), !late)
+            }
+            XCTAssertNil(answered.last, "nothing may be answered")
+        }
+    }
+
     /// The PS5 already has the saves of one game, so it only takes the other one.
     func testSaysWhichGameThePS5DidNotTake() async throws {
         let setup = try setup(second: [40]), console = setup.console
@@ -344,7 +367,7 @@ final class PS5LinkTests: XCTestCase {
             let end = try data.ask(0xB3, Data(), &wait)
             _ = try data.answer(to: 0xB3, end, limit: 0, &wait)
         }
-        do { try await work.value; XCTFail("one is missing") } catch LinkError.declined(let why) { XCTAssertTrue(why.contains("everything but the saves of Two"), why) }
+        do { try await work.value; XCTFail("one is missing") } catch LinkError.declined(let why) { XCTAssertTrue(why.contains("everything except the saves of Two"), why) }
     }
 
     /// The PS5 finds this device at once and may even choose it. It gets nothing before the saves are ready.

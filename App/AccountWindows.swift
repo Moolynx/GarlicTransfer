@@ -52,7 +52,7 @@ private struct WindowButton: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().typingBox(look)
             if !privacyMode, let turned = AccountID.reversed(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Some programs show this ID back to front, as")
+                    Text("Some programs show this ID reversed, as")
                     Text(verbatim: turned).monospaced().textSelection(.enabled)
                 }.font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
@@ -156,7 +156,7 @@ struct AccountDraft: Identifiable {
                             else { PillButton(title: "Make Default", look: look) { model.setDefaultAccount(id) } }
                             Spacer(minLength: 0)
                             Button("Delete", role: .destructive) {
-                                ask(AppQuestion(title: "Delete This Account?", message: "Your saves stay as they are.", answers: [
+                                ask(AppQuestion(title: "Delete This Account?", message: "Your saves stay unchanged.", answers: [
                                     .init(title: "Delete", detail: "It is only taken off this list.", final: true) { model.removeAccount(id); dismiss() }]))
                             }.foregroundStyle(Tone.red).font(.subheadline.weight(.medium)).frame(minHeight: 44)
                         }.disabled(!model.canSaveAccounts).padding(.top, 14)
@@ -256,7 +256,7 @@ struct AccountDraft: Identifiable {
     var body: some View {
         let users = users
         VStack(alignment: .leading, spacing: 22) {
-            Text("An Account ID says who a save belongs to. It is not your PSN name. It has 16 characters, such as 0123456789abcdef.")
+            Text("An Account ID identifies the owner of a save. It is not your PSN name. It has 16 characters, such as 0123456789abcdef.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             way("From Your PS5", "Import one of your saves from the PS5. Every user whose saves you imported is listed here.")
             if !users.isEmpty {
@@ -568,9 +568,9 @@ private struct HandoffGroup: Identifiable {
     private var note: LocalizedStringKey {
         if !draft.thenUpload, !model.startsAtOnce { return "They wait in Activity until you start them." }
         switch draft.operation {
-        case .decrypt: return "This makes a new copy. The saves you have stay as they are."
-        case .encrypt: return "Your edits go along. The untouched copies stay as they are."
-        case .resign: return "This makes a new copy for that account. The saves you have stay as they are."
+        case .decrypt: return "This makes a new copy. Your saves stay unchanged."
+        case .encrypt: return "Your edits are included. The untouched copies stay unchanged."
+        case .resign: return "This makes a new copy for that account. Your saves stay unchanged."
         }
     }
 

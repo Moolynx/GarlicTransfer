@@ -55,7 +55,7 @@ struct UploadPackage: Sendable {
                 guard Set(ready.map { $0.name.lowercased() }).count == ready.count else { throw GarlicError.told("Two of these saves have the same place on the PS5.") }
                 return ready
             }
-            guard PS5Record.fits(Int64(clamping: ready.joined().reduce(0) { $0 + $1.size })) else { throw GarlicError.told("These saves are more than 4 GB together. A PS5 does not take that much at once.") }
+            guard PS5Record.fits(Int64(clamping: ready.joined().reduce(0) { $0 + $1.size })) else { throw GarlicError.told("These saves are more than 4 GB together. A PS5 does not accept that much at once.") }
 
             let file = folder.appendingPathComponent("list")
             try memory.list.write(to: file)

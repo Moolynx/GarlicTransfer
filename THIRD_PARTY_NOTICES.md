@@ -6,7 +6,7 @@ GarlicTransfer is licensed under the [GNU General Public License 3.0](LICENSE). 
 
 [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) by earthonion and contributors, under GPL-3.0. How the PS5 and GarlicSaves are talked to comes from there.
 
-The app icons are from there, too. Garlic Classic is its [icon](https://github.com/earthonion/GarlicTransfer/blob/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/electron/icon.svg). Spicy Garlic, Chill Onion, Evil Onion, Green Onion and Onion were [added by SkillerCMP](https://github.com/earthonion/GarlicTransfer/commit/bce8004bc61f646191acbf1bd00cc7456b8370c8). They were resized and put on coloured backgrounds.
+The app icons are from there, too. Blue is its [icon](https://github.com/earthonion/GarlicTransfer/blob/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/electron/icon.svg). Red, Teal, Purple, Green and White were [added by SkillerCMP](https://github.com/earthonion/GarlicTransfer/commit/bce8004bc61f646191acbf1bd00cc7456b8370c8). They were resized and put on coloured backgrounds.
 
 ## PlayStation-Titles
 

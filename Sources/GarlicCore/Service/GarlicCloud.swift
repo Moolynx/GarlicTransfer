@@ -25,6 +25,42 @@ public struct CloudBackup: Codable, Identifiable, Equatable, Sendable {
 }
 
 /// Where the parts of a new backup go.
+/// What an account keeps on GarlicSaves.
+public struct CloudShelf: Equatable, Sendable {
+    /// The backups of PS5 games, newest first.
+    public let backups: [CloudBackup]
+    /// Everything counts here, also what this app does not list, such as PS4 saves.
+    public let count: Int
+    public let used: Int64
+    /// All plans with cloud backups have the same room.
+    public static let room: Int64 = 25_000_000_000
+
+    public init(backups: [CloudBackup], count: Int, used: Int64) {
+        self.backups = backups
+        self.count = count
+        self.used = used
+    }
+}
+
+/// How full the cloud is.
+public struct CloudSpace: Codable, Equatable, Sendable {
+    public let count: Int
+    public let used: Int64
+
+    public init(count: Int, used: Int64) {
+        self.count = count
+        self.used = used
+    }
+    public var left: Int64 { max(0, CloudShelf.room - used) }
+    /// Between 0 and 1.
+    public var share: Double { min(1, max(0, Double(used) / Double(CloudShelf.room))) }
+    /// It only says 100 when nothing is left, and 0 when nothing is there.
+    public var percent: Int { used <= 0 ? 0 : left == 0 ? 100 : min(99, max(1, Int((share * 100).rounded()))) }
+    /// "25%", or "less than 1%" for a few small saves.
+    public var inWords: String { used > 0 && share < 0.01 ? "less than 1%" : "\(percent)%" }
+    public var isTight: Bool { share >= 0.8 }
+}
+
 public struct CloudPlan: Sendable {
     public let id: String
     public let places: [URL]
@@ -56,17 +92,19 @@ extension GarlicSaves {
         return reader.date(from: text.prefix(19).replacingOccurrences(of: " ", with: "T"))
     }
 
-    /// The backups of PS5 games, newest first. Nil when this account may not have any.
-    public func cloudBackups() async throws -> [CloudBackup]? {
+    /// Nil when this account may not have any backups.
+    public func cloudShelf() async throws -> CloudShelf? {
         let answer = try await ask(request("api/v1/cloud/list"), patience: 30)
         if answer.status == 404 { return nil }
         let list = try read(List.self, from: answer)
         guard list.write == true else { return nil }
-        return (list.backups ?? []).compactMap(\.entry).compactMap { entry -> CloudBackup? in
+        let all = (list.backups ?? []).compactMap(\.entry).filter { $0.id != nil && $0.state != "deleted" && ($0.size_bytes ?? 0) > 0 && $0.size_bytes ?? 0 < 1e15 }
+        let backups = all.compactMap { entry -> CloudBackup? in
             guard entry.state == "ready", let id = entry.id, Self.isID(id), let game = entry.title_id, GameID.isPS5(game), let name = entry.name, name.hasSuffix(CloudBackup.ending),
                   let size = entry.size_bytes, size >= 1, size <= Double(CloudFile.largest) else { return nil }
             return CloudBackup(id: id, game: game, name: name, bytes: Int64(size), date: Self.cloudDate(entry.created_at) ?? .distantPast)
         }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        return CloudShelf(backups: backups, count: all.count, used: all.reduce(0) { $0 + Int64($1.size_bytes ?? 0) })
     }
 
     /// The storage is somewhere else, and gets nothing but the file. The sign-in never goes there.
@@ -83,7 +121,7 @@ extension GarlicSaves {
         let plan = try read(Plan.self, from: try await ask(request("api/v1/cloud/start", json: ["name": name, "title_id": game, "size": size]), patience: 60))
         guard Self.isID(plan.id) else { throw GarlicError.told("GarlicSaves sent an answer this app does not understand.") }
         do {
-            guard plan.part_size == CloudFile.part, plan.urls.count == CloudFile.parts(size) else { throw GarlicError.told("GarlicSaves wants the backup in another way than this app knows.") }
+            guard plan.part_size == CloudFile.part, plan.urls.count == CloudFile.parts(size) else { throw GarlicError.told("GarlicSaves requires a backup format that this app does not support.") }
             return CloudPlan(id: plan.id, places: try plan.urls.map { try storage($0, plan.id) })
         } catch {
             try? await deleteCloud(plan.id)

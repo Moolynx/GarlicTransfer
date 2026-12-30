@@ -104,7 +104,7 @@ public struct PS5User: Codable, Sendable, Equatable {
     public static func owner(of account: String, in users: [PS5User]) throws -> PS5User {
         guard AccountID.belongsToSomebody(account) else { throw GarlicError.told("Choose the account these saves are for.") }
         let owners = users.filter { $0.account == account.lowercased() }
-        guard let owner = owners.first else { throw GarlicError.told("Nobody on this PS5 uses this account. Get a save from this PS5 to refresh its users, or encrypt the saves for another account.") }
+        guard let owner = owners.first else { throw GarlicError.told("No user of this PS5 has this account. Import a save from this PS5 to refresh its users, or encrypt the saves for another account.") }
         guard owners.count == 1, !owner.name.isEmpty else { throw GarlicError.told("Two users on this PS5 use this account, so the app cannot tell whose saves these are.") }
         return owner
     }

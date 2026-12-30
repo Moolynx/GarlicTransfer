@@ -86,18 +86,20 @@ import GarlicCore
     }
     /// The PS5 has to be seen once, for its users and what it knows about its games.
     private func mustLook(_ key: AccountKey?) -> Bool {
-        model.isPaired && model.canDownload && model.queueObstacle == nil && (!model.knowsPS5 || accountProblem(key) != nil)
+        model.isPaired && model.canDownload && model.keyObstacle == nil && (!model.knowsPS5 || accountProblem(key) != nil)
     }
+    /// Edited saves have to be encrypted first, and those jobs wait in the queue.
+    private func obstacle(_ sets: [SendSet]) -> String? { sets.isReady ? model.keyObstacle : model.queueObstacle }
     /// The first thing in the way, in words.
     private func reason(_ sets: [SendSet], _ key: AccountKey?) -> String? {
         if model.searching { return "Searching for your PS5…" }
         guard model.selectedConsole != nil else { return "Your PS5 was not found on your network." }
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
-        if let obstacle = model.queueObstacle { return obstacle }
+        if let obstacle = obstacle(sets) { return obstacle }
         if model.working { return model.workingWords }
         if sets.severalUsers { return "These games belong to different users of your PS5. Upload them one user at a time." }
-        if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "Some saves don't say which game they are for. Upload those on their own." }
+        if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "The game of some saves is unknown. Upload those separately." }
         if !model.knowsPS5 { return "The app has to check your PS5 once before it can upload saves." }
         if sets.outside, sets.accounts.isEmpty { return "Choose the account these saves are for." }
         return accountProblem(key)
@@ -247,7 +249,7 @@ import GarlicCore
             let title = set.parts.lazy.compactMap { model.line[$0.entry.id]?.shared }.first ?? ""
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: title.isEmpty ? "Shared Save" : title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text("This shared save goes as a whole and takes the place of all your saves of this game.\(set.parts.contains { $0.state == .untouched } ? " Only your settings stay." : "")")
+                Text("The whole shared save is uploaded and replaces all your saves of this game.\(set.parts.contains { $0.state == .untouched } ? " Only your settings stay." : "")")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft.opacity(0.6))).padding(.bottom, 18)
         }
@@ -316,7 +318,7 @@ import GarlicCore
     }
     @ViewBuilder private func saves(_ set: SendSet) -> some View {
         sharedNote(set)
-        heading("These go together").padding(.bottom, 8)
+        heading("Uploaded Together").padding(.bottom, 8)
         line
         ForEach(set.parts) { part in
             row(part, set.game.id)
@@ -344,13 +346,17 @@ import GarlicCore
     private func trouble(_ sets: [SendSet], _ key: AccountKey?) -> some View {
         Group {
             if !preparing {
-                if model.porchNews == .chosen, reason(sets, key) == nil { WindowNote(text: Text("Your PS5 is waiting for these saves. Tap Upload to PS5."), look: look) }
-                if let reason = reason(sets, key), !sets.tooBig { Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                if model.porchNews == .chosen, reason(sets, key) == nil { WindowNote(text: Text("Your PS5 is ready to receive these saves. Tap Upload to PS5."), look: look) }
+                if let reason = reason(sets, key), !sets.tooBig {
+                    Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    if reason == obstacle(sets) { GetPriority(look: look) }
+                }
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
                     TransferDetails(model: model, look: look)
                 } else if let problem = model.problem, model.problemOperation == .encrypt || model.isForUpload(model.workRun) {
                     WindowNote(text: Text(verbatim: problem.title), look: look)
+                    if problem.priorityHelps { GetPriority(look: look) }
                 }
             }
         }
@@ -358,11 +364,11 @@ import GarlicCore
     @ViewBuilder private func notes(_ set: SendSet, _ game: GameEntries, _ key: AccountKey?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if set.tooBig {
-                WindowNote(text: Text("These saves are more than 4 GB together. The PS5 can't take them in one go, and uploading only some could remove the others. Nothing is uploaded."), look: look)
+                WindowNote(text: Text("These saves are more than 4 GB together. The PS5 cannot accept them at once, and uploading only some could remove the others. Nothing is uploaded."), look: look)
             }
             if let signing = signingNote([set]) { signing.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2) }
             if set.strangers {
-                WindowNote(text: Text(set.parts.count == 1 ? "It takes the place of your own saves of this game." : "They take the place of your own saves of this game."), look: look)
+                WindowNote(text: Text(set.parts.count == 1 ? "It replaces your own saves of this game." : "They replace your own saves of this game."), look: look)
             } else if set.version.cloud {
                 WindowNote(text: Text("This is a backup from the cloud. It returns the whole game to how it was then."), look: look)
             } else if set.version.source == .console, !set.version.latest {
@@ -419,7 +425,7 @@ import GarlicCore
                 line
             }
             VStack(alignment: .leading, spacing: 12) {
-                if sets.tooBig { WindowNote(text: Text("These games are more than 4 GB together. The PS5 can't take that in one go. Leave one out and upload it afterwards."), look: look) } else {
+                if sets.tooBig { WindowNote(text: Text("These games are more than 4 GB together. The PS5 cannot accept that at once. Upload one of them separately."), look: look) } else {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: "info.circle").font(.system(size: 15)).accessibilityHidden(true)
                         Text("\(games.count == 2 ? "Both are" : "All are") uploaded in one transfer, so your PS5 only restarts once.\(sets.toEncrypt.isEmpty ? "" : " Your edits are encrypted first.")").fixedSize(horizontal: false, vertical: true)
@@ -485,7 +491,7 @@ import GarlicCore
 
     /// The PS5 finds this iPad while the saves are still being made ready.
     private var early: Text {
-        if model.porchNews == .chosen { return Text("Your PS5 chose this \(Here.device) already. It continues when your saves are ready. If it gives up before that, choose this \(Here.device) there once more.") }
+        if model.porchNews == .chosen { return Text("Your PS5 chose this \(Here.device) already. It continues when your saves are ready. If it stops before that, choose this \(Here.device) there once more.") }
         return Text("Your PS5 can find this \(Here.device) already. Choose it there when this window says that your saves are ready.")
     }
 
@@ -522,8 +528,8 @@ import GarlicCore
                 VStack(alignment: .leading, spacing: 0) {
                     let titles = model.sendSubject?.games.map(\.titleID) ?? []
                     Text("\(titles.count > 1 ? "\(titles.count) games are" : "Your saves are") checked and waiting on this \(Here.device).").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
-                    step(1, "Sign in on the PS5 as \(owner)", "The saves belong to this user. For anybody else the PS5 does not take them.")
-                    step(2, titles.count > 1 ? "Delete the saves of these \(titles.count) games on the PS5" : "Delete this game's saves on the PS5", "Settings, Saved Data and Game/App Settings, Saved Data (PS5), Upload or Delete from Console Storage. If they stay, the PS5 says that there is nothing to transfer. Your untouched copies are safe on this \(Here.device).") {
+                    step(1, "Sign in on the PS5 as \(owner)", "The saves belong to this user. The PS5 does not accept them for any other user.")
+                    step(2, titles.count > 1 ? "Delete the saves of these \(titles.count) games on the PS5" : "Delete this game's saves on the PS5", "Settings, Saved Data and Game/App Settings, Saved Data (PS5), Upload or Delete from Console Storage. Otherwise, the PS5 reports that there is nothing to transfer. Your untouched copies are safe on this \(Here.device).") {
                         if titles.count > 1 {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(titles, id: \.self) { id in
@@ -536,7 +542,7 @@ import GarlicCore
                         }
                     }
                     step(3, "Open Data Transfer", "Settings, System, System Software, Data Transfer")
-                    step(4, "Choose \(PS5Transfers.uploadName)", "Your PS5 searches for about half a minute first. When it asks for the power button of the other PS5, just wait. This \(Here.device) presses it for you. If it asks what to transfer, leave only Saved Data ticked.")
+                    step(4, "Choose \(PS5Transfers.uploadName)", "The search on your PS5 takes about 30 seconds. If it asks for the power button of the other PS5, wait. This \(Here.device) confirms it automatically. If it asks what to transfer, select only Saved Data.")
                     line
                     HStack(spacing: 16) {
                         StepSign(state: .now, look: look).frame(width: 28)
@@ -693,7 +699,7 @@ private struct GameChoice: View {
     var body: some View {
         let games = games, typed = typed
         VStack(alignment: .leading, spacing: 12) {
-            Text("The app can't look inside these saves. Pick the game and version they were made with.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("The app cannot read these saves. Pick the game and version they were made with.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             SearchField(text: $search, focus: $searching, look: PadLook(ground: look.ground, raised: look.soft, accent: look.accent, button: look.button, onButton: look.onButton, covers: look.covers))
             ScrollView {
                 LazyVStack(spacing: 0) {

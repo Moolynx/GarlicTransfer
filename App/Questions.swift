@@ -120,7 +120,7 @@ extension Model {
     var disconnectQuestion: AppQuestion {
         let done = getGames.filter { $0.state == .done }.count
         let words = done == 0 ? "" : done == 1 ? "The saves of 1 game have arrived. " : "The saves of \(done) games have arrived. "
-        return AppQuestion(title: "Disconnect from PS5?", message: words + "Your PS5 restarts by itself and is ready to play again.", answers: [
+        return AppQuestion(title: "Disconnect from PS5?", message: words + "Your PS5 restarts and is then ready to use.", answers: [
             .init(title: "Disconnect", detail: "What has arrived stays here.", final: true) { [weak self] in self?.disconnect() }])
     }
     /// Asked before a transfer with the PS5 ends.
@@ -129,14 +129,14 @@ extension Model {
         switch transferKind {
         case .send: (title, detail) = ("Stop the Upload?", sendPhase == .sending ? "Your PS5 may have only some of the saves then. Upload them again before you play." : "Nothing has been uploaded yet.")
         case .pair: (title, detail) = ("Stop Pairing?", "You can pair again at any time.")
-        case .get, nil: (title, detail) = ("Stop the Import?", "What has arrived stays. If your PS5 stays on its Data Transfer screen, restart it yourself.")
+        case .get, nil: (title, detail) = ("Stop the Import?", "What has arrived stays. If your PS5 still shows Data Transfer, restart it.")
         }
         return AppQuestion(title: title, answers: [.init(title: "Stop", detail: detail, final: true) { [weak self] in self?.stopTransfer() }])
     }
     /// Asked before the app's own work ends, wherever the button is.
     func stopQuestion(_ operation: GarlicCore.Operation) -> AppQuestion {
         let doing = operation == .encrypt ? "Encrypting" : operation == .resign ? "Re-signing" : "Decrypting"
-        var answers = [AppQuestion.Answer(title: "Stop \(doing)", detail: "Takes the unfinished saves out of the queue", final: true) { [weak self] in self?.stop(operation) }]
+        var answers = [AppQuestion.Answer(title: "Stop \(doing)", detail: "Removes the unfinished saves from the queue", final: true) { [weak self] in self?.stop(operation) }]
         if busy { answers.append(.init(title: "Pause", detail: "You can resume it later") { [weak self] in self?.pause() }) }
         return AppQuestion(title: "Stop \(doing)?", message: "Finished saves stay. The others stay on this \(Here.device) as they were.", answers: answers)
     }

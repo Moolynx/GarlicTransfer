@@ -89,7 +89,7 @@ public struct GarlicNumbers: Sendable, Equatable {
 /// What the numbers mean for somebody who wants to do something.
 public enum GarlicQueue {
     /// Only counts when the server does not say by itself that the free queue is closed.
-    static let most = 250
+    static let most = 500
 
     public enum Free: Equatable, Sendable { case open, full, closed }
     /// Nil when the numbers are old or do not say it.
@@ -112,13 +112,20 @@ public enum GarlicQueue {
         }
     }
 
+    /// The same for the keys of a PS5. They have an allowance of their own and do not go
+    /// through the queue of the free saves, so it does not matter when that is full.
+    public static func keyObstacle(_ numbers: GarlicNumbers?, priority: Bool, at now: Date = Date()) -> String? {
+        !priority && free(numbers, at: now) == .closed ? closedText : nil
+    }
+
     public enum Load: Equatable, Sendable { case fine, busy, tooMuch, nobody }
     /// Whether session keys would arrive while the PS5 still waits for them.
     public static func load(_ numbers: GarlicNumbers?, priority: Bool, at now: Date = Date()) -> Load? {
         guard let numbers, numbers.isFresh(60, at: now) else { return nil }
         if numbers.workers == 0 { return .nobody }
         if priority || numbers.waiting < 100 { return .fine }
-        return numbers.waiting < 300 ? .busy : .tooMuch
+        // Free saves have a queue of their own.
+        return numbers.waiting - (numbers.freeWaiting ?? 0) < 300 ? .busy : .tooMuch
     }
 
     /// Many saves wait for each PS5. It takes less to stay crowded than to become it,
@@ -132,6 +139,11 @@ public enum GarlicQueue {
     static func isDailyLimit(_ words: String) -> Bool {
         let time = "(daily|per[- ]day|today|24 ?h(ours)?)", limit = "(limit|quota|jobs?)"
         return words.range(of: "(?i)\\b\(time)\\b[^\\n]{0,60}\\b\(limit)\\b|\\b\(limit)\\b[^\\n]{0,60}\\b\(time)\\b", options: .regularExpression) != nil
+    }
+
+    /// The keys for PS5 connections that a free account gets within 12 hours are used up.
+    static func isKeyLimit(_ words: String) -> Bool {
+        ["Free PPR limit of ", "Free PPR derivations are temporarily disabled", "The free pairing allowance on this network has been used"].contains { words.contains($0) }
     }
 
     static func isClosed(_ words: String) -> Bool {

@@ -49,7 +49,7 @@ extension Model {
             var answers: [AppQuestion.Answer] = []
             if !originals.isEmpty { answers.append(.init(title: "Original from PS5", detail: "\(count(originals.count)), \(size(plain))\(edited ? ", without your edits" : "").") { start(false) }) }
             if edited || originals.isEmpty {
-                let others = set.parts.count > changed ? " \(changed) edited, the others go along unchanged." : ""
+                let others = set.parts.count > changed ? " \(changed) edited, the others are included unchanged." : ""
                 answers.append(.init(title: "With Your Edits", detail: "\(count(set.parts.count)), \(size(set.bytes)).\(others)") { start(true) })
             }
             // Nothing to choose from, so the button only says what it does.
@@ -138,7 +138,7 @@ struct CloudImportWindow: View {
         }
         if cloud.backups == nil, cloud.loading { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
         else if games.isEmpty, cloud.problem == nil {
-            Text(search.isEmpty ? "There are no backups yet. Backup / Restore on the page of a game makes one." : "No backup is for a game with that name.")
+            Text(search.isEmpty ? "No backups yet. To create one, open a game and choose Backup / Restore." : "No backups match your search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 200)
         }
         ForEach(games) { tile($0, $0.id == shown, chosen) }
@@ -221,8 +221,8 @@ struct CloudJobWindow: View {
         let out = job.kind == .backUp
         let away: LocalizedStringKey = job.phase == .preparing ? (out ? "Keep the app open until the upload starts." : "Keep the app open until the download starts.")
             : cloud.alone ? (out ? "Keep the app open until the upload is done." : "Keep the app open until the download is done.")
-            : out ? "You can use other apps or lock the \(Here.device), the upload goes on. It only stops when you swipe GarlicTransfer away in the app switcher, until you open it again."
-            : "You can use other apps or lock the \(Here.device), the download goes on. It only stops when you swipe GarlicTransfer away in the app switcher, until you open it again."
+            : out ? "You can use other apps or lock the \(Here.device). The upload continues. It only stops if you close GarlicTransfer in the app switcher, and resumes when you open it again."
+            : "You can use other apps or lock the \(Here.device). The download continues. It only stops if you close GarlicTransfer in the app switcher, and resumes when you open it again."
         return [away, out ? "Stop deletes the unfinished backup from the cloud. Your saves stay unchanged." : "Stop deletes what was downloaded so far. The backup stays in the cloud."]
     }
     @ViewBuilder private func content(_ job: CloudJob) -> some View {
@@ -237,7 +237,7 @@ struct CloudJobWindow: View {
         if !job.isOver {
             ForEach(Array(notes(job).enumerated()), id: \.offset) { _, note in Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 12) }
         } else if job.phase == .done {
-            Text(job.kind == .backUp ? "It is still there when this \(Here.device) or the app is gone." : "It is a version of its own. Nothing on this \(Here.device) was replaced.").font(.footnote).foregroundStyle(.secondary).padding(.top, 14)
+            Text(job.kind == .backUp ? "It stays available if this \(Here.device) is lost or the app is deleted." : "It is a version of its own. Nothing on this \(Here.device) was replaced.").font(.footnote).foregroundStyle(.secondary).padding(.top, 14)
         }
     }
     @ViewBuilder private func buttons(_ job: CloudJob) -> some View {

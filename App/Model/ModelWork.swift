@@ -159,11 +159,11 @@ extension Model: WorkHost {
             refreshLibrary()
             goOnLater(operation, error)
             if error is CancellationError || timeRanOut {
-                if timeRanOut { notify("Your saves are paused", "Open GarlicTransfer to go on.") }
+                if timeRanOut { notify("Your saves are paused", "Open GarlicTransfer to continue.") }
                 throw CancellationError()
             }
             problem = PlainProblem.explain(error)
-            notify("Something needs you", "Open GarlicTransfer to see what happened.")
+            notify("Something needs your attention", "Open GarlicTransfer to see what happened.")
             throw error
         }
     }
@@ -181,7 +181,7 @@ extension Model: WorkHost {
         case .waiting: return "In the queue"
         case .sending: return running == item.operation ? "Uploading to GarlicSaves" : "GarlicSaves may already have it. Check your dashboard there before you upload it again"
         case .accepted: return running == item.operation ? "GarlicSaves has it" : "GarlicSaves has it. Resume to download it"
-        case .lost: return "GarlicSaves does not know it any more"
+        case .lost: return "GarlicSaves no longer has it"
         case .failed: return "GarlicSaves could not process it"
         case .done: return "Done"
         }

@@ -19,7 +19,7 @@ public struct PS5Memory: Codable, Sendable, Equatable {
     private static let largest = 64 << 20
 
     private static func file(_ host: String, in folder: URL) throws -> URL {
-        guard Data(hexText: host)?.count == 6 else { throw GarlicError.told("This PS5 did not say who it is.") }
+        guard Data(hexText: host)?.count == 6 else { throw GarlicError.told("This PS5 did not identify itself.") }
         return folder.appendingPathComponent(host.lowercased() + ".plist")
     }
 
@@ -37,10 +37,10 @@ public struct PS5Memory: Codable, Sendable, Equatable {
     public static func load(_ host: String, in folder: URL) throws -> PS5Memory {
         let file = try file(host, in: folder)
         guard FileManager.default.fileExists(atPath: file.path) else {
-            throw GarlicError.told("The app does not know this PS5's list of saves yet. Get a save from it first. Your encrypted saves are kept.")
+            throw GarlicError.told("The app does not have this PS5's list of saves yet. Import a save from it first. Your encrypted saves are kept.")
         }
         guard let data = try? Data(contentsOf: file), let memory = try? PropertyListDecoder().decode(PS5Memory.self, from: data) else {
-            throw GarlicError.told("The list of saves this app kept of your PS5 cannot be read. Get a save from it again. Your encrypted saves are kept.")
+            throw GarlicError.told("The list of saves this app kept of your PS5 cannot be read. Import a save from it again. Your encrypted saves are kept.")
         }
         return memory
     }

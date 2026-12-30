@@ -107,7 +107,7 @@ import BackgroundTasks
         guard running, asked == nil, given == nil, #available(iOS 26.0, *), let app = Bundle.main.bundleIdentifier else { return }
         // Feather signs the app under another name when the certificate does not know this one. iPadOS would end an app that asks under a name it did not announce.
         let announced = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
-        guard announced.contains(app + ".work.*") else { note?("This \(Here.device) gives no extra time to an app that was signed under another name."); return }
+        guard announced.contains(app + ".work.*") else { note?("This \(Here.device) does not give extra time to an app that was signed under another name."); return }
         let name = app + ".work." + UUID().uuidString
         let known = BGTaskScheduler.shared.register(forTaskWithIdentifier: name, using: .main) { [weak self] task in
             MainActor.assumeIsolated {
@@ -140,7 +140,7 @@ import BackgroundTasks
         }
         giveBackSeconds()
         update()
-        note?("\(Here.system) lets the work go on in the background.")
+        note?("\(Here.system) lets the work continue in the background.")
     }
 
     private func update() {

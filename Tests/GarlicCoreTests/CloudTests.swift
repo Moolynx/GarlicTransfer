@@ -83,7 +83,9 @@ final class CloudTests: XCTestCase {
           {"id": "\(id)", "title_id": "PPSA12345", "name": "PPSA12345.gsbackup", "size_bytes": 5, "state": "uploading", "created_at": "2026-12-29T10:41:00Z"},
           {"id": 7}, "nothing"]}
         """) }
-        let list = try await client.cloudBackups()
+        let shelf = try await client.cloudShelf(), list = shelf?.backups
+        XCTAssertEqual(shelf?.used, 2_000_000_020, "what is not listed takes room too")
+        XCTAssertEqual(shelf?.count, 5)
         XCTAssertEqual(list?.map(\.id), [other, id])
         XCTAssertEqual(list?.map(\.content), [nil, .edited])
         XCTAssertEqual(list?.map(\.saves), [nil, 4])
@@ -91,10 +93,21 @@ final class CloudTests: XCTestCase {
         XCTAssertEqual(CloudBackup.name("PPSA12345", .edited, 4), list?.last?.name)
         XCTAssertEqual(FakeGarlic.requests[0].request.value(forHTTPHeaderField: "X-Worker-Key"), "the-key")
 
-        let nobody = try await FakeGarlic.client { _, _, _ in .json(#"{"write": false, "backups": []}"#) }.cloudBackups()
+        let nobody = try await FakeGarlic.client { _, _, _ in .json(#"{"write": false, "backups": []}"#) }.cloudShelf()
         XCTAssertNil(nobody)
-        let unknown = try await FakeGarlic.client { _, _, _ in .json("{}", 404) }.cloudBackups()
+        let unknown = try await FakeGarlic.client { _, _, _ in .json("{}", 404) }.cloudShelf()
         XCTAssertNil(unknown)
+    }
+
+    func testHowFullTheCloudIs() {
+        func space(_ used: Int64) -> CloudSpace { CloudSpace(count: 1, used: used) }
+        XCTAssertEqual(space(6_200_000_000).left, 18_800_000_000)
+        XCTAssertEqual(space(6_200_000_000).percent, 25)
+        XCTAssertFalse(space(19_999_999_999).isTight)
+        XCTAssertTrue(space(20_000_000_000).isTight)
+        XCTAssertEqual([0, 5, 24_999_999_999, 25_000_000_000, 26_000_000_000].map { space($0).percent }, [0, 1, 99, 100, 100])
+        XCTAssertEqual(space(26_000_000_000).left, 0)
+        XCTAssertEqual([0, 5, 250_000_000, 6_200_000_000].map { space($0).inWords }, ["0%", "less than 1%", "1%", "25%"])
     }
 
     func testANewBackup() async throws {

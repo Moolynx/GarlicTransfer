@@ -61,11 +61,29 @@ extension Model {
 
     func cancelSignIn() { signInTask?.cancel() }
 
-    private func use(_ next: SignIn) {
+    /// A job belongs to the account it was started with.
+    var canSignOut: Bool { !working && !signingIn && !cloud.isBusy }
+    /// Only the key to the account goes. The saves stay.
+    func signOut() {
+        guard signIn != nil, canSignOut else { return }
+        do { try SavedSignIn.forget() } catch {
+            log("GarlicSaves", error.localizedDescription, problem: true)
+            return problem = PlainProblem(title: "You are still signed in", advice: error.localizedDescription, canRetry: false, technical: error.localizedDescription)
+        }
+        use(nil)
+        UserDefaults.standard.removeObject(forKey: Self.priorityKey)
+        log("GarlicSaves", "Signed out")
+    }
+    var signOutQuestion: AppQuestion {
+        AppQuestion(title: "Sign Out?", answers: [.init(title: "Sign Out", detail: "Your saves stay on this \(Here.device). To decrypt or encrypt saves, sign in again") { [weak self] in self?.signOut() }])
+    }
+
+    private func use(_ next: SignIn?) {
         accountTask?.cancel()
         accountTask = nil
         signIn = next
-        garlic = GarlicSaves(signIn: next)
+        garlic = next.map { GarlicSaves(signIn: $0) } ?? GarlicSaves()
+        signInProblem = nil
         garlicAccount = nil
         accountDate = nil
         signInRefused = false
@@ -96,6 +114,7 @@ extension Model {
                 garlicAccount = account
                 signInRefused = false
                 rememberPriority(account)
+                if isNewPlan(account) { Task { await cloud.checkAccess(again: true) } }
             case .failure(let error):
                 garlicAccount = nil
                 if GarlicSaves.isSignedOut(error), !signInRefused {
@@ -129,10 +148,20 @@ extension Model {
         UserDefaults.standard.set(RememberedPriority(account, account: signIn?.installation ?? "").flatMap { try? JSONEncoder().encode($0) }, forKey: Self.priorityKey)
     }
 
+    /// Another plan may come with cloud backups, or end them.
+    private func isNewPlan(_ account: GarlicAccount) -> Bool {
+        let key = "lastPlan", now = "\(signIn?.installation ?? "") \(account.plan.rawValue) \(account.supporterUntil?.timeIntervalSince1970 ?? 0) \(account.hasPriority())"
+        guard UserDefaults.standard.string(forKey: key) != now else { return false }
+        UserDefaults.standard.set(now, forKey: key)
+        return true
+    }
+
     // MARK: The queue
 
     /// Why nothing new can go to GarlicSaves. Nil when it can, or when nobody knows.
     var queueObstacle: String? { GarlicQueue.obstacle(numbers, priority: hasPriority) }
+    /// The same for the keys of a PS5, which do not wait behind the free saves.
+    var keyObstacle: String? { GarlicQueue.keyObstacle(numbers, priority: hasPriority) }
 
     /// Asks for new numbers, unless that was done a moment ago.
     func refreshNumbers(force: Bool = false, patience: TimeInterval = 10) async {
@@ -172,7 +201,7 @@ extension Model {
         await account.value
         try Task.checkCancellation()
         guard signedIn else { throw GarlicError.answered(401, "The sign-in is not valid any more.") }
-        if let queueObstacle { throw GarlicError.told(queueObstacle) }
+        if let keyObstacle { throw GarlicError.told(keyObstacle) }
         let waiting = numbers?.waiting ?? 0
         switch GarlicQueue.load(numbers, priority: hasPriority) {
         case .fine: say("GarlicSaves has \(waiting) jobs waiting")
@@ -181,7 +210,7 @@ extension Model {
         case .nobody: throw GarlicError.told("No PS5 of GarlicSaves is working. Nothing was started. Try again later.")
         case nil:
             guard accountState == .confirmed else { throw GarlicError.told("GarlicSaves does not answer. Nothing was started. Try again in a few minutes.") }
-            say("GarlicSaves did not say how busy it is")
+            say("GarlicSaves did not send its status")
         }
     }
 }

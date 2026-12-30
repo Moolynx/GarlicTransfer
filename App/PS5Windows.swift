@@ -177,6 +177,20 @@ struct CounterMeter: View {
     }
 }
 
+/// Where a free account cannot go on. This is the only place outside the settings that names it.
+struct GetPriority: View {
+    let look: PadLook
+
+    var body: some View {
+        Link(destination: GarlicPages.plans) {
+            HStack(spacing: 7) {
+                Text("Get Priority").font(.subheadline.weight(.medium))
+                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).accessibilityHidden(true)
+            }.foregroundStyle(look.accent).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityHint(Text("Opens the GarlicSaves website"))
+    }
+}
+
 /// What went wrong last time, and what to do about it.
 struct TransferTrouble: View {
     @AppStorage("privacyMode") private var privacyMode = false
@@ -190,6 +204,7 @@ struct TransferTrouble: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: problem.title).font(.callout.weight(.medium))
                     Text(verbatim: model.shown(problem.advice, privacy: privacyMode)).font(.subheadline).foregroundStyle(.secondary)
+                    if problem.priorityHelps { GetPriority(look: look) }
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }.padding(16).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft))
@@ -263,7 +278,7 @@ struct GetWindow: View {
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if model.selectedConsole == nil { return model.searching ? "Searching for your PS5…" : "Your PS5 was not found on this network." }
         if !model.isPaired { return "Pair your PS5 first." }
-        if let obstacle = model.queueObstacle { return LocalizedStringKey(obstacle) }
+        if let obstacle = model.keyObstacle { return LocalizedStringKey(obstacle) }
         if model.busy { return "Wait until the other work is done." }
         return nil
     }
@@ -274,10 +289,11 @@ struct GetWindow: View {
                 TransferTrouble(model: model, look: look).padding(.bottom, 16)
                 Text("Close your game on the PS5 first. The PS5 restarts when you disconnect it.").font(.callout).fixedSize(horizontal: false, vertical: true)
                 if let reason { Text(reason).font(.subheadline).foregroundStyle(Tone.orange).padding(.top, 14) }
+                if model.signedIn, model.keyObstacle != nil { GetPriority(look: look) }
                 if !model.transferLines.isEmpty { TransferDetails(model: model, look: look).padding(.top, 12) }
             }
             PillButton(title: model.transferProblem == nil ? "Connect" : "Try Again", look: look, style: .filled, height: ButtonHeight.main, wide: true) { model.startGetting() }
-                .disabled(!model.canTransfer || model.queueObstacle != nil).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
+                .disabled(!model.canTransfer || model.keyObstacle != nil).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }
     }
     private func state(_ step: Int) -> TransferStep.State { model.getStep > step ? .done : model.getStep == step ? .now : .next }
@@ -291,8 +307,8 @@ struct GetWindow: View {
             inside {
                 Text("Nothing on your PS5 is changed.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
                 TransferStep(title: "Connect to your PS5", detail: waiting, state: state(0), look: look)
-                TransferStep(title: model.getWantsPower ? "Press the power button on your PS5" : "Waiting for your PS5 to agree",
-                             detail: model.getWantsPower ? Text("Hold it until it beeps, then let go.") : Text("If it asks, press its power button until it beeps, then let go."), state: state(1), look: look)
+                TransferStep(title: model.getWantsPower ? "Press the power button on your PS5" : "Waiting for your PS5 to accept",
+                             detail: model.getWantsPower ? Text("Hold it until it beeps, then release it.") : Text("If asked, hold its power button until it beeps, then release it."), state: state(1), look: look)
                 TransferStep(title: "Read its list of saves", detail: waiting, state: state(2), look: look)
                 Rectangle().fill(look.line).frame(height: 1)
                 TransferDetails(model: model, look: look)
@@ -364,7 +380,7 @@ struct GetWindow: View {
                     .padding(.horizontal, 26).padding(.bottom, 10)
             }
             if model.downloadEntries.isEmpty {
-                Text("That is everything on this PS5.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("These are all saves on this PS5.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if asList {
                 ConsoleGameList(model: model, library: library, entries: shown, user: owners.count > 1 && user.isEmpty ? { name(of: $0) } : nil, picked: picked, look: look, all: allTick, toggle: toggle)
             } else {
@@ -582,7 +598,7 @@ private struct ConsoleGameList: View {
                 }
                 Spacer(minLength: 8)
                 if !narrow { copied(row.copied).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).frame(width: 170, alignment: .leading) }
-                (fits ? Text(verbatim: model.size(entry.size)) : Text("Too Big")).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().frame(width: 78, alignment: .trailing)
+                (fits ? Text(verbatim: model.size(entry.size)) : Text("Too Large")).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().frame(width: 78, alignment: .trailing)
             }.frame(minHeight: 62).contentShape(Rectangle())
         }
         .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits).opacity(fits ? 1 : 0.45)

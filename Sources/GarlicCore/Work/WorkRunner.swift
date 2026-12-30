@@ -158,7 +158,7 @@ public struct WorkLimits: Sendable {
     private func input(_ item: WorkItem) -> URL { host.folder(of: item.id).appendingPathComponent(item.input) }
 
     private func send(_ id: UUID) async throws {
-        guard let item = host.line[id], item.state == .waiting else { throw GarlicError.told("This save is not in line any more.") }
+        guard let item = host.line[id], item.state == .waiting else { throw GarlicError.told("This save is no longer in the queue.") }
         let staging = try host.staging()
         defer { try? FileManager.default.removeItem(at: staging) }
         host.tell(id, WorkStep(.preparing), "Preparing…")
@@ -305,8 +305,8 @@ public struct WorkLimits: Sendable {
         switch error {
         case is CancellationError, is Apart: return
         case GarlicError.notSent(let why): host.tell(id, .stopped(why))
-        case GarlicError.unclear(let what): host.tell(id, .stopped("Nobody knows whether GarlicSaves has it: " + what))
-        case GarlicError.slowDown(let seconds): host.tell(id, .stopped("GarlicSaves asked for a break of \(Int(seconds.rounded(.up))) seconds"))
+        case GarlicError.unclear(let what): host.tell(id, .stopped("It is unknown whether GarlicSaves has it: " + what))
+        case GarlicError.slowDown(let seconds): host.tell(id, .stopped("GarlicSaves asked for a pause of \(Int(seconds.rounded(.up))) seconds"))
         default: host.tell(id, .stopped(error.localizedDescription))
         }
     }
@@ -333,7 +333,7 @@ public struct WorkLimits: Sendable {
 
     static func isTooLarge(_ error: any Error) -> Bool {
         switch error as? GarlicError {
-        case .answered(let status, let words)?, .turnedAway(let status, let words)?: return status == 413 || words.lowercased().contains("too large") || PlainProblem.limit(words) != nil
+        case .answered(let status, let words)?, .turnedAway(let status, let words)?: return status == 413 || words.lowercased().contains("too large") || PlainProblem.largest(words) != nil
         default: return false
         }
     }
@@ -447,7 +447,7 @@ struct WorkResult: Sendable {
         }
         try ZipArchive(file).unpack(to: place)
         let saves = try SaveFolder.all(in: place)
-        guard saves.allSatisfy({ $0.url.deletingLastPathComponent().standardizedFileURL == place.standardizedFileURL }) else { throw GarlicError.told("GarlicSaves sent back other saves than it got. Your saves are unchanged.") }
+        guard saves.allSatisfy({ $0.url.deletingLastPathComponent().standardizedFileURL == place.standardizedFileURL }) else { throw GarlicError.told("GarlicSaves returned other saves than it received. Your saves are unchanged.") }
         try Together.check(saves.map(\.url.lastPathComponent), for: wanted.map(\.name))
         return try wanted.enumerated().map { index, one in
             let save = SaveFolder(url: place.appendingPathComponent(one.name, isDirectory: true)), packed = staging.appendingPathComponent("save-\(index).zip")

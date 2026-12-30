@@ -101,7 +101,7 @@ final class LinkFileWriter: @unchecked Sendable {
         attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
         #endif
         guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: attributes) else {
-            throw LinkError.declined("There is no room for this save on this \(Here.device).")
+            throw LinkError.declined("There is not enough space for this save on this \(Here.device).")
         }
         file = try FileHandle(forWritingTo: url)
     }

@@ -377,7 +377,7 @@ struct CommunityPage:View {
                     ForEach(store.found) {game in gameRow(game.id,game.name)}
                 }
                 if mine.isEmpty,store.found.isEmpty || !looking {
-                    Text(looking ? "No game has that name." : "Connect to your PS5 once, so the app knows your games. You can search for any game now.")
+                    Text(looking ? "No game has that name." : "Connect to your PS5 once to see your games here. You can search for any game now.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.horizontal,20).padding(.vertical,40)
                 }
             }.padding(8)
@@ -471,7 +471,7 @@ struct CommunityPage:View {
                 RedButton(title:"Stop") {store.stop()}
             }.padding(.leading,20).padding(.trailing,16).padding(.vertical,14)
         } else {
-            if store.chosen != nil,way.nobody {line;strip("Connect to your PS5 once, so the app knows who the save is for.","Import from PS5")}
+            if store.chosen != nil,way.nobody {line;strip("Connect to your PS5 once to choose the account.","Import from PS5")}
             else if store.chosen != nil,way.warns {line;strip("You have no copy of your own save. The upload may replace it permanently.","Download My Save")}
             line
             let words=VStack(alignment:.leading,spacing:4) {
@@ -507,7 +507,7 @@ struct CommunityPage:View {
                     }
                     if store.loading {ProgressView().frame(maxWidth:.infinity,minHeight:160)}
                     else if store.saves.isEmpty,store.problem==nil {
-                        Text("Nobody has shared a save for this game yet.\nIf you have a file, use Import from Files.")
+                        Text("There are no shared saves for this game yet.\nIf you have a file, use Import from Files.")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.vertical,60)
                     }
                 }.padding(.horizontal,20)

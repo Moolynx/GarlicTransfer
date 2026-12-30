@@ -24,6 +24,9 @@ struct ProblemCard:View {
                         Image(systemName:"xmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width:32,height:32).contentShape(Rectangle())
                     }.accessibilityLabel(Text("Dismiss"))
                 }
+                if problem.priorityHelps {
+                    Link(destination:GarlicPages.plans) {Label("Get Priority",systemImage:"arrow.up.right").font(.subheadline.weight(.medium)).foregroundStyle(style.accent).frame(minHeight:44)}.padding(.leading,28)
+                }
                 if showDetails {
                     Text(model.shown(problem.technical, privacy: privacyMode)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }

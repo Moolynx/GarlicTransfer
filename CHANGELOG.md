@@ -2,6 +2,32 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.3.0
+
+31 December 2026, based on GarlicTransfer 0.4.37
+
+**GarlicSaves**
+- **Settings, GarlicSaves** shows your Priority plan, the days left, the day it ends or renews, and whether it includes cloud backups. With 7 days or less and no automatic renewal, the days turn orange.
+- **Get Priority** and **Renew Priority** open the plans page of GarlicSaves, and **Manage Priority** the page of your account.
+- **Cloud Space** shows what is left of the 25 GB and how many percent are used. It turns orange from 80% on.
+- **PS5 Status** shows the days left and the cloud space as well. Tapping the line opens Settings, GarlicSaves.
+- **Sign Out** replaces Sign In Again. Your saves stay on the iPad.
+- Cloud backups are available right after the plan changes, not only a day later.
+
+**PS5**
+- An upload stops when the PS5 asks for console settings as well. Nothing is answered, and the window says to select only Saved Data.
+- A full free queue no longer stops **Import from PS5** or an upload without edits. Only a closed one does.
+- When the transfer keys of a free account are used up, the app says so and does not try again.
+
+**Appearance**
+- Mode, Theme, App Icon, Text Size and the covers are on one page.
+- Themes and app icons are named by their colour: Gold, Blue, Red, Teal, Purple, Green, White and Neon. Your choice stays.
+- White is shown in light colours and switches the app to Light.
+
+**Wording**
+- The texts of the whole app are shorter and more professional.
+- The untouched copy of a save has one name everywhere: **Original from PS5**.
+
 ## 1.2.0
 
 30 December 2026, based on GarlicTransfer 0.4.32

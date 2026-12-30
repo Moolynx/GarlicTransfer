@@ -90,11 +90,11 @@ final class SaveShelvesTests: FolderCase {
         let memory = PS5Memory(list: Data("SQLite format 3\0rest".utf8), countries: ["1a2b3c4d": Data("AU\0".utf8)], games: ["ppsa00002", "PPSA00001", "PPSA00001", "CUSA00001"])
         XCTAssertEqual(memory.games, ["PPSA00001", "PPSA00002"])
         XCTAssertFalse(PS5Memory.exists("5C843CC6D727", in: place("ps5")))
-        assertTold("Get a save from it first") { _ = try PS5Memory.load("5c843cc6d727", in: place("ps5")) }
+        assertTold("Import a save from it first") { _ = try PS5Memory.load("5c843cc6d727", in: place("ps5")) }
         try memory.keep("5C843CC6D727", in: place("ps5"))
         XCTAssertTrue(PS5Memory.exists("5c843cc6d727", in: place("ps5")))
         XCTAssertEqual(try PS5Memory.load("5c843cc6d727", in: place("ps5")), memory)
-        assertTold("who it is") { try memory.keep("../../x", in: place("ps5")) }
+        assertTold("did not identify itself") { try memory.keep("../../x", in: place("ps5")) }
         assertTold("unknown format") { try PS5Memory(list: Data("x".utf8), games: []).keep("5c843cc6d727", in: place("ps5")) }
         try Data("damaged".utf8).write(to: place("ps5/5c843cc6d727.plist"))
         assertTold("cannot be read") { _ = try PS5Memory.load("5c843cc6d727", in: place("ps5")) }

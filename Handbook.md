@@ -6,23 +6,9 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Approved on 31 December 2026 and being built as 1.3.0. The first four keep up with GarlicTransfer 0.4.37.
+Collected so far. Nothing here is built yet.
 
-- [ ] **Console settings stop an upload.** If the PS5 asks for console settings, the upload ends on both connections and nothing is answered. The window says to select only Saved Data and to start again. Until now, the app answers with blank values.
-- [ ] **A page for Priority.** In Settings, GarlicSaves: the plan, the days left, the day it ends or renews, and whether it has cloud backups. With 7 days or less and no automatic renewal, the days turn orange, with a triangle. **Get Priority** or **Renew Priority** opens the plans page of GarlicSaves. GarlicSaves gives the longer plans one name, so the days left come from the end date, never from the name.
-- [ ] **New limits of the free queue.** Free accounts get a number of transfer keys in 12 hours. When they are used up, the app says so in the words of GarlicSaves and does not try again. The words about free saves per day go, and the free queue counts as full at 500.
-- [ ] **A full free queue does not stop the PS5.** Transfer keys have an allowance of their own. Import from PS5 and Upload to PS5 without edits only stop when the free queue is closed.
-- [ ] **Cloud space left.** In Settings, GarlicSaves: what is left of the 25 GB, how many percent are used, and a bar, such as **18.8 GB left** and **25% of 25 GB used**. From 80% on, the bar and the number turn orange, with a triangle. A full cloud says **No space left** and stays orange, because red is for deleting. GarlicSaves is not known to send this number, so the app counts the sizes of all backups in the account, also those it does not list.
-- [ ] **Days and cloud space in PS5 Status.** The GarlicSaves line also shows the days left and how full the cloud is, such as **28 days left, cloud 25% used**. Tapping it opens Settings, GarlicSaves. Without Priority or cloud backups, that part is left out.
-- [ ] **Sign Out.** At the bottom of Settings, GarlicSaves, it takes the place of Sign In Again. It asks first, says that the saves stay on the iPad, and waits until no job runs. To use another account, sign out first. Signed out, or when the sign-in is not valid any more, the page is empty apart from **Sign In**.
-- [ ] **Your page at GarlicSaves is on the Account line.** An arrow beside the name shows that it opens the website. The line only says **Signed in**, and the separate card goes.
-- [ ] **Appearance on one page.** Mode, Theme, App Icon, Text Size and the covers are all on it. Themes are a row of colours and app icons a row of small pictures, with the name of the picked one under the title. In a narrow window, the rows go below their titles. The separate pages for Themes, App Icon and Text Size go. A plus opens Custom Theme.
-- [ ] **Themes and app icons are named by colour.** Gold, Blue, Red, Teal, Purple, Green, White and Neon. What is picked now stays picked.
-- [ ] **White looks light.** The only light theme (now Onion) is shown in its own colours and switches the app to Light, as Neon does with Dark.
-- [ ] **Words in Appearance.** Mode, not Light or Dark. Refresh Covers with **Refresh**, not New Pictures with Refresh Cover Art. The heading in the list is Display, not Look.
-- [ ] **Professional wording everywhere.** All texts of the app are checked against How It Is Written and Professional Wording.
-- [ ] **Cloud right after getting Priority.** The app asks again for cloud access as soon as the plan changes, not only once a day.
-- [ ] **One name for the untouched copy.** The Export menu says "PS5 Original", and the bar for selected saves says "PS5 Originals". Everywhere else it is "Original from PS5".
+- [ ] **Menus below their button.** Since iPadOS 26, a system menu grows out of its button and covers it, and there is no setting for its place. Get Saves and the other large buttons open the app's own panel below the button instead, like Activity. It is wide enough for one line per description. Small menus, such as sorting, stay as they are.
 
 ### Later
 
@@ -37,7 +23,10 @@ These parts passed their tests on a simulated iPad with a pretend PS5 and a pret
 - Signing saves of another account or region as part of the upload.
 - Shared saves for a game without a save of one's own, or from another region.
 - Cloud backups: how long iPadOS goes on sending, and whether a finished backup can be deleted.
+- **Console settings.** The upload stops when the PS5 asks for them. Whether a PS5 only asks when more than Saved Data is selected is not known yet. If an upload stops although only Saved Data is selected, this rule is wrong.
+- The plan, the days left and the cloud space of a real account with Priority.
 - Whether the 25 GB of the cloud are for all backups together. GarlicTransfer describes it that way.
+- The messages for used-up transfer keys and a closed free queue.
 - The sizes of shared saves. Without an answer from GarlicSaves, no size is shown.
 - Whether GarlicTransfer is listed only once under Data Transfer.
 
@@ -53,7 +42,7 @@ Not tested at all yet:
 2. **Say what happens, nothing more.** Plain words, no small talk, no technical terms outside the log.
 3. **Nothing is lost by surprise.** Before something is replaced or deleted, the app says what goes and what stays.
 4. **Few menus.** What is used every day is a button. The rest is in one menu, sorted by how often it is needed.
-5. **Quiet by default.** The app does little by itself, to save battery, data and room.
+5. **Quiet by default.** The app does little automatically, to save battery, data and space.
 
 ## What Was Decided
 
@@ -63,10 +52,13 @@ Not tested at all yet:
 - An upload follows the ticks. Ticked saves go up with their edits, the others go along unchanged.
 - Backups on the iPad are normal files, not ZIPs. They share their room with the saves, so only edited files take any. ZIP backups of old versions do not have to be supported.
 - **Backup / Restore** is only in **Manage**.
+- An upload is for saves only. If the PS5 asks for console settings, the upload ends and nothing is answered. The window says to select only Saved Data.
 
 **Cloud**
 
-- Nothing is sent by itself. The app asks each time whether the original or the edits go to the cloud.
+- Nothing is sent automatically. The app asks each time whether the original or the edits go to the cloud.
+- GarlicSaves is not known to send the space left. The app counts the sizes of all backups in the account, also those it does not list, and takes them from 25 GB.
+- From 80% on, the space left is orange, with a triangle. A full cloud says **No space left** and stays orange, because red is for deleting.
 - A cloud backup comes back as a version of its own and replaces nothing.
 - The files are the same as in GarlicTransfer for Mac and PC.
 - While edits are encrypted for it, the window says that the app has to stay open until the upload starts. If iPadOS does not take over the upload, the app sends it itself and says to keep it open.
@@ -87,11 +79,28 @@ Not tested at all yet:
 
 - There is no advertising. Priority has its page in Settings, and one link where a free account cannot go on.
 - The app shows no prices, because GarlicSaves changes them. They are on its plans page.
+- GarlicSaves gives the longer plans one name, so the days left come from the end date, never from the name.
+- With 7 days or less and no automatic renewal, the days turn orange, with a triangle.
+- The days left and the cloud space are also in PS5 Status. Without Priority or cloud backups, that part is left out.
+- The app asks for cloud access again as soon as the plan changes.
+
+**The Free Queue**
+
+- A full free queue does not stop the PS5, because transfer keys have an allowance of their own. **Import from PS5** and uploads without edits only stop when the queue is closed.
+- When the transfer keys are used up, the app says so and does not try again.
+
+**GarlicSaves Account**
+
+- To use another account, sign out first. **Sign Out** is at the bottom of the GarlicSaves page, asks first and waits until no job runs. The saves stay on the iPad.
+- Signed out, or when the sign-in is no longer valid, the page is empty apart from **Sign In**.
+- The page of the account at GarlicSaves opens from the Account line.
 
 **The App Itself**
 
 - PS5 saves only, no PS4.
 - iPad only for now. No iPhone version and no translations.
+- Mode, Theme, App Icon, Text Size and the covers are on one page, **Appearance**. Only Custom Theme has a page of its own.
+- Themes and app icons are named by their colour, without a story.
 - Credits are in the README and in [Work by Others](THIRD_PARTY_NOTICES.md), not in the code.
 
 ## Words
@@ -122,6 +131,9 @@ One name for each thing. If a word is not here, look for the closest one before 
 | No shared saves for this game | Nobody has shared a save for this game yet |
 | This save is too large | This save has grown too big |
 | No longer exists | Is gone |
+| Waiting for your PS5 to accept | Waiting for your PS5 to agree |
+| The game of this save is unknown | The save does not say which game it is for |
+| Your edits are included | Your edits go along |
 
 ### Saves Coming and Going
 
@@ -193,9 +205,9 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 | From Community | Shared by somebody else |
 | From another account | It belongs to another PSN account |
 | Owner unknown | The file does not say whose it is |
-| Original from PS5 | The untouched copy, without edits |
+| Original from PS5 | The untouched copy, without edits. The same name in every menu |
 | Earlier Copies | Older versions of the same game |
-| PS5 Backup | A save the PS5 made by itself |
+| PS5 Backup | A backup the PS5 made automatically |
 
 ### Accounts
 
@@ -209,6 +221,25 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 - Always say what stays: **Nothing on your PS5 is touched.**
 - **Remove** takes a line off a list. The save itself stays.
 - **Undo Changes** brings a file back. **Put Back** does the same for a deleted one.
+
+### GarlicSaves and Priority
+
+| Say | Not |
+|---|---|
+| 28 days left, Renews in 12 days | Expires soon |
+| Renews automatically, No automatic renewal | |
+| 18.8 GB left, 25% of 25 GB used | 6.2 GB of 25 GB |
+| Get Priority, Renew Priority, Manage Priority | Buy, Upgrade |
+| Free queue | Free line |
+| Sign Out | Sign In Again |
+
+### Appearance
+
+| Say | Not |
+|---|---|
+| Mode | Light or Dark |
+| Refresh Covers | New Pictures |
+| Display, as the heading in Settings | Look |
 
 ### Finding the PS5
 
@@ -245,7 +276,7 @@ A colour always has a meaning. Nothing is coloured only to look nice.
 | Green | Done | `#5BD67A` | `#1D7A36` |
 
 - Red buttons are `#B0453B` with white words.
-- Gold is the accent of the standard theme, Golden Garlic. Another theme brings its own accent, which then takes the place of gold. Orange, red and green stay the same in every theme.
+- Gold is the accent of the standard theme. Another theme brings its own accent, which then takes the place of gold. Orange, red and green stay the same in every theme.
 - Light pages use the darker colours, because small words in the bright ones are hard to read there.
 - Words on a filled button are black or white, whichever is easier to read.
 - Colour is never the only sign. A check mark, a triangle or a word says the same.
@@ -254,14 +285,16 @@ A colour always has a meaning. Nothing is coloured only to look nice.
 
 | Theme | Page | Cards | Accent |
 |---|---|---|---|
-| Golden Garlic (standard) | `#131417` | `#1B1D21` | `#E6BE63` |
-| Garlic Classic | `#0B0F14` | `#161D27` | `#4A90D9` |
-| Spicy Garlic | `#0A1117` | `#16242E` | `#AD5260` |
-| Chill Onion | `#101316` | `#1B2328` | `#64D2E0` |
-| Evil Onion | `#17101E` | `#281B34` | `#C28AFF` |
-| Green Onion | `#101811` | `#18291D` | `#8ADE72` |
-| Onion (light) | `#FAFAFA` | `#F0F3F7` | `#246CA8` |
-| Neon Green | `#000000` | `#101410` | `#39FF14` |
+| Gold (standard) | `#131417` | `#1B1D21` | `#E6BE63` |
+| Blue | `#0B0F14` | `#161D27` | `#4A90D9` |
+| Red | `#0A1117` | `#16242E` | `#AD5260` |
+| Teal | `#101316` | `#1B2328` | `#64D2E0` |
+| Purple | `#17101E` | `#281B34` | `#C28AFF` |
+| Green | `#101811` | `#18291D` | `#8ADE72` |
+| White (light) | `#FAFAFA` | `#F0F3F7` | `#246CA8` |
+| Neon | `#000000` | `#101410` | `#39FF14` |
+
+White switches the app to Light and Neon to Dark. Another theme brings back the mode from before.
 
 ### Sizes
 
@@ -299,7 +332,7 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 - The title is at the top left and the X at the top right.
 - Closing a window never stops a job. The bar at the bottom brings it back.
 - Notes that should be read first have an orange triangle and stand above the buttons.
-- iPadOS 17 chooses the size of a window by itself. The sizes above need iPadOS 18 or newer.
+- iPadOS 17 chooses the size of a window. The sizes above need iPadOS 18 or newer.
 
 ### Questions
 
@@ -385,11 +418,11 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 
 - **On the iPad:** a backup covers all saves of a game. Only edited files take extra room, because the untouched copies are kept anyway. The app keeps the last 10 of each game, as normal files in the Files app.
 - **In the cloud:** a copy of a whole game on GarlicSaves. It comes back as a version of its own and replaces nothing. GarlicTransfer for Mac and PC reads the same backups.
-- Nothing is backed up to the cloud by itself, and the app asks before it uses mobile data.
+- Nothing is backed up to the cloud automatically, and the app asks before it uses mobile data.
 
 ### Battery, Data and Room
 
-- In Low Power Mode, the app does not search for the PS5 by itself.
+- In Low Power Mode, the app does not search for the PS5 automatically.
 - Covers are asked for once and then stay on the iPad. A missing one is tried again after an hour, then once a day.
 - Temporary files are deleted after each job, when the app goes to the background and when it starts.
 - The free space is checked before a download.
@@ -409,6 +442,9 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 | One upload to the PS5 | 4 GB |
 | One save at GarlicSaves | 11 GB |
 | One cloud backup | 25 GB |
+| All cloud backups of an account | 25 GB |
+| Transfer keys of a free account | 15 in 12 hours |
+| Saves waiting in the free queue | 500 |
 | One shared save | 2,000 files and 2 GB |
 | Backups on the iPad | The last 10 of each game |
 
