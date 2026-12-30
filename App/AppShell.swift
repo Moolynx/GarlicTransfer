@@ -31,7 +31,7 @@ private enum AppWindow: Identifiable {
     case get, send, region, work, setup, local, status, activity, cloud, cloudJob
     case account(HandoffDraft)
     /// Whose account the files belong to that are picked next.
-    case resignFiles, encryptedFiles(ImportQuestion)
+    case resignFiles
     case facts(SaveEntry), backups(String)
     case pickFiles, pickToResign(String)
     case replace(UUID, SaveFile), newFiles(UUID)
@@ -50,7 +50,6 @@ private enum AppWindow: Identifiable {
         case .cloudJob: return "cloud job"
         case .account(let draft): return "account" + draft.id.uuidString
         case .resignFiles: return "resign"
-        case .encryptedFiles: return "encrypted"
         case .facts(let entry): return "facts" + entry.id.uuidString
         case .backups(let game): return "backups" + game
         case .pickFiles: return "pick"
@@ -132,7 +131,6 @@ private enum AppWindow: Identifiable {
     private func closed() {
         // The upload window forgets its games only when nothing is on its way.
         if window == nil, !model.working, model.transferProblem == nil, !comeBack, nextWindow == nil { choice = SendChoice() }
-        if window == nil { model.heldImport = nil }
         offerExport()
         guard !covered, let next = nextWindow else { return }
         nextWindow = nil
@@ -215,7 +213,7 @@ private enum AppWindow: Identifiable {
         if model.problem != nil {
             jobs = []
             // A failed encryption can still go on later. Anything else is over.
-            if model.problemOperation != .encrypt { forget() }
+            if model.problemOperation != .encrypt, !model.isForUpload(model.workRun) { forget() }
             return
         }
         // It starts once the PS5 is done, and comes back here after that.
@@ -324,13 +322,6 @@ private enum AppWindow: Identifiable {
             }
         case .resignFiles:
             ImportAccountWindow(model: model, look: look, title: "Re-sign a Save") { if let target = try? model.targetAccount() { open(.pickToResign(target)) } }
-        case .encryptedFiles(let question):
-            ImportAccountWindow(model: model, look: look, title: "Keep It Encrypted", unchanged: true) {
-                guard let target = try? model.targetAccount() else { return }
-                forget()
-                // They are here to be sent, so the upload window comes next.
-                model.add(question, .asTheyAre(target)) { ids in uploadReady = ids; uploadAfter = true }
-            }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
         case .backups(let game): BackupsWindow(model: model, library: library, cloud: model.cloud, game: game, look: look, showCloud: { open(.cloudJob) }) { self.window = nil }
         case .pickFiles: picker { model.importPicked($0) }
@@ -349,7 +340,11 @@ private enum AppWindow: Identifiable {
             model.importQuestion.map { files in
                 AppQuestion(id: files.id, title: files.files.count == 1 ? "This Save Is Encrypted" : "These Saves Are Encrypted", answers: [
                     .init(title: "Decrypt", detail: "To open and edit it here") { model.add(files, .decrypt) },
-                    .init(title: "Keep Encrypted", detail: "To upload it as it is, if it was already made for your account") { model.heldImport = files.folder; open(.encryptedFiles(files)) }], cancelled: { model.drop(files) })
+                    .init(title: "Keep Encrypted", detail: "To upload it without edits. It is signed for your account first") {
+                        forget()
+                        // They are here to be sent, so the upload window comes next. Whose they are does not matter before that.
+                        model.add(files, .asTheyAre("")) { ids in uploadReady = ids; uploadAfter = true }
+                    }], cancelled: { model.drop(files) })
             }
         }, set: { if $0 == nil { model.importQuestion = nil } })
     }

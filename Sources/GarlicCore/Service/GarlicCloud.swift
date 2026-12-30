@@ -98,29 +98,4 @@ extension GarlicSaves {
         struct Place: Decodable { let url: String }
         return try storage(try read(Place.self, from: try await ask(request("api/v1/cloud/download", json: ["id": id]), patience: 45)).url, id)
     }
-
-    /// Reads the start of a backup, to know whose it is before all of it is downloaded.
-    /// - Returns: nil when the storage does not give a part of a file.
-    public func cloudHead(_ place: URL) async throws -> CloudFile.Head? {
-        var request = URLRequest(url: place, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        request.setValue("bytes=0-\(CloudFile.longestHead + 7)", forHTTPHeaderField: "Range")
-        #if canImport(FoundationNetworking)
-        let (bytes, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 206 else { return nil }
-        return try CloudFile.head(bytes)?.head
-        #else
-        let (bytes, response) = try await session.bytes(for: request)
-        defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 206 else { return nil }
-        var start = Data(), wanted = 8
-        for try await byte in bytes {
-            start.append(byte)
-            guard start.count == wanted else { continue }
-            if let found = try CloudFile.head(start) { return found.head }
-            guard wanted == 8 else { return nil }
-            wanted = 8 + start[4..<8].reduce(0) { $0 << 8 | Int($1) }
-        }
-        return nil
-        #endif
-    }
 }

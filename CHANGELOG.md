@@ -2,6 +2,26 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.2.0
+
+30 December 2026, based on GarlicTransfer 0.4.32
+
+**Saves from Elsewhere**
+- **Upload to PS5** signs saves of another PSN account for yours, as part of preparing the upload. Edited saves are encrypted for you, the others re-signed, each with one job.
+- Saves for another region of a game are changed to the one on your PS5 on the way.
+- Such saves say **From another account** or **Owner unknown**. Nothing is refused any more: a cloud backup of another account can be imported, and saves from another PS5 can be uploaded.
+- The upload window shows the **Account** they go to. With several accounts, it asks who the saves are for. It also says when they take the place of your own saves.
+- **Keep Encrypted** no longer asks whose the save is.
+- The signed copies are only made for the upload, and deleted afterwards.
+
+**Games**
+- The dates of a game open and close with a tap. The newest one is open. A closed one shows where it is from, how many saves it has and what is edited.
+- Selecting a closed date takes all its saves, and a search opens every date with a match.
+
+**PS5**
+- **Details** while connecting, importing and uploading is a list in plain words, with how long each step took, like in the other windows. The technical lines are still in Copy Log, Share Log and the log page.
+- What runs is marked with the same dot everywhere.
+
 ## 1.1.0
 
 29 December 2026, based on GarlicTransfer 0.4.32

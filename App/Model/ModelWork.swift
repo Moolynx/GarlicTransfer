@@ -97,7 +97,7 @@ extension Model: WorkHost {
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async {
         let all = workRun?.items ?? [], done = items.filter { all.contains($0.id) && $0.isDone }.count
         workProgress.count(finished: done, total: max(1, all.count))
-        for item in items where ids.contains(item.id) { await shelve(item, folder: folders[item.id]) }
+        for item in items where ids.contains(item.id) && item.passing != true { await shelve(item, folder: folders[item.id]) }
     }
 
     // MARK: Starting
@@ -127,13 +127,16 @@ extension Model: WorkHost {
         problem = nil
         problemOperation = operation
         interrupted = nil
-        workRun = WorkRun(operation: operation, items: batch.map(\.id))
+        // For an upload, the window shows everything that belongs to it.
+        let all = together.isEmpty ? batch.map(\.id) : together + batch.map(\.id).filter { !together.contains($0) }
+        workRun = WorkRun(operation: operation, items: all)
         running = operation
         defer {
             running = nil
             try? FileManager.default.removeItem(at: stagingFolder)
         }
-        workProgress.begin(.init(operation), subject: subject(batch), total: batch.count)
+        workProgress.begin(.init(operation), subject: subject(batch), total: all.count)
+        if all.count > batch.count { workProgress.count(finished: items.filter { all.contains($0.id) && $0.isDone }.count, total: all.count) }
 
         func finished() -> Int {
             let ids = Set(batch.map(\.id)), done = Set(items.filter { ids.contains($0.id) && $0.isDone }.map(\.id))
@@ -293,13 +296,15 @@ extension Model: WorkHost {
     /// Ends the work and takes what is not done out of the line. No save is deleted.
     func stop(_ operation: GarlicCore.Operation) {
         waitingForPS5.removeAll { $0 == operation }
-        let current = task
+        // An upload may wait for several kinds of job.
+        let current = task, made = Set(workRun?.items ?? []), upload = isForUpload(workRun)
         current?.cancel()
         Task {
             await current?.value
             guard !busy else { return }
             interrupted = nil
-            await takeOut(Set(line.pending(operation).filter { $0.isOpen && line.canRemove($0) }.map(\.id)))
+            let more = upload ? items.filter { $0.passing == true || made.contains($0.id) } : []
+            await takeOut(Set((line.pending(operation) + more).filter { $0.isOpen && line.canRemove($0) }.map(\.id)))
         }
     }
 }

@@ -59,21 +59,8 @@ private struct TraceSteps: View {
 
     private func row(_ step: WorkTrace.Step) -> some View {
         let running = !trace.isOver && step.ended == nil
-        return HStack(alignment: .firstTextBaseline, spacing: 14) {
-            StepMark {
-                if step.trouble != nil { Image(systemName: "exclamationmark.triangle").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.orange) }
-                else if running { ProgressView().controlSize(.small) }
-                else { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green) }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: step.title(operation, running: running)).font(.subheadline)
-                ForEach(Array(step.facts(running: running, size: size).enumerated()), id: \.offset) { _, words in
-                    Text(verbatim: shown(words)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            Text(verbatim: WorkClock.text(step.seconds(Date()))).font(.footnote).foregroundStyle(.secondary)
-        }.monospacedDigit().padding(.vertical, 9).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }.accessibilityElement(children: .combine)
+        return DetailRow(title: step.title(operation, running: running), facts: step.facts(running: running, size: size).map(shown), time: WorkClock.text(step.seconds(Date())),
+                         state: step.trouble != nil ? .trouble : running ? .now : .done, look: look)
     }
     var body: some View { ForEach(trace.steps) { row($0) } }
 }
@@ -119,7 +106,7 @@ struct WorkPage: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: model.workTitle(item)).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 if case .failed(let words) = state { Text(verbatim: words).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                else { Text(verbatim: [model.regionWords(item), model.size(model.workBytes(item))].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+                else { Text(verbatim: [purpose(item), model.regionWords(item), model.size(model.workBytes(item))].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if model.canSendAgain(item) {
@@ -132,7 +119,15 @@ struct WorkPage: View {
     // MARK: Changing the region and re-signing
 
     /// A copy is made for somewhere else, and the original stays.
-    private var makesCopy: Bool { model.shownWork?.operation == .resign || items.contains { model.regionWords($0) != nil } }
+    private var makesCopy: Bool { !forUpload && (model.shownWork?.operation == .resign || items.contains { model.regionWords($0) != nil }) }
+    private var forUpload: Bool { model.isForUpload(model.shownWork) }
+    /// "Re-signing for Moo"
+    private func purpose(_ item: WorkItem) -> String? {
+        guard forUpload else { return nil }
+        if item.operation == .decrypt { return item.isDone ? "Decrypted" : "Decrypting" }
+        let name = model.personName(item.account.lowercased()), done = item.isDone
+        return (item.operation == .resign ? (done ? "Re-signed" : "Re-signing") : (done ? "Encrypted" : "Encrypting")) + (name.isEmpty ? "" : " for " + name)
+    }
     /// The four steps of one save.
     private func steps(_ item: WorkItem) -> some View {
         let job = item.leader ?? item.id, step = work.step(job), now: Int, end: String
@@ -232,6 +227,9 @@ struct WorkPage: View {
                     ForEach(items) { row($0) }
                     if makesCopy, items.count == 1 { steps(items[0]) }
                     Rectangle().fill(look.line).frame(height: 1)
+                    if forUpload, !over {
+                        Text("Your copies on this \(Here.device) stay unchanged.").font(.footnote).foregroundStyle(.secondary).padding(.top, 14)
+                    }
                     if makesCopy, !over {
                         Text(items.count == 1 ? "Stop deletes the unfinished copy. Your original stays unchanged." : "Stop deletes the unfinished copies. Your originals stay unchanged.")
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
@@ -258,6 +256,7 @@ struct WorkWindow: View {
         let count = run.items.count, going = model.busy || model.restingWork?.operation == run.operation
         let failed = going ? 0 : model.items.filter { run.items.contains($0.id) && !$0.isDone }.count
         if failed > 0 { return failed == 1 ? "1 Save Did Not Work" : "\(failed) Saves Did Not Work" }
+        if model.isForUpload(run) { return going ? "Preparing Your Saves" : "Your Saves Are Ready" }
         if model.items.contains(where: { run.items.contains($0.id) && model.regionWords($0) != nil }) { return going ? "Changing the Region" : "Region Changed" }
         switch run.operation {
         case .decrypt: return going ? (count == 1 ? "Decrypting Your Save" : "Decrypting \(count) Saves") : "Decrypting Is Done"

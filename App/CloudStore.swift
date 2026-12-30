@@ -401,11 +401,9 @@ struct CloudJob: Codable, Equatable {
     }
     private func fetch(_ next: CloudJob, _ backup: CloudBackup) async throws {
         guard let model else { return }
-        guard !model.knownAccounts.isEmpty else { throw GarlicError.told("Connect your PS5 once, or add your PSN account in the settings. Then the app knows who the backup is for.") }
         // The file, and the saves that come out of it.
         if let trouble = model.roomProblem(backup.bytes * 2) { throw GarlicError.told(trouble) }
         let place = try await model.garlic.cloudPlace(backup.id)
-        do { if let head = try await model.garlic.cloudHead(place) { _ = try model.account(for: head) } } catch let error as GarlicError { throw error } catch { try Task.checkCancellation() }
         try Disk.makeFolder(Self.folder(next.id, model.home))
         try Task.checkCancellation()
         ticket?.places = [place]
@@ -447,8 +445,8 @@ struct CloudJob: Codable, Equatable {
             defer { closing = false }
             do {
                 guard let head = try CloudFile.head(try Disk.start(of: file, 1_048_584))?.head else { throw GarlicError.told("The download is incomplete.") }
-                let account = try model.account(for: head), saves = folder.appendingPathComponent("saves", isDirectory: true)
-                let found = try await aside(.userInitiated) { try CloudFile.unpack(file, game: job.game, account: account, into: saves) }
+                let account = model.account(for: head), saves = folder.appendingPathComponent("saves", isDirectory: true)
+                let found = try await aside(.userInitiated) { try CloudFile.unpack(file, game: job.game, into: saves) }
                 try Task.checkCancellation()
                 try model.takeIn(found, game: job.game, account: account)
                 succeed()
@@ -519,13 +517,11 @@ extension Model {
         return Set(all.map { $0.lowercased() }.filter(AccountID.belongsToSomebody))
     }
     /// A backup only says who it belongs to in a way that has to be compared.
-    func account(for head: CloudFile.Head) throws -> String {
-        guard let account = knownAccounts.first(where: head.belongs) else { throw GarlicError.told("This backup is from another PSN account. Add that account in the settings, then import it again.") }
-        return account
-    }
+    /// Nil for the account of somebody the app does not know. An upload signs it for the user.
+    func account(for head: CloudFile.Head) -> String? { knownAccounts.first(where: head.belongs) }
     /// Saves from the cloud become a version of their own, like a copy from the PS5.
-    func takeIn(_ saves: [CloudFile.Save], game: String, account: String) throws {
-        let user = consoleUsers.first { $0.account?.lowercased() == account }, session = UUID(), now = Date()
+    func takeIn(_ saves: [CloudFile.Save], game: String, account: String?) throws {
+        let user = account.flatMap { account in consoleUsers.first { $0.account?.lowercased() == account } }, session = UUID(), now = Date()
         let folder = downloadsFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try Disk.makeFolder(folder)
         do {

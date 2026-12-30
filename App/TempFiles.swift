@@ -35,7 +35,7 @@ enum TempFiles {
 
 @MainActor extension Model {
     /// What is in use, although no job runs.
-    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, importQuestion?.folder, heldImport, uploadFolder, cloud.folder].compactMap { $0 } }
+    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, importQuestion?.folder, uploadFolder, cloud.folder].compactMap { $0 } }
     /// Somebody works with temporary files right now.
     private var usesTempFiles: Bool { busy || transferring || gettingShared || pickingFiles || offering > 0 }
 
@@ -47,12 +47,13 @@ enum TempFiles {
         Task.detached(priority: .utility) { TempFiles.remove(files) }
     }
     func measureTempFiles() async {
-        let files = TempFiles.all(home, but: [], start: true)
+        let files = TempFiles.all(home, but: [], start: true) + passingFolders
         tempBytes = await Task.detached(priority: .utility) { TempFiles.size(files) }.value
     }
     /// The button in the settings.
     func deleteTempFiles() async {
         guard !usesTempFiles else { return }
+        dropPassing()
         let files = TempFiles.all(home, but: usedForNow)
         await Task.detached(priority: .userInitiated) { TempFiles.remove(files) }.value
         await measureTempFiles()

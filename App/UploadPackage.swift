@@ -9,6 +9,8 @@ struct UploadSave: Sendable {
     let original: PS5File?
     /// It goes back exactly as it came.
     var untouched = false
+    /// Its original is not from this PS5, so that one says nothing about its place there.
+    var moved = false
 }
 
 /// All saves of one game that go.
@@ -39,7 +41,7 @@ struct UploadPackage: Sendable {
     static func make(_ games: [UploadGame], account: String?, memory: PS5Memory, in root: URL, now: Date = Date()) throws -> UploadPackage {
         let saves = games.flatMap(\.saves), ids = games.map(\.id)
         guard !games.isEmpty, games.allSatisfy({ !$0.saves.isEmpty && $0.saves.count <= 512 && GameID.isPS5($0.id) }), Set(ids).count == ids.count else { throw GarlicError.told("Choose the saves of PS5 games.") }
-        let originals = saves.compactMap(\.original)
+        let originals = saves.filter { !$0.moved }.compactMap(\.original)
         guard games.allSatisfy({ game in game.saves.allSatisfy { $0.original.map { $0.game == game.id } ?? true } }) else { throw GarlicError.told("These saves belong to more than one game.") }
         guard Set(originals.map(\.user)).count <= 1 else { throw GarlicError.told("These saves belong to more than one user.") }
         guard account != nil || saves.allSatisfy(\.untouched) else { throw GarlicError.told("Choose the account these saves are for.") }
@@ -47,7 +49,7 @@ struct UploadPackage: Sendable {
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try Disk.makeFolder(folder)
         do {
-            let user = try user(account, home: originals.lazy.filter { $0.cloud != true }.map(\.user).first { !$0.isEmpty }, PS5List(memory.list).users)
+            let user = try user(account, home: originals.lazy.map(\.user).first { !$0.isEmpty }, PS5List(memory.list).users)
             let ready = try games.enumerated().map { place, game -> [Ready] in
                 let ready = try game.saves.enumerated().map { index, save in try copy(save, to: folder.appendingPathComponent("\(place)-\(index)")) }
                 guard Set(ready.map { $0.name.lowercased() }).count == ready.count else { throw GarlicError.told("Two of these saves have the same place on the PS5.") }
@@ -63,7 +65,7 @@ struct UploadPackage: Sendable {
                 let game = games[index], entry = entries[index], place = PS5Record.folder(user: user.id, game: game.id)
                 let files = try ready[index].map { save in
                     let path = place + "/" + save.name, record: Data
-                    if let original = save.original, original.cloud != true { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
+                    if let original = save.original { record = try PS5Record.changed(original.record, entry: entry, path: path, size: save.size) } else { record = try PS5Record.new(entry: entry, path: path, size: save.size, saved: now) }
                     return LinkFile(path: path, name: save.name, size: save.size, sha256: save.sha256, record: record, url: save.file, blocks: save.blocks)
                 }
                 return LinkUpload.Game(name: GameTitles.name(game.id), entry: entry, files: files, end: game.end.flatMap { PS5Record.isEnd($0, of: entry) ? $0 : nil } ?? PS5Record.end(of: entry))
@@ -109,7 +111,7 @@ struct UploadPackage: Sendable {
                 // With or without "sdimg_" in front, it is the same save.
                 guard SharedSaves.key(own) == SharedSaves.key(original.name), PS5Image.isImage(file) else { throw GarlicError.told("“\(own)” does not belong in the place of “\(original.name)”.") }
             }
-            return Ready(name: original.name, file: file, size: read.size, sha256: read.sha256, blocks: read.blocks, original: original)
+            return Ready(name: original.name, file: file, size: read.size, sha256: read.sha256, blocks: read.blocks, original: save.moved ? nil : original)
         }
         guard PS5Image.isImage(file), PS5Image.isSlot(own) else { throw GarlicError.told("“\(own)” is not an encrypted PS5 save.") }
         return Ready(name: own, file: file, size: read.size, sha256: read.sha256, blocks: read.blocks, original: nil)

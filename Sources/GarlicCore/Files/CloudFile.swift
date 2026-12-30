@@ -130,10 +130,10 @@ public enum CloudFile {
     }
 
     /// Takes the saves out and compares the checksum. Nothing stays when something is wrong.
-    public static func unpack(_ file: URL, game: String, account: String, into folder: URL) throws -> [Save] {
+    public static func unpack(_ file: URL, game: String, into folder: URL) throws -> [Save] {
         let size = try Disk.size(of: file)
         guard let (head, length) = try head(try Disk.start(of: file, 8 + longestHead)) else { throw GarlicError.told("The download is incomplete.") }
-        guard head.title == game, head.belongs(to: account) else { throw GarlicError.told("This backup is from another game or another PSN account.") }
+        guard head.title == game else { throw GarlicError.told("This backup is from another game.") }
         guard Int64(length) + head.bytes + 32 == Int64(size) else { throw GarlicError.told("The download is incomplete.") }
         try Disk.makeFolder(folder)
         do {

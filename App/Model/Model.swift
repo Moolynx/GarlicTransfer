@@ -101,8 +101,6 @@ import GarlicCore
     @Published var consoleUsers: [PS5User] = []
     /// Encrypted saves were picked or dropped.
     @Published var importQuestion: ImportQuestion?
-    /// Its files, while somebody chooses the account for them.
-    var heldImport: URL?
     /// Everything that arrived since the last start.
     @Published var sessionDownloads: Set<UUID> = []
     @Published var transferHardware: UInt32 = 3
@@ -174,6 +172,8 @@ import GarlicCore
     @Published var finishedWork: FinishedWork?
     /// The saves of the work that is running, or that ran last.
     @Published var workRun: WorkRun?
+    /// Everything that is made ready for one upload, although it takes several kinds of job.
+    var together: [UUID] = []
     /// What was said about it, for Details.
     @Published var workLines: [LogLine] = []
     let workProgress = WorkProgressStore()
@@ -229,6 +229,8 @@ import GarlicCore
         typedAddress = UserDefaults.standard.string(forKey: LastPS5.address) ?? ""
         log("App", "Opened")
         cloud.open(self)
+        // An upload that was never finished does not come back after a day.
+        dropPassing(before: Date().addingTimeInterval(-86_400))
         let known = Set(line.items.map(\.id)).union(downloads.map(\.id))
         guard !lineLost else { return }
         library.prune(known)

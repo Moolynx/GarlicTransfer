@@ -177,13 +177,7 @@ struct JobRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Group {
-                switch state {
-                case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green)
-                case .now: Circle().fill(look.accent).frame(width: 8, height: 8)
-                case .next: Circle().fill(Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
-                }
-            }.frame(width: 20).accessibilityHidden(true)
+            StepSign(state: state, look: look).frame(width: 20).accessibilityHidden(true)
             Text(verbatim: title).font(.subheadline.weight(state == .now ? .medium : .regular)).foregroundStyle(state == .next ? Color.secondary : Color.primary).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             Text(verbatim: end).font(.footnote).foregroundStyle(.secondary).monospacedDigit()

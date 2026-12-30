@@ -150,7 +150,7 @@ extension Model {
         let same = Set(downloads.filter { $0.id != file.id && $0.sum == file.sum && $0.size == file.size }.map(\.id))
         guard !same.isEmpty else { return nil }
         return items.last { item in
-            item.operation == .decrypt && item.isDone && item.source.map(same.contains) == true && result(of: item).map { (try? ZipArchive($0)) != nil } == true
+            item.operation == .decrypt && item.isDone && item.passing != true && item.source.map(same.contains) == true && result(of: item).map { (try? ZipArchive($0)) != nil } == true
         }
     }
 

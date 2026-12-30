@@ -72,41 +72,79 @@ struct DetailsHead: View {
     }
 }
 
-/// Everything the app and the PS5 said, for when something goes wrong.
+/// How far something is: done, going on, still to come, or stopped by something.
+struct StepSign: View {
+    enum State { case done, now, next, trouble }
+    let state: State
+    let look: PadLook
+    var body: some View {
+        switch state {
+        case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green)
+        case .now: Circle().fill(look.accent).frame(width: 8, height: 8)
+        case .next: Circle().fill(Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
+        case .trouble: Image(systemName: "exclamationmark.triangle").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.orange)
+        }
+    }
+}
+
+/// One line under Details: what happened, more about it, and how long it took.
+struct DetailRow: View {
+    let title: String
+    let facts: [String]
+    let time: String
+    let state: StepSign.State
+    let look: PadLook
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            StepMark { StepSign(state: state, look: look) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title).font(.subheadline.weight(state == .now ? .medium : .regular))
+                ForEach(Array(facts.enumerated()), id: \.offset) { _, words in
+                    Text(verbatim: words).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(verbatim: time).font(.footnote).foregroundStyle(.secondary)
+        }.monospacedDigit().padding(.vertical, 9).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }.accessibilityElement(children: .combine)
+    }
+}
+
+/// What happened with the PS5 so far, in plain words. The technical lines are in the log.
 struct TransferDetails: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @ObservedObject var model: Model
     let look: PadLook
     @State private var open = false
-    private var lines: [LogLine] { model.transferLines }
 
-    private func line(_ line: LogLine) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(line.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits)).foregroundStyle(.secondary)
-            Text(verbatim: line.words).frame(maxWidth: .infinity, alignment: .leading)
-        }.font(.system(.caption, design: .monospaced)).id(line.id)
+    private func row(_ event: TransferStory.Event, _ now: Date) -> some View {
+        DetailRow(title: model.shown(event.title, privacy: privacyMode), facts: event.fact.isEmpty ? [] : [model.shown(event.fact, privacy: privacyMode)], time: WorkClock.text(event.seconds(now)),
+                  state: event.state == .done ? .done : event.state == .now ? .now : .trouble, look: look)
     }
-    private var box: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) { ForEach(lines) { line($0) } }.padding(12)
-            }
-            .frame(height: 200).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.ground)).textSelection(.enabled)
-            .onChange(of: lines.last?.id, initial: true) { _, last in if let last { scroll.scrollTo(last, anchor: .bottom) } }
-        }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             DetailsHead(open: $open) { model.transferReport }
-            if open { box.padding(.bottom, 8) }
+            if open {
+                let story = model.transferStory
+                if story.events.isEmpty { Text("Nothing has happened yet.").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 12) }
+                // Only what goes on needs the clock.
+                ForEach(story.events) { event in
+                    if event.state == .now { TimelineView(.periodic(from: event.began, by: 1)) { clock in row(event, clock.date) } } else { row(event, event.began) }
+                }
+                Rectangle().fill(look.line).frame(height: 1).padding(.bottom, 8)
+            }
         }
+    }
+}
+extension Model {
+    var transferStory: TransferStory {
+        TransferStory(transferLines.map { ($0.date, $0.words, $0.problem == true) }, running: transferring) { GameTitles.name($0) }
     }
 }
 
 /// One line of a list of steps: done, going on, or still to come.
 struct TransferStep: View {
-    enum State { case done, now, next }
+    typealias State = StepSign.State
     let title: LocalizedStringKey
     var detail: Text?
     let state: State
@@ -114,20 +152,14 @@ struct TransferStep: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            StepMark {
-                switch state {
-                case .done: Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.green)
-                case .now: ProgressView().controlSize(.small)
-                case .next: Circle().fill(Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
-                }
-            }
+            StepMark { StepSign(state: state, look: look) }
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.callout.weight(.medium)).foregroundStyle(state == .next ? Color.secondary : Color.primary)
-                if let detail, state == .now { detail.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Text(title).font(.subheadline.weight(state == .now ? .medium : .regular)).foregroundStyle(state == .next ? Color.secondary : Color.primary)
+                if let detail, state == .now { detail.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 13).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
+        .padding(.vertical, 9).frame(minHeight: 48).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }
 }

@@ -236,7 +236,7 @@ struct TransferBarText {
 
     /// Every message goes to the log and to Details. Lines in brackets are only for those.
     private func tell(_ message: String, problem: Bool = false) {
-        let line = LogLine(date: Date(), topic: "PS5", words: String(hidingPeople(message).prefix(1000)))
+        let line = LogLine(date: Date(), topic: "PS5", words: String(hidingPeople(message).prefix(1000)), problem: problem ? true : nil)
         transferLines.append(line)
         if transferLines.count > 400 { transferLines.removeFirst(100) }
         log("PS5", message, problem: problem)
@@ -476,7 +476,7 @@ struct TransferBarText {
         self.porch = nil
         // If they are still being opened, the upload does that itself.
         porch?.cancel()
-        let record = sets.record
+        let record = sets.record, passed = sets.passed
         sendConnected = false
         sendPhase = .preparing
         transfer(.send) { [self] in
@@ -502,7 +502,8 @@ struct TransferBarText {
             let open = await porch?.value
             try await PS5Transfers.sendSaves(prepare, to: console, through: open, approval: approval, api: garlic, report: report, progress: progress)
             sendPhase = .sent
-            library.recordUpload(record)
+            library.recordUpload(record, passed: passed)
+            dropPassing()
             // The next step it offers is done.
             if finishedWork?.operation != .decrypt { finishedWork = nil }
             tell("Uploaded to PS5")

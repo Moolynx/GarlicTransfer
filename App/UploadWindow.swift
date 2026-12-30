@@ -13,12 +13,15 @@ import GarlicCore
     /// Closed while the saves were still being made ready, so the app has to come back.
     let hidWhilePreparing: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.ask) private var ask
     @State private var choosingGame = false
     @State private var moreCopies = false
     /// The game whose versions are listed again after one was picked.
     @State private var changing: String?
     /// The button was pressed, and edited saves are being encrypted.
     @State private var preparing = false
+    /// How often it went on after an interruption.
+    @State private var again = 0
     @State private var lookingAtPS5 = false
     @State private var narrow = false
     @State private var check: AccountCheck?
@@ -53,10 +56,10 @@ import GarlicCore
         set.chosen = choice.title
         return set
     }
-    /// Nil while a version still has to be picked.
+    /// Nil while a version still has to be picked. It is also known by then whose saves they are.
     private var plans: [SendSet]? {
         let games = games, sets = games.compactMap { plan($0) }
-        return games.isEmpty || sets.count < games.count ? nil : sets
+        return games.isEmpty || sets.count < games.count ? nil : model.signed(sets, for: choice.account)
     }
 
     // MARK: What is still missing
@@ -88,17 +91,15 @@ import GarlicCore
     /// The first thing in the way, in words.
     private func reason(_ sets: [SendSet], _ key: AccountKey?) -> String? {
         if model.searching { return "Searching for your PS5…" }
-        guard let host = model.selectedConsole?.host else { return "Your PS5 was not found on your network." }
+        guard model.selectedConsole != nil else { return "Your PS5 was not found on your network." }
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = model.queueObstacle { return obstacle }
         if model.working { return model.workingWords }
-        if sets.contains(where: { $0.parts.contains { $0.file.map { $0.console != host && $0.cloud != true } ?? false } }) {
-            return "These saves came from another PS5. They can only be uploaded to that one."
-        }
         if sets.severalUsers { return "These games belong to different users of your PS5. Upload them one user at a time." }
         if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "Some saves don't say which game they are for. Upload those on their own." }
         if !model.knowsPS5 { return "The app has to check your PS5 once before it can upload saves." }
+        if sets.outside, sets.accounts.isEmpty { return "Choose the account these saves are for." }
         return accountProblem(key)
     }
 
@@ -106,9 +107,10 @@ import GarlicCore
 
     private func go(_ sets: [SendSet]) {
         model.dismissProblem()
-        guard !sets.toEncrypt.isEmpty else { return model.startUpload(sets) }
+        guard !sets.isReady else { return model.startUpload(sets) }
         preparing = true
-        encrypt(sets.toEncrypt)
+        again = 0
+        if sets.outside { model.makeReady(sets) } else { encrypt(sets.toEncrypt) }
         Task {
             // If the work could not even start, do not wait for it.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -121,7 +123,13 @@ import GarlicCore
         try? await Task.sleep(nanoseconds: 700_000_000)
         guard preparing, !model.busy else { return }
         for _ in 0..<80 {
-            guard let sets = plans, sets.toEncrypt.isEmpty, model.problem == nil else { break }
+            guard let sets = plans, model.problem == nil else { break }
+            if !sets.isReady {
+                // It takes several kinds of job, and only one of them may have gone on after an interruption.
+                guard sets.outside, again < 3, model.interrupted == nil else { break }
+                again += 1
+                return model.makeReady(sets)
+            }
             let key = accountKey(sets)
             if !checking(key) {
                 if reason(sets, key) == nil { preparing = false; go(sets); return }
@@ -256,7 +264,7 @@ import GarlicCore
                         Text(verbatim: part.entry.title).font(.subheadline).lineLimit(1).truncationMode(.middle)
                         if part.entry.isBackup { BackupTag(look: look) }
                     }
-                    Text(isShared(part) && part.entry.edited == nil ? "Shared" : state(part)).font(.footnote).foregroundStyle(part.state.waiting || isShared(part) ? look.accent : Color.secondary)
+                    (part.stranger.flatMap { part.state == .edited ? nil : Text(LocalizedStringKey($0)) } ?? Text(isShared(part) && part.entry.edited == nil ? "Shared" : state(part))).font(.footnote).foregroundStyle(part.state.waiting || isShared(part) ? look.accent : Color.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -264,16 +272,44 @@ import GarlicCore
             else { Text(verbatim: model.size(part.bytes)).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
         }.padding(.vertical, 8).frame(minHeight: 60)
     }
-    private func setting(_ name: LocalizedStringKey, _ value: String) -> some View {
+    private func setting(_ name: LocalizedStringKey, _ value: String, chosen: Bool = true, opens: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(name)
+            Text(name).foregroundStyle(Color.primary)
             Spacer(minLength: 12)
-            Text(verbatim: value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-        }.font(.subheadline).frame(minHeight: 56)
+            Text(verbatim: value).foregroundStyle(chosen ? Color.secondary : look.accent).lineLimit(1).truncationMode(.middle)
+            if opens { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary) }
+        }.font(.subheadline).frame(minHeight: 56).contentShape(Rectangle())
+    }
+    /// Who the saves go to. Saves from outside can go to anybody on this PS5.
+    @ViewBuilder private func account(_ sets: [SendSet]) -> some View {
+        if let set = sets.first(where: \.outside) {
+            let owners = model.uploadOwners(set.title), target = set.target, opens = owners.count > 1 && sets.allSatisfy(\.outside)
+            let name = privacyMode ? "Hidden" : target.map { target in owners.first { $0.account == target }?.name ?? user(set) } ?? "Choose"
+            if opens {
+                Button { whoIsItFor(owners) } label: { setting("Account", target == nil ? "Choose" : name, chosen: target != nil, opens: true) }.buttonStyle(.plain).disabled(preparing || model.working)
+            } else { setting("Account", target == nil ? "Not chosen yet" : name) }
+        } else if let set = sets.first { setting("Account", user(set)) }
+    }
+    private func whoIsItFor(_ owners: [SharedOwner]) {
+        ask(AppQuestion(title: "Who Is It For?", message: "The saves are signed for this account before they are uploaded.", answers: owners.map { owner in
+            AppQuestion.Answer(title: owner.name, detail: owner.own == nil ? "No saves of this game here" : "Has saves of this game here") { choice.account = owner.account }
+        }))
+    }
+    /// What happens to saves of somebody else before they go.
+    private func signingNote(_ sets: [SendSet]) -> Text? {
+        guard sets.contains(where: { $0.strangers || $0.moved != nil }), let account = sets.accounts.first else { return nil }
+        let name = model.personName(account), whose = name.isEmpty ? "your account" : name
+        if let game = sets.compactMap(\.moved).first {
+            return Text(sets.saves == 1 ? "This save is for another version of the game. It is changed to yours, \(game), and signed for \(whose) before it is uploaded."
+                                        : "These saves are for another version of the game. They are changed to yours, \(game), and signed for \(whose) before they are uploaded.")
+        }
+        if sets.saves == 1 { return Text("This save is signed for \(whose) before it is uploaded.") }
+        return Text(sets.count == 1 ? "These saves are signed for \(whose) before they are uploaded." : "The saves from another account are signed for \(whose) before they are uploaded.")
     }
     /// The PS5 user by name, or else the account by the name it has in the settings.
     private func user(_ set: SendSet) -> String {
         if privacyMode { return "Hidden" }
+        if set.outside, let target = set.target { let name = model.personName(target); return name.isEmpty ? target : name }
         if !set.version.user.isEmpty { return set.version.user }
         let account = set.accounts.first ?? ""
         return model.accounts.accounts.first { $0.accountID.lowercased() == account }?.name ?? (account.isEmpty ? "Not chosen yet" : account)
@@ -287,10 +323,13 @@ import GarlicCore
             line
         }
         if choice.games.count == 1 {
-            setting("For", user(set))
+            account([set])
             line
         }
-        if set.game.id != set.title {
+        if let game = set.moved {
+            setting("Game", GameTitles.name(game) + ", " + game)
+            line
+        } else if set.game.id != set.title {
             Button { choosingGame = true } label: {
                 HStack(spacing: 8) {
                     Text("Game").foregroundStyle(Color.primary)
@@ -310,7 +349,7 @@ import GarlicCore
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
                     TransferDetails(model: model, look: look)
-                } else if let problem = model.problem, model.problemOperation == .encrypt {
+                } else if let problem = model.problem, model.problemOperation == .encrypt || model.isForUpload(model.workRun) {
                     WindowNote(text: Text(verbatim: problem.title), look: look)
                 }
             }
@@ -321,16 +360,19 @@ import GarlicCore
             if set.tooBig {
                 WindowNote(text: Text("These saves are more than 4 GB together. The PS5 can't take them in one go, and uploading only some could remove the others. Nothing is uploaded."), look: look)
             }
-            if set.version.cloud {
+            if let signing = signingNote([set]) { signing.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2) }
+            if set.strangers {
+                WindowNote(text: Text(set.parts.count == 1 ? "It takes the place of your own saves of this game." : "They take the place of your own saves of this game."), look: look)
+            } else if set.version.cloud {
                 WindowNote(text: Text("This is a backup from the cloud. It returns the whole game to how it was then."), look: look)
             } else if set.version.source == .console, !set.version.latest {
                 WindowNote(text: Text("This is an earlier copy. It returns the whole game to how it was then."), look: look)
             }
-            if set.version.source != .console, set.version.source != .community, model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
+            if !set.strangers, set.version.source != .console, set.version.source != .community, model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
                 WindowNote(text: Text("Only \(set.parts.count == 1 ? "this save is" : "these saves are") uploaded. Your PS5 may remove the other saves of this game, so keep your copies."), look: look)
             }
             // A game the PS5 has no saves of has nothing to go back to.
-            if !game.versions.contains(where: { $0.source == .console }), model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
+            if !game.versions.contains(where: { $0.source == .console && !model.isForeign($0) }), model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
                 WindowNote(text: Text("There is no copy of your own saves of this game here. Import them from your PS5 first, so you can go back."), look: look)
             }
             if choice.games.count == 1 { trouble([set], key) }
@@ -372,12 +414,17 @@ import GarlicCore
             Text(verbatim: "\(games.count) games, \(sets.saves) saves, \(model.size(sets.bytes))").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 14)
             ForEach(games) { game in line(game, sets.first { $0.game.id == game.id }) }
             line
+            if sets.outside {
+                account(sets)
+                line
+            }
             VStack(alignment: .leading, spacing: 12) {
                 if sets.tooBig { WindowNote(text: Text("These games are more than 4 GB together. The PS5 can't take that in one go. Leave one out and upload it afterwards."), look: look) } else {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: "info.circle").font(.system(size: 15)).accessibilityHidden(true)
                         Text("\(games.count == 2 ? "Both are" : "All are") uploaded in one transfer, so your PS5 only restarts once.\(sets.toEncrypt.isEmpty ? "" : " Your edits are encrypted first.")").fixedSize(horizontal: false, vertical: true)
                     }.font(.subheadline).foregroundStyle(.secondary)
+                    if let signing = signingNote(sets) { signing.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 trouble(sets, key)
             }.padding(.top, 16)
@@ -408,7 +455,7 @@ import GarlicCore
     }
     /// One game with its versions and saves.
     @ViewBuilder private func single(_ game: GameEntries, _ key: AccountKey?) -> some View {
-        let set = plan(game), listing = changing == game.id && choice.games.count == 1
+        let set = plan(game).map { model.signed([$0], for: choice.account)[0] }, listing = changing == game.id && choice.games.count == 1
         head(game.name, game.id, set.map { amount($0) } ?? Text("\(game.versions.count) versions on this \(Here.device)")).padding(.bottom, 20)
         if game.versions.count > 1 {
             // Several games come here to change the version, so their versions are all there at once.
@@ -492,7 +539,7 @@ import GarlicCore
                     step(4, "Choose \(PS5Transfers.uploadName)", "Your PS5 searches for about half a minute first. When it asks for the power button of the other PS5, just wait. This \(Here.device) presses it for you. If it asks what to transfer, leave only Saved Data ticked.")
                     line
                     HStack(spacing: 16) {
-                        ProgressView().controlSize(.small).frame(width: 28)
+                        StepSign(state: .now, look: look).frame(width: 28)
                         Text(verbatim: model.shown(model.transferStep, privacy: privacyMode)).font(.subheadline).foregroundStyle(.secondary)
                     }.frame(minHeight: 52)
                     line

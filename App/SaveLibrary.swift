@@ -95,6 +95,8 @@ struct ImportQuestion:Identifiable {
     var place:GamesPlace?
     /// The save that was looked at last, by game. Its page shows it again.
     var chosen:[String:UUID]=[:]
+    /// Which dates of the games are open.
+    @Published var dates=OpenDates()
     @Published private(set) var parts:[StoredPart]=[]
     /// The picture some games keep inside their saves, by game.
     @Published private(set) var pictures:[String:URL]=[:]
@@ -135,9 +137,10 @@ struct ImportQuestion:Identifiable {
     }
     func room(_ game:String)->Int64? {stored.room?[game]}
     func uploaded(_ id:UUID)->Date? {stored.uploads[id]}
-    func recordUpload(_ ids:Set<UUID>) {
+    /// - Parameter passed: when the copy was made that went instead of an edited save.
+    func recordUpload(_ ids:Set<UUID>,passed:[UUID:Date]=[:]) {
         let now=Date()
-        for id in ids {stored.uploads[id]=now}
+        for id in ids {stored.uploads[id]=passed[id] ?? now}
         write()
     }
     /// Forget saves that no longer exist.
@@ -282,14 +285,14 @@ extension Model {
 
     private func readLibrarySaves() -> [LibrarySave] {
         let jobs = itemIndex, originals = originalIndex
-        let taken = Dictionary(items.filter { $0.operation == .decrypt }.compactMap { job in job.source.map { ($0, job.isDone ? "Decrypted" : "In the queue") } }, uniquingKeysWith: { _, last in last })
+        let taken = Dictionary(items.filter { $0.operation == .decrypt && $0.passing != true }.compactMap { job in job.source.map { ($0, job.isDone ? "Decrypted" : "In the queue") } }, uniquingKeysWith: { _, last in last })
         var result = downloads.map { file in
             LibrarySave(id: file.id, kind: .original, root: file.id, origin: file.id, slot: file.name, gameID: file.game, game: file.gameName, owner: file.userName, account: nil,
                         date: file.arrived, saved: PS5Record.saved(file.record), bytes: Int64(clamping: file.size),
                         session: file.session.uuidString,
                         blocked: taken[file.id] ?? (file.size > UInt64(GarlicSaves.largestSave) || file.size == 0 ? "Too large" : nil))
         }
-        for item in items where item.isDone {
+        for item in items where item.isDone && item.passing != true {
             let origin = line.origin(of: item.id), root = family(of: item.id, jobs, originals)
             // A shared save has no original of its own, but it has a place.
             let source = originals[origin] ?? item.replaces.flatMap { originals[$0] }
@@ -355,7 +358,7 @@ extension Model {
     }
     /// Look for edits and names again. Cheap when nothing changed.
     func refreshLibrary() {
-        let done = items.filter { $0.isDone && $0.operation == .decrypt }
+        let done = items.filter { $0.isDone && $0.operation == .decrypt && $0.passing != true }
         let games = Dictionary(librarySaves().map { ($0.id, $0.gameID) }, uniquingKeysWith: { first, _ in first })
         Task {
             var saves: [SaveLibraryStore.Editable] = []

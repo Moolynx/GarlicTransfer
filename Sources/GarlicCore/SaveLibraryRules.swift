@@ -3,8 +3,10 @@ import Foundation
 /// What to offer next for a save, from the newest facts about it.
 public enum SaveNextStep:Equatable,Sendable {
     case decrypt,edit,encrypt,upload,done
-    public static func next(decrypted:Date?,edited:Date?,encrypted:Date?,uploaded:Date?)->SaveNextStep {
+    public static func next(decrypted:Date?,edited:Date?,encrypted:Date?,uploaded:Date?,passed:Date?=nil)->SaveNextStep {
         guard decrypted != nil || encrypted != nil else{return .decrypt}
+        // It went to the PS5 with a copy that was only made for that.
+        if let edited,let passed,passed>=max(edited,encrypted ?? .distantPast) {return .done}
         if let edited,edited>(encrypted ?? .distantPast) {return .encrypt}
         if let encrypted {return (uploaded ?? .distantPast)>=encrypted ? .done : .upload}
         return .edit

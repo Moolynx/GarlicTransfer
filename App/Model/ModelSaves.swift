@@ -11,7 +11,7 @@ extension Model {
 
     /// Can be decrypted, and nobody asked for that yet.
     var undecrypted: [PS5File] {
-        let taken = Set(items.filter { $0.operation == .decrypt }.compactMap(\.source))
+        let taken = Set(items.filter { $0.operation == .decrypt && $0.passing != true }.compactMap(\.source))
         return downloads.filter { !taken.contains($0.id) && $0.size > 0 && $0.size <= UInt64(GarlicSaves.largestSave) }
     }
 
@@ -60,28 +60,7 @@ extension Model {
         guard !busy, !lineLost, !ids.isEmpty else { return }
         let going = start ?? switches.startAtOnce
         launch { [self] in
-            status = "Preparing your saves"
-            workProgress.begin(.init(operation), subject: "", total: ids.count)
-            var ready = 0, atOnce = Set<UUID>(), trouble: (any Error)?
-            for id in ids {
-                try Task.checkCancellation()
-                do {
-                    let save = try await make(id)
-                    // The same save with older edits would only be in the way.
-                    let old = items.filter { $0.state == .waiting && $0.source == save.item.source && $0.source != nil && $0.operation == operation && $0.account == save.item.account && $0.game == save.item.game }
-                    try add([save])
-                    if !old.isEmpty { try forget(Set(old.map(\.id))) }
-                    ready += 1
-                    // It was done before, so there is nothing to wait for.
-                    if save.item.isDone {
-                        await shelve(save.item)
-                        atOnce.insert(save.item.id)
-                    }
-                } catch is CancellationError { throw CancellationError() } catch {
-                    trouble = trouble ?? error
-                    log(operation.topic, error.localizedDescription)
-                }
-            }
+            let (made, atOnce, trouble) = try await gather(ids, operation, make), ready = made.count
             // Said at the end, because starting the others clears the last problem.
             defer {
                 if let trouble, problem == nil {
@@ -99,6 +78,33 @@ extension Model {
             status = left == 0 ? "Ready" : left == 1 ? "1 save is in the queue." : "\(left) saves are in the queue."
             if left > 0, going, signedIn { try await run(operation) }
         }
+    }
+
+    /// Puts every save in line. What went wrong with some of them comes back with the rest.
+    private func gather(_ ids: [UUID], _ operation: GarlicCore.Operation, _ make: @MainActor (UUID) async throws -> NewSave) async throws -> (made: [UUID], atOnce: Set<UUID>, trouble: (any Error)?) {
+        status = "Preparing your saves"
+        workProgress.begin(.init(operation), subject: "", total: max(1, ids.count))
+        var made: [UUID] = [], atOnce = Set<UUID>(), trouble: (any Error)?
+        for id in ids {
+            try Task.checkCancellation()
+            do {
+                let save = try await make(id)
+                // The same save with older edits would only be in the way.
+                let old = items.filter { $0.state == .waiting && $0.source == save.item.source && $0.source != nil && $0.operation == operation && $0.account == save.item.account && $0.game == save.item.game && $0.passing == save.item.passing }
+                try add([save])
+                if !old.isEmpty { try forget(Set(old.map(\.id))) }
+                made.append(save.item.id)
+                // It was done before, so there is nothing to wait for.
+                if save.item.isDone {
+                    if save.item.passing != true { await shelve(save.item) }
+                    atOnce.insert(save.item.id)
+                }
+            } catch is CancellationError { throw CancellationError() } catch {
+                trouble = trouble ?? error
+                log(operation.topic, error.localizedDescription)
+            }
+        }
+        return (made, atOnce, trouble)
     }
 
     private func forget(_ ids: Set<UUID>) throws {
@@ -130,44 +136,115 @@ extension Model {
     /// - Parameter region: another version of the game, and the key of a save it made, when there is one.
     func encrypt(_ ids: [UUID], for account: String, region: (game: String, key: Data?)? = nil, start: Bool? = nil) {
         guard AccountID.belongsToSomebody(account) else { return }
-        each(ids, .encrypt, start: start) { [self] id in
-            guard let source = line[id], source.isDone, source.operation == .decrypt else { throw GarlicError.told("One of these saves is not decrypted any more.") }
-            let folder = try await shelves.folder(of: id), staging = try staging(), zip = staging.appendingPathComponent("save.zip"), plain = staging.appendingPathComponent("plain.zip")
-            try await aside {
-                let save = try SaveFolder.one(in: folder)
-                guard let region else { return try save.pack(to: zip) }
-                try save.pack(to: plain)
-                try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
-            }
-            var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? source.game)
-            // A shared save keeps its place among the user's own ones.
-            if source.community == true, region == nil, source.owner?.lowercased() == item.account {
-                item.community = true
-                item.shared = source.shared
-                item.replaces = source.replaces
-                item.joins = source.joins
-                item.picked = source.picked
-            }
-            return NewSave(item: item, file: zip)
+        each(ids, .encrypt, start: start) { [self] id in try await packed(id, for: account, region: region) }
+    }
+    /// A decrypted save as the archive GarlicSaves wants.
+    /// - Parameter passing: only for one upload.
+    private func packed(_ id: UUID, for account: String, region: (game: String, key: Data?)?, passing: Bool = false) async throws -> NewSave {
+        guard let source = line[id], source.isDone, source.operation == .decrypt else { throw GarlicError.told("One of these saves is not decrypted any more.") }
+        let staging = try staging(), zip = staging.appendingPathComponent("save.zip"), plain = staging.appendingPathComponent("plain.zip")
+        // One that was only decrypted for this has no folder in the Files app.
+        let archive = source.passing == true ? result(of: source) : nil, folder = archive == nil ? try await shelves.folder(of: id) : nil
+        try await aside {
+            let save = try archive.map { try SaveFolder.unpack($0, to: staging.appendingPathComponent("open")) } ?? SaveFolder.one(in: folder ?? staging)
+            guard let region else { return try save.pack(to: zip) }
+            try save.pack(to: plain)
+            try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
         }
+        var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? (passing ? nil : source.game))
+        if passing { item.passing = true }
+        // A shared save keeps its place among the user's own ones.
+        if source.community == true, region == nil, source.owner?.lowercased() == item.account {
+            item.community = true
+            item.shared = source.shared
+            item.replaces = source.replaces
+            item.joins = source.joins
+            item.picked = source.picked
+        }
+        return NewSave(item: item, file: zip)
     }
 
     /// Signs encrypted saves over to another account: untouched ones, or results.
     func resign(_ ids: [UUID], for account: String, start: Bool? = nil) {
         guard AccountID.belongsToSomebody(account) else { return }
         each(ids, .resign, start: start) { [self] id in
-            let file: URL, game: String?
-            if let original = downloads.first(where: { $0.id == id }) {
-                file = try await copy(original)
-                game = nil
-            } else {
-                guard let item = line[id], item.operation != .decrypt, let result = result(of: item) else { throw GarlicError.told("One of these saves is not encrypted any more.") }
-                file = try staging().appendingPathComponent(result.lastPathComponent)
-                game = item.game
-                try FileManager.default.copyItem(at: result, to: file)
-            }
-            guard PS5Image.isImage(file) else { throw GarlicError.told("“\(file.lastPathComponent)” is not an encrypted PS5 save.") }
+            let (file, game) = try await encrypted(id)
             return NewSave(item: WorkItem(.resign, slot: file.lastPathComponent, input: file.lastPathComponent, account: account.lowercased(), source: id, game: game), file: file)
+        }
+    }
+    /// A copy of an encrypted save, from the PS5 or a result, and the game it was made for.
+    private func encrypted(_ id: UUID) async throws -> (file: URL, game: String?) {
+        let file: URL, game: String?
+        if let original = downloads.first(where: { $0.id == id }) {
+            file = try await copy(original)
+            game = nil
+        } else {
+            guard let item = line[id], item.operation != .decrypt, let result = result(of: item) else { throw GarlicError.told("One of these saves is not encrypted any more.") }
+            file = try staging().appendingPathComponent(result.lastPathComponent)
+            game = item.game
+            try FileManager.default.copyItem(at: result, to: file)
+        }
+        guard PS5Image.isImage(file) else { throw GarlicError.told("“\(file.lastPathComponent)” is not an encrypted PS5 save.") }
+        return (file, game)
+    }
+
+    // MARK: For an upload
+
+    /// Encrypts and signs everything an upload needs, in one go. What was made before stays, so
+    /// it can be called again after an interruption.
+    func makeReady(_ sets: [SendSet]) {
+        guard !busy, !lineLost, sets.accounts.count == 1, let account = sets.accounts.first, AccountID.belongsToSomebody(account) else { return }
+        launch { [self] in
+            guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
+            defer { together = [] }
+            var trouble: (any Error)?
+            defer { if let trouble, problem == nil { problem = PlainProblem(title: "Some saves were left out", advice: trouble.localizedDescription, canRetry: false, technical: trouble.localizedDescription) } }
+            /// What is at GarlicSaves already is not sent once more.
+            @MainActor func open(_ operation: GarlicCore.Operation, _ source: UUID, _ game: String?, passing: Bool = true) -> UUID? {
+                items.last { $0.operation == operation && $0.source == source && $0.game == game && ($0.passing == true) == passing && (operation == .decrypt || $0.account == account) && [.accepted, .sending].contains($0.state) }?.id
+            }
+            @MainActor func collect(_ ids: [UUID], _ operation: GarlicCore.Operation, passing: Bool = true, _ make: @MainActor (UUID) async throws -> NewSave) async throws {
+                let there = ids.compactMap { open(operation, $0, nil, passing: passing) }, new = ids.filter { open(operation, $0, nil, passing: passing) == nil }
+                let done = try await gather(new, operation, make)
+                together += there + done.made
+                trouble = trouble ?? done.trouble
+            }
+            let parts = sets.flatMap { set in set.toSign.map { (part: $0, game: set.moved) } }
+
+            // For another version of the game, encrypted saves are opened first.
+            let shut = parts.filter { $0.part.need == .move && $0.part.state != .edited }
+            let opened = { [self] (id: UUID) in items.last { $0.operation == .decrypt && $0.passing == true && $0.source == id && $0.isDone } }
+            let toOpen = shut.compactMap(\.part.origin).filter { opened($0) == nil }
+            if !toOpen.isEmpty {
+                try await collect(toOpen, .decrypt) { [self] id in
+                    let file = try await self.encrypted(id).file
+                    var item = WorkItem(.decrypt, slot: file.lastPathComponent, input: file.lastPathComponent, source: id)
+                    item.passing = true
+                    return NewSave(item: item, file: file)
+                }
+                try await run(.decrypt)
+                together = []
+            }
+
+            try await collect(parts.filter { $0.part.need == .resign }.compactMap(\.part.origin), .resign) { [self] id in
+                let file = try await self.encrypted(id).file
+                var item = WorkItem(.resign, slot: file.lastPathComponent, input: file.lastPathComponent, account: account, source: id)
+                item.passing = true
+                return NewSave(item: item, file: file)
+            }
+            try await collect(parts.filter { $0.part.need == .encrypt }.compactMap(\.part.origin), .encrypt) { [self] id in try await self.packed(id, for: account, region: nil, passing: true) }
+            try await collect(Array(sets.toEncrypt), .encrypt, passing: false) { [self] id in try await self.packed(id, for: account, region: nil) }
+            for (part, game) in parts where part.need == .move {
+                guard let game, let origin = part.origin, let source = part.state == .edited ? origin : opened(origin)?.id, open(.encrypt, source, game) == nil else { continue }
+                let key = await ownKey(game), done = try await gather([source], .encrypt) { [self] id in try await self.packed(id, for: account, region: (game, key), passing: true) }
+                together += done.made
+                trouble = trouble ?? done.trouble
+            }
+            // In the order they have in the window.
+            let place = Dictionary(sets.flatMap(\.parts).enumerated().compactMap { index, part in part.origin.map { ($0, index) } }, uniquingKeysWith: { first, _ in first })
+            @MainActor func rank(_ id: UUID) -> Int { line[id]?.source.map { place[$0] ?? line[$0]?.source.flatMap { place[$0] } ?? .max } ?? .max }
+            together.sort { rank($0) < rank($1) }
+            for operation in [GarlicCore.Operation.encrypt, .resign] where line.pending(operation).contains(where: \.isOpen) { try await run(operation) }
         }
     }
 
@@ -260,7 +337,7 @@ extension Model {
     }
     /// The key of a save that the user's own version of the game made. Some games want it.
     private func ownKey(_ game: String) async -> Data? {
-        let made = items.filter { $0.isDone && $0.operation == .decrypt && $0.community != true && gameID(of: $0.id) == game && cameFromConsole($0.id) }.compactMap { result(of: $0) }
+        let made = items.filter { $0.isDone && $0.operation == .decrypt && $0.community != true && $0.passing != true && gameID(of: $0.id) == game && cameFromConsole($0.id) }.compactMap { result(of: $0) }
         guard let newest = made.last else { return nil }
         guard let found = try? await aside(.userInitiated, { try RegionChange.sample(newest) }), found.game == game else { return nil }
         return found.key
@@ -338,7 +415,7 @@ extension Model {
         Task {
             defer { shelving = false }
             for file in downloads { await shelve(file) }
-            for item in items { await shelve(item) }
+            for item in items where item.passing != true { await shelve(item) }
         }
     }
 
@@ -589,7 +666,7 @@ extension Model {
         for _ in 0..<2 {
             guard canManageSaves else { return }
             var gone = Set<UUID>()
-            for item in items where item.isDone && (item.operation == .decrypt || library.uploaded(item.id) == nil) && line.made(from: [item.id]).isEmpty {
+            for item in items where item.isDone && item.passing != true && (item.operation == .decrypt || library.uploaded(item.id) == nil) && line.made(from: [item.id]).isEmpty {
                 if await shelves.isGone(item.id) { gone.insert(item.id) }
             }
             guard !gone.isEmpty, canManageSaves, gone.isSubset(of: deletable) else { return }

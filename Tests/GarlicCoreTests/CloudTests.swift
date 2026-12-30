@@ -38,7 +38,7 @@ final class CloudTests: XCTestCase {
 
         let file = folder.appendingPathComponent("all")
         try all.write(to: file)
-        let back = try CloudFile.unpack(file, game: game, account: account, into: folder.appendingPathComponent("out"))
+        let back = try CloudFile.unpack(file, game: game, into: folder.appendingPathComponent("out"))
         XCTAssertEqual(back.map(\.name), ["sdimg_one", "sdimg_two"])
         for (save, before) in zip(back, saves) {
             XCTAssertEqual(try Data(contentsOf: save.file), try Data(contentsOf: before.file))
@@ -51,10 +51,10 @@ final class CloudTests: XCTestCase {
         let head = try CloudFile.head(saves, game: game, account: account)
         _ = try CloudFile.write(head, saves.map(\.file), into: parts)
         let good = try whole(parts, 1), file = folder.appendingPathComponent("all"), out = folder.appendingPathComponent("out")
-        func refuse(_ bytes: Data, game: String? = nil, account: String? = nil, line: UInt = #line) throws {
+        func refuse(_ bytes: Data, game: String? = nil, line: UInt = #line) throws {
             try? FileManager.default.removeItem(at: file)
             try bytes.write(to: file)
-            XCTAssertThrowsError(try CloudFile.unpack(file, game: game ?? self.game, account: account ?? self.account, into: out), line: line)
+            XCTAssertThrowsError(try CloudFile.unpack(file, game: game ?? self.game, into: out), line: line)
             XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), line: line)
         }
         var turned = good
@@ -64,7 +64,6 @@ final class CloudTests: XCTestCase {
         try refuse(good + Data([0]))
         try refuse(Data("PK".utf8) + good)
         try refuse(good, game: "PPSA99999")
-        try refuse(good, account: "1111111111111111")
         XCTAssertTrue(head.belongs(to: account))
         XCTAssertFalse(head.belongs(to: "1111111111111111"))
         XCTAssertThrowsError(try CloudFile.head(saves, game: "CUSA12345", account: account))
@@ -119,19 +118,6 @@ final class CloudTests: XCTestCase {
             do { _ = try await bad.startCloud("a.gsbackup", game: "PPSA12345", size: size); XCTFail(wrong) } catch {}
             XCTAssertEqual(FakeGarlic.count("/api/v1/cloud/delete"), 1)
         }
-    }
-
-    func testWhoseItIsBeforeTheDownload() async throws {
-        let saves = [try image("sdimg_one", 5000, 1)], parts = folder.appendingPathComponent("parts")
-        _ = try CloudFile.write(try CloudFile.head(saves, game: game, account: account), saves.map(\.file), into: parts)
-        let all = try whole(parts, 1), place = URL(string: "https://storage.test/pilot/x")!
-        let head = try await FakeGarlic.client { _, _, _ in .init(status: 206, body: all) }.cloudHead(place)
-        XCTAssertEqual(head?.title, game)
-        XCTAssertEqual(head?.belongs(to: account), true)
-        // The storage never gets the sign-in.
-        XCTAssertNil(FakeGarlic.requests[0].request.value(forHTTPHeaderField: "X-Worker-Key"))
-        let none = try await FakeGarlic.client { _, _, _ in .init(status: 200, body: all) }.cloudHead(place)
-        XCTAssertNil(none)
     }
 
     func testTheLineOfATransfer() {

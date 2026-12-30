@@ -1,6 +1,22 @@
 import SwiftUI
 import GarlicCore
 
+/// The dates somebody opened or closed. Without that, the newest one is open.
+struct OpenDates {
+    private static let key="openDates"
+    /// By version, whether it is open. The ones that were touched last are at the end.
+    private var said:[(id:String,open:Bool)]
+    init() {
+        said=(UserDefaults.standard.stringArray(forKey:Self.key) ?? []).map {($0.dropFirst().description,$0.hasPrefix("+"))}
+    }
+    /// - Parameter anyway: whether it is open as long as nobody said anything.
+    func isOpen(_ id:String,anyway:Bool)->Bool {said.last{$0.id==id}?.open ?? anyway}
+    mutating func turn(_ id:String,open:Bool) {
+        said=Array((said.filter{$0.id != id}+[(id,open)]).suffix(300))
+        UserDefaults.standard.set(said.map{($0.open ? "+" : "-")+$0.id},forKey:Self.key)
+    }
+}
+
 /// One game: its saves on the left, by the day they came here, and the files of one of them on the right.
 /// A small window shows the saves first and the files after a tap.
 struct GamePage:View {
@@ -19,6 +35,8 @@ struct GamePage:View {
     @State private var search=""
     @FocusState private var searching:Bool
     @State private var room=CGSize(width:1000,height:700)
+    /// The save that was shown first. Its date is open, too.
+    @State private var first:UUID?
     private var padding:CGFloat {room.width<700 ? 20 : 40}
     private var narrow:Bool {room.width<560}
     private var both:Bool {room.width>=700}
@@ -57,13 +75,17 @@ struct GamePage:View {
         let last=library.chosen[gameID].flatMap{id in game.entries.first{$0.id==id}}
         // An earlier copy only opens when somebody picks it.
         chosen=(last ?? unfinishedEntry(game.tops) ?? game.current.first?.ordered.first ?? game.entries.first)?.id
+        first=chosen
     }
     /// What has just been decrypted is shown, unless somebody looks at the files of another save.
     private func finished(_ work:FinishedWork?,_ game:GameEntries?) {
         guard let work,work.operation == .decrypt,let game else{return}
         let ready=game.entries.filter{entry in entry.copies.contains{work.saves.contains($0.id)}}
         guard let first=ready.first,!ready.contains(where:{$0.id==chosen}) else{return}
-        if game.entries.first(where:{$0.id==chosen})?.editable==nil {chosen=first.id}
+        if game.entries.first(where:{$0.id==chosen})?.editable==nil {
+            chosen=first.id
+            if let day=game.versions.first(where:{$0.entries.contains{$0.id==first.id}}) {library.dates.turn(day.id,open:true)}
+        }
     }
 
     // MARK: Top
@@ -164,22 +186,34 @@ struct GamePage:View {
             return files.isEmpty ? nil : (entry,files)
         }
     }
-    private func dayRow(_ day:Day,_ game:GameEntries)->some View {
-        let version=day.version,name=model.moment(version.date),ids=Set(day.entries.map(\.id)),origin=model.origin(of:version,user:game.shared)
+    /// What a closed date holds: "From Cloud, 3 saves, 1 edited".
+    private func inside(_ day:Day,_ origin:String?)->Text {
+        let count=day.entries.count,edited=day.version.edited
+        let words=Text(verbatim:[origin,count==1 ? "1 save" : "\(count) saves"].compactMap{$0}.joined(separator:", ")).foregroundStyle(.secondary)
+        return edited>0 ? words+Text(verbatim:", \(edited) edited").foregroundStyle(look.accent) : words
+    }
+    /// A tap opens or closes the date. With one date there is nothing to close.
+    private func dayRow(_ day:Day,_ game:GameEntries,open:Bool,alone:Bool)->some View {
+        let version=day.version,name=model.moment(version.date),ids=Set(day.entries.map(\.id)),origin=model.origin(of:version,user:game.shared),turns = !alone && !looking
+        func turn() {withAnimation(.snappy(duration:0.25)) {library.dates.turn(version.id,open:!open)}}
         return HStack(spacing:8) {
+            if !alone {
+                Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Color.primary.opacity(0.8)).rotationEffect(.degrees(open ? 90 : 0)).frame(width:16).accessibilityHidden(true)
+            }
             if picking {tick(ids,name)}
             VStack(alignment:.leading,spacing:2) {
                 Text(verbatim:name).fontWeight(.semibold).foregroundStyle(Color.primary.opacity(0.8))
-                if let origin {Text(verbatim:origin).foregroundStyle(.secondary)}
+                if !open {inside(day,origin)} else if let origin {Text(verbatim:origin).foregroundStyle(.secondary)}
             }
             Spacer(minLength:8)
             Text(verbatim:model.size(version.bytes)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .font(.footnote).lineLimit(1).padding(.horizontal,12).padding(.top,6).frame(minHeight:40).contentShape(Rectangle())
-        .onTapGesture {if picking {picks.turn(ids)}}
-        .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(.isHeader)
+        .font(.footnote).lineLimit(1).padding(.horizontal,12).padding(.top,6).frame(minHeight:!open ? 54 : origin==nil ? 40 : 50).contentShape(Rectangle())
+        .onTapGesture {if turns {turn()} else if picking {picks.turn(ids)}}
+        .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(turns ? [.isHeader,.isButton] : .isHeader)
+        .accessibilityValue(Text(LocalizedStringKey(alone ? "" : open ? "Open" : "Closed"))).accessibilityAction {if turns {turn()}}
     }
-    private func saveRow(_ entry:SaveEntry,_ work:EntryWork?,on:Bool,found:Int)->some View {
+    private func saveRow(_ entry:SaveEntry,_ work:EntryWork?,on:Bool,found:Int,under:Bool)->some View {
         let wide = !both || savesWidth>=320,part=picks.files[entry.id]?.count ?? 0
         return HStack(spacing:11) {
             if picking {tick([entry.id],entry.title,height:58)} else {LockMark(open:entry.editable != nil)}
@@ -196,7 +230,8 @@ struct GamePage:View {
             if wide,entry.isBackup {BackupTag(look:look)}
             if !both {Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)}
         }
-        .padding(.horizontal,12).padding(.vertical,8).frame(minHeight:58)
+        // Below a date that opens and closes, the saves stand a little further in.
+        .padding(.leading,under ? 32 : 12).padding(.trailing,12).padding(.vertical,8).frame(minHeight:58)
         .background(RoundedRectangle(cornerRadius:Corner.row).fill(on && both ? look.soft : Color.clear)).contentShape(Rectangle())
         // While selecting, only the circle ticks it.
         .onTapGesture {choose(entry)}
@@ -207,9 +242,10 @@ struct GamePage:View {
     private func saves(_ game:GameEntries,_ days:[Day],_ shown:UUID?,_ work:[UUID:EntryWork],_ matches:[UUID:Int])->some View {
         ScrollViewReader {scroll in List {
             ForEach(days) {day in
-                dayRow(day,game).plainRow(8)
-                ForEach(day.entries) {entry in
-                    saveRow(entry,work[entry.id],on:entry.id==shown,found:matches[entry.id,default:0])
+                let alone=game.versions.count==1,open=alone || looking || library.dates.isOpen(day.id,anyway:day.id==days.first?.id || day.entries.contains{$0.id==first})
+                dayRow(day,game,open:open,alone:alone).plainRow(8)
+                ForEach(open ? day.entries : []) {entry in
+                    saveRow(entry,work[entry.id],on:entry.id==shown,found:matches[entry.id,default:0],under:!alone)
                         .modifier(SwipedRow(swipes:picking ? nil : RowSwipes(entry,model:model,actions:actions))).plainRow(8)
                 }
             }
@@ -484,7 +520,7 @@ private struct FilesPanel:View {
             } else {
                 let original=entry.step == .decrypt ? entry.original : nil
                 Text("This save is encrypted").font(.headline)
-                Text(original==nil ? "It is uploaded unchanged. The app cannot look inside." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
+                Text(original==nil ? "The app cannot look inside. An upload signs it for your account when it has to." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:340)
                 if let original {
                     PillButton(title:"Decrypt",look:look,style:.strong,height:ButtonHeight.normal) {model.decrypt([original.id])}.disabled(original.blocked != nil || !model.canDecrypt).padding(.top,8)

@@ -247,6 +247,7 @@ extension Model {
     }
     /// Where saves are from, when it was not simply the PS5. With several users it says whose they are.
     func origin(of version:GameVersion,user:Bool)->String? {
+        if isForeign(version) {return "From another account"}
         if version.cloud {return "From Cloud"}
         switch version.source {
         case .console:return user && !UserDefaults.standard.bool(forKey:"privacyMode") ? version.user : nil
@@ -276,14 +277,14 @@ extension Model {
         // The PS5 does not have a shared save, whether somebody edits it or not.
         let changed=facts.edited ?? (original==nil && line[root]?.community == true ? facts.decrypted : nil)
         return SaveEntry(id:root,title:title(of:base),slot:base.slot,owner:base.owner,gameID:base.gameID,game:base.game,copies:copies,
-                         step:SaveNextStep.next(decrypted:facts.decrypted,edited:changed,encrypted:facts.encrypted,uploaded:facts.uploaded),
+                         step:SaveNextStep.next(decrypted:facts.decrypted,edited:changed,encrypted:facts.encrypted,uploaded:facts.uploaded,passed:editable.flatMap{library.uploaded($0.id)}),
                          saved:original?.saved ?? base.date,downloaded:base.date,edited:facts.edited,
                          changes:editable.flatMap{library.changes[$0.id]?.count} ?? 0,bytes:base.bytes)
     }
     /// Jobs that are not finished, by the save they belong to.
     func entryWork()->[UUID:EntryWork] {
         var work:[UUID:EntryWork]=[:]
-        for item in items where !item.isDone {
+        for item in items where !item.isDone && item.passing != true {
             let root=family(of:item)
             work[root]=EntryWork(job:item.leader ?? item.id,operation:item.operation,running:busy && running==item.operation)
         }

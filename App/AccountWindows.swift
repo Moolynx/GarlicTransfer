@@ -280,8 +280,6 @@ struct AccountDraft: Identifiable {
     @ObservedObject var model: Model
     let look: PadLook
     let title: LocalizedStringKey
-    /// The files go to the PS5 as they are, so they must be this person's already.
-    var unchanged = false
     /// Called just before the window closes.
     let choose: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -293,17 +291,13 @@ struct AccountDraft: Identifiable {
             WindowTitle(title: title, close: { dismiss() }) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if unchanged {
-                        Text("It is uploaded unchanged. The app cannot look inside.")
-                            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
-                    }
                     WindowLabel("Who Is It For?")
                     AccountChoices(model: model, look: look,
                                    chosen: Binding(get: { model.accounts.selectedID }, set: { model.selectAccount($0) }), typed: $model.typedAccount)
                     if let error = model.accountsProblem { WindowNote(text: Text(verbatim: error), look: look) }
                 }.padding(.horizontal, 26).padding(.vertical, 8)
             }
-            WindowButton(title: unchanged ? "Add" : "Choose Files", detail: unchanged ? "It only loads if it really belongs to this account." : "The saves will only load on this account.", look: look) {
+            WindowButton(title: "Choose Files", detail: "The saves will only load on this account.", look: look) {
                 choose()
                 dismiss()
             }.disabled(!ready)
