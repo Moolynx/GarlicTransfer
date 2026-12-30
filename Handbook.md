@@ -6,11 +6,14 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Collected so far. Nothing here is built yet.
+Agreed on 31 December 2026 and drawn on its own canvas. Nothing here is built yet.
 
 - [ ] **Menus below their button.** Since iPadOS 26, a system menu grows out of its button and covers it, and there is no setting for its place. Get Saves, Region / Re-sign and Manage open the app's own panel below the button instead, like PS5 Status and Activity. Every line has one short description that does not wrap. Small menus stay as they are: sorting, Export, the three dots and holding a finger on a game or save.
 - [ ] **A grey line says why.** In these panels, a line that cannot be used shows the reason instead of its description, such as **Your PS5 was not found on your network**.
 - [ ] **No more Pause.** It goes from the bar, from Activity and from the question before stopping, so that Stop is the same for every job. **Resume** stays for interruptions: when iPadOS ends the time in the background, or the connection is lost. The bar then says **Interrupted**, not Paused.
+
+- [ ] **Smooth pinch.** The covers follow the fingers, change the number of columns on the way, and settle on whole columns when the fingers let go. Until now, there are four fixed sizes and the covers jump from one to the next. There are no + and - buttons at the top, because the search field is already narrow there. How it feels has to be tried on a real iPad.
+- [ ] **Smaller Covers and Bigger Covers.** The two lines in the sorting menu say Posters now. Everywhere else, the word is covers.
 
 ### Later
 
