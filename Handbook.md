@@ -131,10 +131,13 @@ The four steps at GarlicSaves always have these names:
 3. Downloading from GarlicSaves
 4. Checking the download
 
+If the last one goes wrong: **The download could not be used**.
+
 | Say | Not |
 |---|---|
 | Preparing | Getting it ready |
 | Checking your saves | Having a look |
+| Loading cover art | |
 
 ### How a Save Is Doing
 
