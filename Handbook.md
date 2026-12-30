@@ -15,6 +15,8 @@ Collected so far. Nothing here is built yet. The first four keep up with GarlicT
 - [ ] **Cloud space left.** In Settings, GarlicSaves: what is left of the 25 GB, how many percent are used, and a bar, such as **18.8 GB left** and **25% of 25 GB used**. From 80% on, the bar and the number turn orange, with a triangle. A full cloud says **No space left** and stays orange, because red is for deleting. GarlicSaves is not known to send this number, so the app counts the sizes of all backups in the account, also those it does not list.
 - [ ] **Days and cloud space in PS5 Status.** The GarlicSaves line also shows the days left and the cloud space left. Tapping it opens Settings, GarlicSaves. Without Priority or cloud backups, that part is left out.
 - [ ] **Sign Out.** At the bottom of Settings, GarlicSaves, it takes the place of Sign In Again. It asks first, says that the saves stay on the iPad, and waits until no job runs. To use another account, sign out first. Signed out, or when the sign-in is not valid any more, the page is empty apart from **Sign In**.
+- [ ] **Your page at GarlicSaves is on the Account line.** An arrow beside the name shows that it opens the website. The line only says **Signed in**, and the separate card goes.
+- [ ] **Professional wording everywhere.** All texts of the app are checked against How It Is Written and Professional Wording.
 - [ ] **Cloud right after getting Priority.** The app asks again for cloud access as soon as the plan changes, not only once a day.
 - [ ] **One name for the untouched copy.** The Export menu says "PS5 Original", and the bar for selected saves says "PS5 Originals". Everywhere else it is "Original from PS5".
 
@@ -94,6 +96,7 @@ One name for each thing. If a word is not here, look for the closest one before 
 
 ### How It Is Written
 
+- **Professional, like the settings of the iPad.** Nothing playful, childish or chatty. The app, the PS5 and the saves are not people: they do not wait, know or do things "by themselves".
 - Say what happens and what it means for the person. Leave out everything else.
 - Short sentences and everyday words. No small talk, no jokes, no exclamation marks.
 - Titles, buttons and questions have capitals, like a headline: **Who Is It For?**
@@ -104,6 +107,17 @@ One name for each thing. If a word is not here, look for the closest one before 
 - Counting is done properly: **1 save**, **2 saves**, never "save(s)".
 - The app is called **GarlicTransfer**, without the name of a device.
 - The device is named by the system, so the same text can say **this iPad** or **this Mac**.
+
+### Professional Wording
+
+| Say | Not |
+|---|---|
+| Automatically, Automatic renewal | By itself |
+| No automatic renewal | Does not renew by itself |
+| The account of these saves is unknown | Nobody knows whose saves these are |
+| No shared saves for this game | Nobody has shared a save for this game yet |
+| This save is too large | This save has grown too big |
+| No longer exists | Is gone |
 
 ### Saves Coming and Going
 
@@ -417,7 +431,7 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 ### From an Idea to a Version
 
 1. Ideas are collected in the list under **Next Version**.
-2. What changes on the screen is drawn first.
+2. What changes on the screen is drawn first. Every version gets a new canvas.
 3. When the list is agreed, it is built in one go.
 4. Only what a change touches is tested, with one short test for each part.
 5. The version is released, and the list starts empty again.
