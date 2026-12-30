@@ -6,8 +6,15 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Collected so far. Nothing here is built yet.
+Collected so far. Nothing here is built yet. The first four keep up with GarlicTransfer 0.4.37.
 
+- [ ] **Console settings stop an upload.** If the PS5 asks for console settings, the upload ends on both connections and nothing is answered. The window says to select only Saved Data and to start again. Until now, the app answers with blank values.
+- [ ] **A page for Priority.** In Settings, GarlicSaves: the plan, the days left, the day it ends or renews, and whether it has cloud backups. **Get Priority** or **Renew Priority** opens the plans page of GarlicSaves. GarlicSaves gives the longer plans one name, so the days left come from the end date, never from the name.
+- [ ] **New limits of the free queue.** Free accounts get a number of transfer keys in 12 hours. When they are used up, the app says so in the words of GarlicSaves and does not try again. The words about free saves per day go, and the free queue counts as full at 500.
+- [ ] **A full free queue does not stop the PS5.** Transfer keys have an allowance of their own. Import from PS5 and Upload to PS5 without edits only stop when the free queue is closed.
+- [ ] **Cloud space left.** In Settings, GarlicSaves: what is left of the 25 GB. GarlicSaves is not known to send this number, so the app counts the sizes of all backups in the account, also those it does not list.
+- [ ] **Days and cloud space in PS5 Status.** The GarlicSaves line also shows the days left and the cloud space left. Tapping it opens Settings, GarlicSaves. Without Priority or cloud backups, that part is left out.
+- [ ] **Cloud right after getting Priority.** The app asks again for cloud access as soon as the plan changes, not only once a day.
 - [ ] **One name for the untouched copy.** The Export menu says "PS5 Original", and the bar for selected saves says "PS5 Originals". Everywhere else it is "Original from PS5".
 
 ### Later
@@ -23,6 +30,7 @@ These parts passed their tests on a simulated iPad with a pretend PS5 and a pret
 - Signing saves of another account or region as part of the upload.
 - Shared saves for a game without a save of one's own, or from another region.
 - Cloud backups: how long iPadOS goes on sending, and whether a finished backup can be deleted.
+- Whether the 25 GB of the cloud are for all backups together. GarlicTransfer describes it that way.
 - The sizes of shared saves. Without an answer from GarlicSaves, no size is shown.
 - Whether GarlicTransfer is listed only once under Data Transfer.
 
@@ -67,6 +75,11 @@ Not tested at all yet:
 **Other Accounts and Regions**
 
 - Saves are signed as part of **Upload to PS5**, not when they are imported.
+
+**Priority**
+
+- There is no advertising. Priority has its page in Settings, and one link where a free account cannot go on.
+- The app shows no prices, because GarlicSaves changes them. They are on its plans page.
 
 **The App Itself**
 
