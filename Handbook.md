@@ -20,6 +20,7 @@ Collected so far. Nothing here is built yet. The first four keep up with GarlicT
 - [ ] **Themes and app icons are named by colour.** Gold, Blue, Red, Teal, Purple, Green, White and Neon. What is picked now stays picked.
 - [ ] **White looks light.** The only light theme (now Onion) is shown in its own colours and switches the app to Light, as Neon does with Dark.
 - [ ] **Words in Appearance.** Mode, not Light or Dark. Refresh Covers with **Refresh**, not New Pictures with Refresh Cover Art. The heading in the list is Display, not Look.
+- [ ] **No build number.** It goes from the About page, the log, and the names, texts, tags and files of releases. Only the version is shown, such as **1.3.0**.
 - [ ] **Professional wording everywhere.** All texts of the app are checked against How It Is Written and Professional Wording.
 - [ ] **Cloud right after getting Priority.** The app asks again for cloud access as soon as the plan changes, not only once a day.
 - [ ] **One name for the untouched copy.** The Export menu says "PS5 Original", and the bar for selected saves says "PS5 Originals". Everywhere else it is "Original from PS5".
@@ -442,7 +443,7 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 
 ### Making a Release
 
-1. Raise `MARKETING_VERSION` in `project.yml`. The build number counts up by itself: 605 and the number of the **App** run.
+1. Raise `MARKETING_VERSION` in `project.yml`. A version is only released once, so the version alone says which one it is. iPadOS and Feather still need a build number inside the app. It is 605 plus the number of the **App** run, and it is never shown.
 2. Add the version to the [Changelog](CHANGELOG.md), with the GarlicTransfer version it is based on.
 3. Run **App** under Actions. It runs the tests and makes the IPA.
 4. Run **Publish** with the number of that run. It makes the release and updates the source for Feather. Releases are only made this way.
