@@ -410,7 +410,8 @@ private struct HandoffGroup: Identifiable {
         return draft.game.map { game in list.filter { $0.gameID == game } } ?? list
     }
 
-    static func groups(_ saves: [HandoffSave]) -> [HandoffGroup] {
+    /// - Parameter newest: for the saves of one game, where only the date tells them apart.
+    static func groups(_ saves: [HandoffSave], newest: Bool = false) -> [HandoffGroup] {
         let parts: [String: [HandoffSave]] = Dictionary(grouping: saves) { (save: HandoffSave) -> String in
             [save.kind, save.gameID, save.ownerKey, save.batch].joined(separator: "|")
         }
@@ -419,6 +420,7 @@ private struct HandoffGroup: Identifiable {
             return sorted.first.map { HandoffGroup(id: id, first: $0, saves: sorted) }
         }
         return groups.sorted { (a: HandoffGroup, b: HandoffGroup) -> Bool in
+            if newest, let x = a.date, let y = b.date, x != y { return x > y }
             if a.first.game != b.first.game { return a.first.game.localizedStandardCompare(b.first.game) == .orderedAscending }
             if a.first.ownerKey != b.first.ownerKey { return a.first.ownerKey < b.first.ownerKey }
             let x = a.date ?? .distantPast, y = b.date ?? .distantPast
@@ -496,22 +498,25 @@ private struct HandoffGroup: Identifiable {
     }
     private func about(_ group: HandoffGroup, user: Int) -> String {
         let owner = privacyMode ? "User \(user)" : group.first.owner
-        return [group.first.kind, owner, group.date.map { model.when($0) } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        return [group.first.kind, owner, draft.game == nil ? date(group) ?? "" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
+    private func date(_ group: HandoffGroup) -> String? { group.date.map { model.when($0) } }
+    /// On the page of a game, everything has the same name.
+    private func title(_ group: HandoffGroup) -> String { draft.game == nil ? group.first.game : date(group) ?? group.first.game }
     private func head(_ group: HandoffGroup, user: Int) -> some View {
         let state = SaveTicks.state(group.ids, ticked: ticked, available: group.ids), open = !closed.contains(group.id)
         return HStack(spacing: 10) {
-            SaveTickButton(state: state, name: group.first.game, look: look) { toggle(group.ids) }
+            SaveTickButton(state: state, name: title(group), look: look) { toggle(group.ids) }
             CoverPicture(titleID: group.first.gameID, accent: look.accent, enabled: look.covers, width: 34, height: 42, corner: Corner.small,
                                picture: model.library.pictures[group.first.gameID])
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: group.first.game).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(verbatim: title(group)).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(verbatim: about(group, user: user)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 4)
             Text(verbatim: "\(group.ids.intersection(ticked).count)/\(group.saves.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
                 .accessibilityLabel(Text("\(group.ids.intersection(ticked).count) of \(group.saves.count) selected"))
-            OpenArrow(open: open, name: group.first.game) {
+            OpenArrow(open: open, name: title(group)) {
                 if open { closed.insert(group.id) } else { closed.remove(group.id) }
             }
         }
@@ -548,7 +553,7 @@ private struct HandoffGroup: Identifiable {
         if saves.isEmpty {
             Text(draft.operation == .encrypt ? "There is no decrypted save yet." : "There is no encrypted save yet.").font(.callout).foregroundStyle(.secondary)
         }
-        ForEach(HandoffList.groups(saves)) { group in card(group, user: (keys.firstIndex(of: group.first.ownerKey) ?? 0) + 1) }
+        ForEach(HandoffList.groups(saves, newest: draft.game != nil)) { group in card(group, user: (keys.firstIndex(of: group.first.ownerKey) ?? 0) + 1) }
     }
 
     // MARK: The window
@@ -599,7 +604,7 @@ private struct HandoffGroup: Identifiable {
             ticked.formIntersection(all)
             if draft.game != nil {
                 // The newest saves are most likely the ones. Earlier copies stay closed.
-                closed = Set(HandoffList.groups(saves).dropFirst().map(\.id))
+                closed = Set(HandoffList.groups(saves, newest: true).dropFirst().map(\.id))
                 if saves.count == 1 { ticked = all }
             }
             suggestAccount(saves)

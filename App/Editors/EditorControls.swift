@@ -330,6 +330,24 @@ struct EditorSearch: View {
         }.padding(.horizontal, 14).frame(minWidth: 120, minHeight: 40).background(Capsule().fill(look.soft))
     }
 }
+/// The search and the buttons above a list. Without room, the search is a line of its own.
+struct EditorTools<Buttons: View>: View {
+    let search: Binding<String>?
+    let look: PadLook
+    @ViewBuilder let buttons: Buttons
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                if let search { EditorSearch(hint: "Search", text: search, look: look).frame(minWidth: 150, idealWidth: 150, maxWidth: .infinity) } else { Spacer(minLength: 0) }
+                buttons.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if let search { EditorSearch(hint: "Search", text: search, look: look) }
+                HStack(spacing: 8) { buttons }
+            }
+        }.padding(.vertical, 8)
+    }
+}
 /// Picks one entry of a list, with a search field when it is long.
 struct EditorPicker: View {
     let kit: EditorKit

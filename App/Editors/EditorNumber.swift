@@ -103,6 +103,8 @@ struct EditorNumberField: View {
     /// The number in the save, or what was taken last.
     @State private var base = ""
     @State private var wrong = false
+    /// The whole number is selected, and the next key replaces it.
+    @State private var fresh = false
     @State private var run: Task<Void, Never>?
     @State private var running = false
     /// The button was held, so letting it go is not a tap.
@@ -117,6 +119,14 @@ struct EditorNumberField: View {
         var frame = CGRect.zero
         /// The page went away, and what was typed is taken already.
         var gone = false
+        weak var field: UITextField?
+        /// The keyboard may leave the box right at the edge of the list, or half behind it.
+        @MainActor func reveal() {
+            var above = field?.superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            guard let field, let list = above as? UIScrollView else { return }
+            list.scrollRectToVisible(field.convert(field.bounds, to: list).insetBy(dx: 0, dy: -44), animated: true)
+        }
     }
 
     /// Without the marks between the thousands, so it is easy to change.
@@ -142,11 +152,6 @@ struct EditorNumberField: View {
 
     // MARK: Typing
 
-    /// A number is short, and the handles of the selection would cover it.
-    private static func hideHandles(_ view: UIView) {
-        for display in view.interactions.compactMap({ $0 as? UITextSelectionDisplayInteraction }) { for handle in display.handleViews { handle.alpha = 0 } }
-        view.subviews.forEach(hideHandles)
-    }
     private func enter() {
         guard !open else { return }
         begin {
@@ -154,6 +159,7 @@ struct EditorNumberField: View {
             base = text
             wrong = false
             open = true
+            fresh = true
             place.gone = false
             typing.begin(id) { halt(); await take() }
             typing.frame = place.frame
@@ -248,13 +254,15 @@ struct EditorNumberField: View {
                     side(false)
                     TextField("", text: $text).focused($focus).multilineTextAlignment(.center).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().submitLabel(.done).minimumScaleFactor(0.6)
                         .foregroundStyle(wrong ? Tone.red : edited || changed ? look.accent : Color.primary).frame(maxWidth: .infinity, minHeight: 40).accessibilityLabel(Text(verbatim: name))
+                        // The selection of the system has handles that would cover a short number.
+                        .tint(fresh ? .clear : look.accent)
+                        .background { if fresh { Text(verbatim: text).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.clear).padding(.horizontal, 3).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(look.accent.opacity(0.35))).accessibilityHidden(true) } }
+                        .simultaneousGesture(TapGesture().onEnded { fresh = false })
                         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
                             // The next key replaces the number.
                             guard let field = note.object as? UITextField, field.convert(field.bounds, to: nil).intersects(place.frame) else { return }
-                            DispatchQueue.main.async {
-                                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
-                                Self.hideHandles(field)
-                            }
+                            place.field = field
+                            DispatchQueue.main.async { field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument); fresh = true; place.reveal() }
                         }
                     side(true)
                 }
@@ -269,7 +277,8 @@ struct EditorNumberField: View {
         .onTapGesture(perform: enter)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in place.frame = frame; if open { typing.frame = frame } }
         .onChange(of: focus) { _, now in if !now { leave() } }
-        .onChange(of: text) { _, _ in wrong = false; typing.edit(id, open && edited) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if open { place.reveal() } }
+        .onChange(of: text) { _, _ in wrong = false; fresh = false; typing.edit(id, open && edited) }
         // Undo while the box is open.
         .onChange(of: value) { _, now in
             let still = !edited && !running

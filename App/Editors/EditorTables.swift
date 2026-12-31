@@ -156,8 +156,8 @@ struct EditorTableRows: View {
     @ViewBuilder private func tools(_ all: [EditorRow], _ shown: [EditorRow]) -> some View {
         let long = all.count >= 12, filters = filters(all), raised = columns.filter { $0.kind == "number" && $0.all == true }
         if long || !filters.isEmpty || control.add == true || !raised.isEmpty {
-            HStack(spacing: 8) {
-                if long { EditorSearch(hint: "Search", text: place.searching(key), look: look); sorting } else { Spacer(minLength: 0) }
+            EditorTools(search: long ? place.searching(key) : nil, look: look) {
+                if long { sorting }
                 EditorFilterMenu(filters: filters, info: session.info, place: place, look: look)
                 if raised.count == 1 { PillButton(title: "Max All", look: look, height: ButtonHeight.row) { raise(raised[0], shown) }.disabled(shown.isEmpty).accessibilityHint(Text(verbatim: raised[0].name)) }
                 else if !raised.isEmpty { Menu { ForEach(raised) { column in Button { raise(column, shown) } label: { Text(verbatim: column.name) } } } label: { EditorTool(name: "Max All", look: look) }.disabled(shown.isEmpty) }
@@ -171,7 +171,7 @@ struct EditorTableRows: View {
                             }
                     }
                 }
-            }.padding(.vertical, 8)
+            }
         }
     }
     private var titles: some View {
@@ -267,15 +267,14 @@ struct EditorFlagRows: View {
         }
         let filters = kit.filters(entries, control.list), long = entries.count >= 12
         if long || !filters.isEmpty || control.all != false {
-            HStack(spacing: 8) {
-                if long { EditorSearch(hint: "Search", text: place.searching(control.id), look: kit.look) } else { Spacer(minLength: 0) }
+            EditorTools(search: long ? place.searching(control.id) : nil, look: kit.look) {
                 EditorFilterMenu(filters: filters, info: session.info, place: place, look: kit.look)
                 if control.all != false {
                     let off = shown.filter { !on.contains($0.value) }, lit = shown.filter { on.contains($0.value) }
                     PillButton(title: "All On", look: kit.look, height: ButtonHeight.row) { turnAll(off, true) }.disabled(off.isEmpty)
                     PillButton(title: "All Off", look: kit.look, height: ButtonHeight.row) { turnAll(lit, false) }.disabled(lit.isEmpty)
                 }
-            }.padding(.vertical, 8).plainRow(22)
+            }.plainRow(22)
         }
         ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
             VStack(alignment: .leading, spacing: 0) {
@@ -318,9 +317,9 @@ struct EditorGroupPage: View {
     }
     private func titled(_ control: EditorSheet.Control) -> some View {
         let side = EditorValueControl(kit: kit, path: [control.id], control: control, value: control.value)
-        let words = words(control, [control.id], detail: control.off, value: control.value)
+        let words = words(control, [control.id], detail: control.off, value: control.value), least: CGFloat = kit.width < 500 ? 104 : 200
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 20) { words.frame(minWidth: 200, maxWidth: .infinity, alignment: .leading); side }
+            HStack(spacing: 16) { words.frame(minWidth: least, idealWidth: least, maxWidth: .infinity, alignment: .leading); side }
             VStack(alignment: .leading, spacing: 10) { words; side }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 10).frame(minHeight: 60)
     }
