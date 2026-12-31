@@ -111,11 +111,11 @@ struct GamePage:View {
             }.font(.subheadline).foregroundStyle(.secondary)
         }
     }
-    private func pill(_ title:LocalizedStringKey,_ open:Bool)->some View {
+    private func pill(_ title:LocalizedStringKey,_ open:Bool,wide:Bool)->some View {
         HStack(spacing:8) {
             Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
             Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundStyle(Color.secondary)
-        }.padding(.horizontal,18).frame(minHeight:ButtonHeight.normal).background(Capsule().fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Capsule())
+        }.padding(.horizontal,18).frame(maxWidth:wide ? .infinity : nil,minHeight:ButtonHeight.normal).background(Capsule().fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Capsule())
             .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
     }
     @ViewBuilder private func buttons(_ game:GameEntries)->some View {
@@ -127,11 +127,15 @@ struct GamePage:View {
             }
         } else {
             let left=missing(game) != nil
-            HStack(spacing:10) {
-                PanelButton(look:look,lines:{getLines(model,actions)}) {pill("Get Saves",$0)}.fixedSize()
-                PanelButton(look:look,lines:{gameLines(model,game,actions,page:true) {opened=nil;picking=true;picks=GamePicks()}}) {pill("Manage",$0)}.fixedSize()
-                // Gold only when there is something the PS5 does not have.
-                PillButton(title:narrow ? "Upload" : "Upload to PS5",look:look,style:left ? .filled : .soft,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)
+            // Gold only when there is something the PS5 does not have.
+            let upload=PillButton(title:"Upload to PS5",look:look,style:left ? .filled : .soft,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)
+            VStack(spacing:10) {
+                HStack(spacing:10) {
+                    PanelButton(look:look,lines:{getLines(model,actions)}) {pill("Get Saves",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
+                    PanelButton(look:look,lines:{gameLines(model,game,actions,page:true) {opened=nil;picking=true;picks=GamePicks()}}) {pill("Manage",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
+                    if !narrow {upload}
+                }
+                if narrow {upload}
             }
         }
     }
@@ -218,7 +222,7 @@ struct GamePage:View {
                     Group {
                         if let work {EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work)} else {about(entry,work)}
                     }.font(.subheadline).foregroundStyle(.secondary)
-                }.lineLimit(1)
+                }.lineLimit(narrow ? 2 : 1).padding(.vertical,narrow ? 8 : 0)
                 Spacer(minLength:0)
                 if !picking,entry.editable != nil {Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)}
             }.frame(minHeight:66).contentShape(Rectangle())
@@ -277,7 +281,7 @@ struct GamePage:View {
             HStack(spacing:14) {
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:one.summary?.name ?? one.file.name).font(.callout.weight(.medium)).foregroundStyle(Color.primary).truncationMode(.middle)
-                    Text(verbatim:([one.summary?.detail,one.entry.title,model.when(one.date)].compactMap{$0}.filter{!$0.isEmpty}).joined(separator:", ")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim:([one.summary?.detail,one.entry.title,model.when(one.date,inside:true)].compactMap{$0}.filter{!$0.isEmpty}).joined(separator:", ")).font(.subheadline).foregroundStyle(.secondary)
                 }.lineLimit(1)
                 Spacer(minLength:0)
                 FileState(file:one.file,look:look).font(.subheadline.weight(.medium))

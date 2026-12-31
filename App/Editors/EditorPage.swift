@@ -242,7 +242,7 @@ struct EditorPage: View {
             } label: {
                 HStack(spacing: 8) {
                     Text(verbatim: current?.name ?? "").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondary)
                 }.padding(.horizontal, 18).frame(minHeight: 44).background(Capsule().fill(look.raised)).contentShape(Capsule())
             }
             Spacer(minLength: 0)
@@ -308,7 +308,7 @@ private struct EditorFileBox: View {
     private var version: GameVersion? { model.gameEntries().first { $0.id == game }?.versions.first { $0.entries.contains { $0.editable?.id == copy } } }
     private func heading(_ words: LocalizedStringKey) -> some View { Text(words).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4) }
     private func row(_ file: SaveFile, _ entry: SaveEntry, inside: Bool = false) -> some View {
-        let summary = store.summary(file, of: entry), date = file.date.map { model.when($0) } ?? ""
+        let summary = store.summary(file, of: entry), date = file.date.map { model.when($0, inside: true) } ?? ""
         let details = [summary?.detail ?? "", summary == nil ? "" : file.name, summary == nil ? model.size(file.bytes) : "", date].filter { !$0.isEmpty }
         return Button { choose(copy, file.path) } label: {
             HStack(spacing: 14) {

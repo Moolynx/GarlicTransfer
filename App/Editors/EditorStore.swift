@@ -191,7 +191,10 @@ struct FileSummary: Codable, Equatable {
     /// The newest file of a save: the one the game saved last, among those the editor knows.
     func newest(_ files: [SaveFile], of entry: SaveEntry) -> SaveFile? {
         let info = info(for: entry.gameID), fitting = files.filter { info?.fits($0.name) == true }
-        return ordered(fitting.isEmpty ? files : fitting, of: entry).first
+        guard fitting.isEmpty else { return ordered(fitting, of: entry).first }
+        // Without an editor, the largest of the newest files is most likely the save itself.
+        let last = files.compactMap(\.date).max()
+        return files.filter { $0.date == last }.max { $0.bytes < $1.bytes } ?? files.max { $0.bytes < $1.bytes }
     }
     /// The newest first. The order of the game counts more than the dates, when all of them are known.
     func ordered(_ files: [SaveFile], of entry: SaveEntry) -> [SaveFile] {

@@ -6,43 +6,7 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Version 1.5.0. Agreed and drawn, not built yet.
-
-**Buttons and Menus**
-
-- [ ] **Menus below their button.** Since iPadOS 26, a system menu grows out of its button and covers it, and there is no setting for its place. Get Saves, Region / Re-sign and Manage open the app's own panel below the button instead, like PS5 Status and Activity. Every line has one short description that does not wrap. Small menus stay as they are: sorting, Export, the three dots and holding a finger on a game or save.
-- [ ] **A grey line says why.** In these panels, a line that cannot be used shows the reason instead of its description, such as **Your PS5 was not found on your network**.
-- [ ] **No more Pause.** It goes from the bar, from Activity and from the question before stopping, so that Stop is the same for every job. **Resume** stays for interruptions: when iPadOS ends the time in the background, or the connection is lost. The bar then says **Interrupted**, not Paused.
-- [ ] **Smooth pinch.** The covers follow the fingers, change the number of columns on the way, and settle on whole columns when the fingers let go. Until now, there are four fixed sizes and the covers jump from one to the next. There are no + and - buttons at the top, because the search field is already narrow there. How it feels has to be tried on a real iPad.
-- [ ] **Smaller Covers and Bigger Covers.** The two lines in the sorting menu say Posters now. Everywhere else, the word is covers.
-
-**The Page of a Game**
-
-- [ ] **One tree for all saves.** The two panels go. Each date opens to its saves, with today already open. A save shows how it is doing, such as **This save is encrypted**, or the quest and the play time of its newest file if the game has an editor.
-- [ ] **A tap opens a save.** It opens the newest file in the editor, or in the hex editor if the game has none. If the save is encrypted, the app asks first, with **Decrypt and Open**.
-- [ ] **Three dots for the rest.** Open in Editor, Files, Encrypt and Upload, Export and Delete. An encrypted save has **Decrypt** and **Upload to PS5** instead. An upload still takes the whole game: the other saves go along unchanged.
-- [ ] **A date has three dots, too.** Upload to PS5, Decrypt All, Export All and Delete, for all saves of this date.
-- [ ] **Swiping works on saves and dates.** To the left is Delete, which asks first. To the right, a save has Files and Export.
-- [ ] **Select Saves** is in **Manage**, to pick several saves or dates at once, for example to delete them.
-- [ ] **The search covers all dates.**
-- [ ] **Files is a page of its own,** behind the three dots. It shows all files of this save, for Add File, Export and selecting files.
-- [ ] **The line below the name says what is missing,** such as **1 file changed, not on your PS5 yet**. **Upload to PS5** only has the colour of a main button when there is something to upload.
-- [ ] **Region / Re-sign** goes into **Manage** on this page.
-- [ ] **A decrypted save only opens by itself on the same page.** After Decrypt and Open, somebody may have gone somewhere else. The bar at the bottom then offers **Open**.
-
-**After an Import**
-
-- [ ] **Decrypt all at once.** The window still asks what to decrypt and shows the size of each save, because some are very large. Each game has **All**, and with several games there is one for all of them. Nothing is decrypted automatically, and there is no setting for it.
-
-**An Editor for Each Game**
-
-- [ ] **Two tabs.** **Editor** has switches, numbers, drop-downs and lists. **Advanced** is the hex editor. Without an editor for the game, there is only the hex editor.
-- [ ] **A box at the top changes the file.** The five newest come first, then the older ones by quest, with a search. The other saves of the date are below.
-- [ ] **Unsaved changes are never left behind.** The app asks to save or discard them when somebody changes the file or the tab, or leaves the editor.
-- [ ] **Editors come from this repository.** Each game is one file in the folder `Editors`. A new game needs no new version of the app, and nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions.
-- [ ] **Nothing is saved unchecked.** A file that cannot be read safely opens in Advanced, and an unknown version of the game gets a warning. After each change, the app reads the result again and compares it.
-
-How an editor is made is in the [Editor Guide](Editors/Editor%20Guide.md). It also holds a test tool with the same rules as the app.
+Nothing is planned yet. New ideas go here.
 
 ### Later
 
@@ -53,6 +17,8 @@ How an editor is made is in the [Editor Guide](Editors/Editor%20Guide.md). It al
 
 These parts passed their tests on a simulated iPad with a pretend PS5 and a pretend GarlicSaves. They still have to prove themselves on real ones.
 
+- **The editor for Kingdom Come: Deliverance II.** Whether every change loads in the game.
+- **Smooth pinch** on a real iPad: how it feels, and whether a longer pause or a larger step is needed.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
 - Shared saves for a game without a save of one's own, or from another region.
@@ -96,6 +62,27 @@ Not tested at all yet:
 - A cloud backup comes back as a version of its own and replaces nothing.
 - The files are the same as in GarlicTransfer for Mac and PC.
 - While edits are encrypted for it, the window says that the app has to stay open until the upload starts. If iPadOS does not take over the upload, the app sends it itself and says to keep it open.
+
+**Editors**
+
+- Each game is one file in the folder [`Editors`](Editors), and it can be changed without a new version of the app. How one is made is in the [Editor Guide](Editors/Editor%20Guide.md), with a test tool that has the same rules as the app.
+- One game ID is enough, because the app knows the IDs of the other regions.
+- The app looks for a newer file when a game or a save is opened, at most once a minute. Without internet, it uses the last one. While a save is open, its editor stays the same.
+- Every editor has a version, which is shown on its page, such as **Editor 1.0, beta**.
+- An editor runs in a web view without a page and without access to the internet. The app draws the page, so every game looks the same.
+- An editor may offer any value the save can hold. The app warns, and the player decides.
+- Nothing is written before **Save**. The app opens the result again and compares every value first.
+- Files up to 64 MB open in the editor. Larger ones only open in **Advanced**.
+
+**The Page of a Game**
+
+- One tree by date instead of two panels. A tap opens a save, and everything else is behind three dots or swiping.
+- A save that was decrypted to be opened only opens if the page is still the same. Otherwise the message above the saves offers **Open**.
+- Nothing is decrypted automatically, and there is no setting for it. After an import, the app asks which saves to decrypt and shows their size, because some are very large.
+
+**Stopping**
+
+- There is no Pause, only Stop. **Resume** is for work that was interrupted, for example when iPadOS ended the time in the background. The bar then says **Interrupted**.
 
 **Import from Community**
 
@@ -196,6 +183,7 @@ One name for each thing. If a word is not here, look for the closest one before 
 | Prepare for My PS5 | Getting a shared save ready and going on to the upload |
 | Stop | Ending a job. The bar adds which one, such as Stop Decrypting |
 | Hide | Closing the window while the job goes on |
+| Resume | Going on with a job that was interrupted. There is no Pause |
 | Export | Taking a file out of the app |
 
 While it runs: **Decrypting**, **Encrypting**, **Re-signing**. For somebody: **Encrypting for Alex**, **Re-signing for Alex**.
@@ -283,6 +271,21 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 | Search Again | Look Again |
 | Search This Address | Look There |
 
+### Editors
+
+| Say | Not |
+|---|---|
+| Editor | Cheats, Trainer |
+| Advanced, as a tab beside Editor | Expert |
+| Hex Editor, where the game has no editor | |
+| Open in Editor | Edit |
+| Undo All | Reset |
+| Outside the limits of the game, Never tried in the game | Invalid |
+
+### Covers
+
+The pictures of the games are always **covers**: Smaller Covers, Bigger Covers, Refresh Covers. Never posters.
+
 ### Sizes, Speed and Time
 
 One line everywhere, always in this order:
@@ -356,6 +359,14 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 - The main button is at the bottom right and takes the room that is left. Stop or Cancel is on its left.
 - A button that cannot be used yet is grey, and a line nearby says why.
 
+### Menus
+
+- **The larger ones are panels of the app** that hang below their button: Get Saves, Region / Re-sign, Manage and the three dots of a save or a date. A system menu would cover its button.
+- Every line has a symbol, a name and one short description that does not wrap.
+- **A line that cannot be used says why** instead of what it does, such as **Your PS5 was not found on your network**.
+- Small ones are menus of the system: sorting, filters, and holding a finger on something.
+- What deletes something is at the end, in red and set apart.
+
 ## Windows
 
 | Window | Size |
@@ -403,11 +414,26 @@ Every window that lists steps uses the same signs:
 ### Lists
 
 - The list of games only shows games. The saves and their files are on the page of the game.
-- The page of a game has two panels: saves on the left, files on the right. In a narrow window, one comes after the other.
-- **Dates open and close with a tap.** The newest is open, and several can be open at once. A closed date shows where it is from, how many saves it has and what is edited. A search opens every date with a match.
+- The page of a game shows its saves by date. The PS5, the activity and the settings are at the top, and Get Saves, Manage and Upload to PS5 are beside the name of the game.
+- **Dates open and close with a tap.** The current saves are open, and several dates can be open at once. A closed date shows where it is from, how many saves it has and what is edited.
+- **The second line of a save** says what its newest file is about, such as the quest and the play time, then what was done with it. Without an editor for the game, it says **Decrypted** and the size.
+- **The line below the name of the game** says what is not on the PS5 yet. Only then is Upload to PS5 gold.
+- **The search** covers the files of all dates. A file that is the same in several copies is listed once.
+- **Files** is a page of its own, with the names, dates and sizes of all files of one save.
+- **Swiping:** to the left is Delete, which asks first. To the right are Files and Export.
 - **Long lists of the same kind are a tree.** Tapping one opens it and closes the other. One is picked, and one set of buttons is at the bottom, such as in Import from Cloud.
-- Ticking a save ticks all its files. Selecting a closed date takes all its saves.
+- **Select Saves** is in Manage. Selecting a date takes all its saves, also when it is closed.
 - Deleting is always the last line of a menu, in red and set apart.
+
+### The Editor
+
+- The tabs **Editor** and **Advanced** are at the top, with Undo All and Save beside them. Save shows the number of changes.
+- The box below them changes the file: the five newest, then the older ones by what they are about, with a search. The other saves of the same date are below.
+- The groups of the editor are on the left, with the number of changes in each. In a narrow window, they are a menu.
+- One long list stands on the page of its group. Several get a page of their own.
+- A row shows two values that can be changed at once. The arrow opens everything else in it.
+- What was changed is gold. A value the game itself does not allow says so in orange, and the app asks once before saving it.
+- With unsaved changes, the app asks before the file or the tab changes, or the page closes.
 
 ### Activity and Log
 
@@ -428,7 +454,7 @@ Every window that lists steps uses the same signs:
 
 1. **Import from PS5.** The iPad connects to the PS5 on the same network. You pick games, and their saves are copied. Nothing on the PS5 is changed.
 2. **Decrypt.** GarlicSaves opens the save. The untouched copy stays in the app.
-3. **Edit.** The files can be changed in the app or in the Files app.
+3. **Edit.** The files can be changed in the editor of the game, in the hex editor or in the Files app.
 4. **Upload to PS5.** Edited saves are encrypted first. Then the PS5 takes them over through Data Transfer.
 
 The PS5 always takes the saves of a game as a whole. This is why uploads and backups are for a whole game too. Saves you did not tick go along unchanged.
@@ -493,6 +519,9 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 |---|---|
 | `App` | The pages and windows, in SwiftUI |
 | `App/Model` | What the app knows and does |
+| `App/Editors` | The page of an editor, and what runs it |
+| `App/Resources/EditorRuntime.js` | Reads the files in `Editors`. It has the same code as the test tool in the Editor Guide |
+| `Editors` | One file for each game, and the guide |
 | `App/Rules.swift` | Colours, corners and button heights |
 | `Sources/GarlicCore` | Everything without a screen. It can be tested without an iPad |
 | `Sources/GarlicCore/PS5Link` | The connection to the PS5 |

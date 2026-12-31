@@ -26,8 +26,8 @@ struct PanelLine: Identifiable {
     }
 }
 
-/// A button whose lines hang below it. The menus of the system grow out of their button
-/// and cover it, so the larger ones of the app are panels, like the PS5 status.
+/// A button whose lines hang below it, or above it further down on the page. The menus of the system
+/// grow out of their button and cover it, so the larger ones of the app are panels, like the PS5 status.
 struct PanelButton<Label: View>: View {
     let look: PadLook
     let lines: () -> [PanelLine]
@@ -36,10 +36,24 @@ struct PanelButton<Label: View>: View {
     @State private var open = false
     /// What was tapped. It waits until the panel is gone, or its window would not come up.
     @State private var next: (@MainActor () -> Void)?
+    @State private var edge = Edge.top
+    /// Where the button is. Nothing is drawn again when that changes, or scrolling would suffer.
+    private final class Spot { var frame = CGRect.zero }
+    @State private var spot = Spot()
 
+    /// Below the button when there is room, or else above it, or beside it.
+    private func side(_ lines: [PanelLine]) -> Edge {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow else { return .top }
+        let need = PanelLines.height(lines) + 24, room = window.bounds.inset(by: window.safeAreaInsets), below = room.maxY - spot.frame.maxY, above = spot.frame.minY - room.minY
+        if below >= need { return .top }
+        if above >= need { return .bottom }
+        return spot.frame.minX >= PanelLines.width + 24 ? .trailing : below >= above ? .top : .bottom
+    }
     var body: some View {
-        Button { open = true } label: { label(open) }.buttonStyle(.plain).hoverEffect(.highlight)
-            .popover(isPresented: $open, arrowEdge: .top) {
+        Button { edge = side(lines()); open = true } label: { label(open) }.buttonStyle(.plain).hoverEffect(.highlight)
+            .onGeometryChange(for: CGRect.self) { space in space.frame(in: .global) } action: { value in spot.frame = value }
+            .popover(isPresented: $open, arrowEdge: edge) {
                 PanelLines(lines: lines(), look: look) { line in next = line.action; open = false }
                     .presentationBackground(look.raised).presentationCompactAdaptation(.popover)
                     .onDisappear { if let go = next { next = nil; Task { go() } } }
@@ -51,7 +65,9 @@ private struct PanelLines: View {
     let look: PadLook
     let choose: (PanelLine) -> Void
     @State private var height: CGFloat = 0
-    @ScaledMetric(relativeTo: .callout) private var row: CGFloat = 60
+    @ScaledMetric(relativeTo: .callout) private var row: CGFloat = PanelLines.row
+    static let width: CGFloat = 350, row: CGFloat = 54
+    static func height(_ lines: [PanelLine]) -> CGFloat { CGFloat(lines.count) * row + CGFloat(lines.filter(\.apart).count) * 13 + 16 }
 
     private func view(_ line: PanelLine) -> some View {
         let off = line.off != nil, words = line.off ?? line.detail
@@ -76,8 +92,8 @@ private struct PanelLines: View {
                 }
             }.padding(8).onGeometryChange(for: CGFloat.self) { space in space.size.height } action: { value in height = value }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 350, height: min(640, height > 0 ? height : CGFloat(lines.count) * row + 16))
+        .scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(.top)
+        .frame(width: Self.width, height: min(700, height > 0 ? height : Self.height(lines)))
     }
 }
 /// The same lines in a menu of the system, where somebody holds a finger on something.

@@ -203,8 +203,10 @@ private struct HexTable:UIViewRepresentable {
             revision=number
             if jump != count {jump=count;reveal(editor.cursor/metrics.columns)}
         }
-        private func reveal(_ row:Int) {
+        private func reveal(_ row:Int,_ tries:Int=0) {
             guard let table,total>0 else{return}
+            // A table without a height would put the first row behind its top.
+            guard table.bounds.height>metrics.row*4 || tries>20 else{DispatchQueue.main.async {[weak self] in self?.reveal(row,tries+1)};return}
             if row<base || row>=base+rows {
                 base=max(0,min(row-Self.window/2,total-Self.window));table.reloadData()
             }

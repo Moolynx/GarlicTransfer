@@ -308,7 +308,7 @@ struct EditorTool: View {
     var body: some View {
         HStack(spacing: 7) {
             Text(name).font(.footnote.weight(.medium)).foregroundStyle(Color.primary)
-            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true)
         }.lineLimit(1).fixedSize().padding(.horizontal, 14).frame(minHeight: 40).background(Capsule().fill(look.soft)).contentShape(Capsule())
     }
 }
@@ -406,7 +406,7 @@ struct EditorPicker: View {
                                 row(entry)
                             }.plainRow(20).id(entry.id)
                         }
-                    }.modifier(PlainRows()).onAppear { if let now, shown.count > 12 { scroll.scrollTo(now, anchor: .center) } }
+                    }.modifier(PlainRows()).id(order.by + (order.turned ? "-" : "+")).onAppear { if let now, shown.count > 12, order.by.isEmpty { scroll.scrollTo(now, anchor: .center) } }
                 }
             }
         }
