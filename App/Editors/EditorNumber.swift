@@ -113,7 +113,11 @@ struct EditorNumberField: View {
     @FocusState private var focus: Bool
 
     /// Where the box is, without drawing it again when it moves.
-    private final class Place { var frame = CGRect.zero }
+    private final class Place {
+        var frame = CGRect.zero
+        /// The page went away, and what was typed is taken already.
+        var gone = false
+    }
 
     /// Without the marks between the thousands, so it is easy to change.
     private static func plain(_ value: EditorValue?) -> String {
@@ -145,6 +149,7 @@ struct EditorNumberField: View {
             base = text
             wrong = false
             open = true
+            place.gone = false
             typing.begin(id) { halt(); await take() }
             typing.frame = place.frame
             DispatchQueue.main.async { focus = true }
@@ -154,7 +159,7 @@ struct EditorNumberField: View {
     @discardableResult private func take() async -> Bool {
         later?.cancel()
         if let taking { _ = await taking.value }
-        guard open, edited else { return true }
+        guard open, edited, !place.gone else { return true }
         guard let value = Self.read(text) else { wrong = true; return false }
         let words = text, work = Task { await commit(value) }
         taking = work
@@ -168,6 +173,17 @@ struct EditorNumberField: View {
         guard open else { return }
         // What does not fit is not kept.
         Task { if !wrong { await take() }; open = false; wrong = false; typing.end(id) }
+    }
+
+    /// Another page was opened with the box still open.
+    private func vanish() {
+        halt()
+        guard open else { return }
+        later?.cancel()
+        if edited, !wrong, !place.gone, taking == nil, let value = Self.read(text) { Task { await commit(value) } }
+        place.gone = true
+        open = false
+        typing.end(id)
     }
 
     // MARK: Minus and plus
@@ -252,7 +268,7 @@ struct EditorNumberField: View {
             base = Self.plain(now)
             if open, still { text = base }
         }
-        .onDisappear { halt(); if open { open = false; typing.end(id) } }
+        .onDisappear(perform: vanish)
         .accessibilityElement(children: open ? .contain : .ignore).accessibilityLabel(Text(verbatim: name)).accessibilityValue(Text(verbatim: open ? "" : words)).accessibilityAddTraits(open ? [] : .isButton)
         .accessibilityAdjustableAction { way in
             guard !open, let number = value?.double else { return }

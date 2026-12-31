@@ -258,7 +258,7 @@ Symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`
 - It counts as one change, and what is grey or hidden by a filter stays as it is.
 - To mix numbers with switches and lists, use an [action](#kinds) instead.
 
-Version 1.5.0 of the app leaves out everything from these two chapters. A later version shows it, and nothing in the editor has to be changed for that.
+All of this needs version 1.6.0 of the app. Older versions leave it out and show everything else.
 
 ## Finding a Value
 
@@ -348,14 +348,14 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 - An editor names the meaning, not the colour. The app has several themes and a light mode, and a fixed colour could not be read in all of them.
 - Use it rarely. If every line has a colour, nobody notices any of them.
 - `note` is always there to read. `warning` asks before the change. Something with `danger` should have both.
-- Version 1.5.0 of the app leaves notes out. A later version shows them, and nothing in the editor has to be changed for that.
+- Notes need version 1.6.0 of the app. Older versions leave them out.
 
 ### Kinds
 
 | Kind | Shown as | For |
 |---|---|---|
 | `switch` | Switch | Something that is on or off |
-| `number` | Slider or number field | Money, levels, stats |
+| `number` | Box with a minus and a plus, and a slider if the editor asks for one | Money, levels, stats |
 | `choice` | Drop-down | One of several, such as the difficulty |
 | `flags` | List of switches with a search field | Many things that are on or off, such as perks, places or recipes |
 | `text` | Text field | Names |
@@ -381,10 +381,11 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 ```
 
 - `min` and `max` are required: the lowest and highest value that can be entered. They have to fit in the save. For `u16`, for example, this is 65535, and with `store`, it is the number after the calculation that counts.
-- `game` is what the game itself allows, such as `game: [1, 30]`. The slider covers this range, and the field also takes values outside of it. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
+- `game` is what the game itself allows, such as `game: [1, 30]`. Minus, plus and the slider stay in this range, and any other value can still be typed. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
 - `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows **Never tried in the game** instead. Use one of both.
 - If the limits depend on the save, use `limits: "script"` instead of all of them.
-- `look` is `slider` or `field`. Without it, a range of up to 1,000 steps, counted in `game` if there is one, gets a slider with a number beside it, and a larger one gets a field.
+- A tap on the box opens the keyboard, and a minus and a plus appear at its ends. A tap on them changes the number by one `step`. Holding one runs to the limit of the game.
+- `look: "slider"` adds a slider beside the box. It suits values that are felt more than counted, such as a volume or a walking speed. Without it, there is only the box.
 - `step` defaults to 1. For decimals, use for example `0.1`.
 - `unit` is shown after the number, such as `kg`.
 - `store` is explained in [When the Game Counts Differently](#when-the-game-counts-differently).
@@ -684,7 +685,7 @@ export const script = {
 Rules for scripts:
 
 1. **It runs in a browser engine without a page.** Standard JavaScript works, and besides it only `TextEncoder`, `TextDecoder`, `WebAssembly`, `structuredClone`, `atob` and `btoa`. There is no `document`, no `window`, no `console`, no `setTimeout`, nothing of Node and no internet. The test tool has only the same.
-2. **Same in, same out.** No clock, no random numbers. For **Undo**, the app opens the original again and repeats the other changes. The same steps have to give the same bytes and the same IDs of rows.
+2. **Same in, same out.** No clock, no random numbers. For **Undo**, and after a restart, the app opens the original again and repeats the changes. The same steps have to give the same bytes and the same IDs of rows.
 3. `open` followed by `close` without a change gives the same content.
 4. If something is unexpected, `throw new Error("…")` with a sentence that a player understands. Never carry on.
 5. Whoever changes the length of a record corrects every size above it.
@@ -709,13 +710,14 @@ Rules for scripts:
 - A game without an editor only has the hex editor, without tabs.
 - A file that no entry in `files` fits, or that does not pass its `check`, opens in **Advanced**. **Editor** is grey and says why.
 - A save with a warning, such as an unknown version, opens normally with a line at the top. The app asks once before the first change is saved.
-- With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page.
+- A table or `flags` with up to 8 entries stands on the page of its group. A longer one has a page of its own, unless it is the only one in the group.
+- With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page. If the app is closed by iPadOS, it offers to restore them when the same file is opened again.
 - **Advanced** shows the file as it is stored. If it is compressed, the values of the controls cannot be found there.
 
 **Changing a save**
 
 1. The app works on a copy. **Original from PS5** always stays.
-2. Nothing is written until the player saves. The button shows the number of changes, and each one can be undone.
+2. Nothing is written until the player saves. The button shows the number of changes. **Undo** and **Redo** go one change back and forward. Holding a minus or plus, **Max All** and an action are one change each.
 3. When saving, the app corrects sizes and checksums, and opens the result again.
 4. Every control has to show the same as before saving. If one does not, nothing is saved, and the app names it.
 5. The save is then marked as edited. It is encrypted as part of **Upload to PS5**.

@@ -6,21 +6,7 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Collected so far, not built yet.
-
-- [ ] **A larger window for Re-sign.** It is as small as a question now, although it lists saves. It gets the size of Upload to PS5.
-- [ ] **Re-sign from a game only shows this game.** Opened from Manage on the page of a game, the window lists the saves of all games. The button on the page with all games keeps the whole list.
-- [ ] **Coloured notes in editors.** A line below the description in green, orange or red, such as **May be unstable**. The editor says what it means, and the app picks the colour. The fields for this and for the next four points are already in the [Editor Guide](Editors/Editor%20Guide.md#dividing-a-page), and version 1.5.0 leaves them out.
-- [ ] **Sections on a page of an editor.** A small heading with a gap above it, such as **Attributes**, for controls that belong together.
-- [ ] **Headings and symbols in the list of groups.** Many groups become a few blocks. The app has a fixed set of symbols, and the editor picks one by name.
-- [ ] **An explanation behind an ⓘ.** For a group, a section or a control. The text opens below the name.
-- [ ] **Max All.** One tap sets all numbers of a section, or of a column in all rows that are shown, to the limit of the game. Only where the editor asks for it, because higher is not always better. It counts as one change.
-- [ ] **Short lists open right away.** Up to about eight rows, a list stands on the page of its group and not on a page of its own. This is automatic.
-- [ ] **Minus and plus inside every number box of the editor.** A box only shows its number. One tap opens the keyboard with the number selected, and minus and plus appear at the two ends of the box, without anything moving. A tap on them changes the number by one step. Holding runs to the lowest or highest value within about two seconds and stops there, or wherever the finger lets go. The end is the limit of the game, and more than that has to be typed. The keyboard stays until somebody taps somewhere else, and the box is never behind it. The editors do not need a change for this.
-- [ ] **Undo and Redo in the editor, too.** One change at a time, the same two buttons as in Advanced. Until now, the tab Editor only has Undo All. One hold on minus or plus and one Max All are one step each. Undo All goes, because leaving without saving does the same.
-- [ ] **A slider only when the editor asks for it.** Until now, small ranges get one automatically. Then only `look: "slider"` does, beside the box with minus and plus. The Editor Guide changes together with the app.
-- [ ] **Change Region from a game starts with this game.** It has the same problem as Re-sign.
-- [ ] **Unsaved changes survive in the background.** When iPadOS ends the engine of an editor to free memory, changes that were not saved are lost. The app could remember the steps and repeat them.
+Nothing is planned yet. New ideas go here.
 
 ### Later
 
@@ -293,7 +279,7 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 | Advanced, as a tab beside Editor | Expert |
 | Hex Editor, where the game has no editor | |
 | Open in Editor | Edit |
-| Undo All | Reset |
+| Max All | Maximum, Best Values |
 | Outside the limits of the game, Never tried in the game | Invalid |
 
 ### Covers
@@ -386,7 +372,7 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 | Window | Size |
 |---|---|
 | All windows | 580 × 600 |
-| Pick Your Games, Backup / Restore, Upload to PS5 | 860 × 760 |
+| Pick Your Games, Backup / Restore, Upload to PS5, Re-sign, Change Region | 860 × 760 |
 
 - The title is at the top left and the X at the top right.
 - Closing a window never stops a job. The bar at the bottom brings it back.
@@ -441,13 +427,19 @@ Every window that lists steps uses the same signs:
 
 ### The Editor
 
-- The tabs **Editor** and **Advanced** are at the top, with Undo All and Save beside them. Save shows the number of changes.
+- The tabs **Editor** and **Advanced** are at the top, with Undo, Redo and Save beside them. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
 - The box below them changes the file: the five newest, then the older ones by what they are about, with a search. The other saves of the same date are below.
-- The groups of the editor are on the left, with the number of changes in each. In a narrow window, they are a menu.
-- One long list stands on the page of its group. Several get a page of their own.
+- The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a menu.
+- A list with up to eight entries stands on the page of its group, and so does a longer one if it is the only list there. Other long ones get a page of their own.
+- **A number is a box that only shows its value.** A tap opens the keyboard with the number selected, and a minus and a plus appear at the two ends. Nothing moves for that. A tap on them is one step, and holding runs to the limit of the game in about two seconds. More than that has to be typed. The keyboard stays until a tap somewhere else.
+- A slider is only there when the editor asks for it. It stands beside the box.
+- A section has a small heading with a gap above it. **Max All** is at its right end, or above a list.
+- Explanations are behind an ⓘ and open below the name. They are not in a window, so the control stays in sight.
+- Notes of the editor are green, orange or red. The app has the colours, and the words say everything without them.
 - A row shows two values that can be changed at once. The arrow opens everything else in it.
 - What was changed is gold. A value the game itself does not allow says so in orange, and the app asks once before saving it.
 - With unsaved changes, the app asks before the file or the tab changes, or the page closes.
+- iPadOS can end the web view of an editor, or the whole app. The app remembers every step and repeats it. After a restart of the app, it asks once whether to restore the changes. If the file itself has changed since then, they are gone.
 
 ### Activity and Log
 

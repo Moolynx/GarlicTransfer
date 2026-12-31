@@ -258,28 +258,36 @@ struct EditorTextField: View {
     @State private var id = UUID()
     @State private var text = ""
     @State private var wrong = false
-    @State private var frame = CGRect.zero
+    @State private var place = Place()
     @FocusState private var focus: Bool
+    private final class Place {
+        var frame = CGRect.zero
+        /// The text in the save, or what was taken last.
+        var base = ""
+    }
     private func fits(_ text: String) -> Bool {
         if let bytes = control.bytes, text.utf8.count > bytes { return false }
         return control.pattern.map { text.range(of: "^(?:" + $0 + ")$", options: .regularExpression) != nil } ?? true
     }
-    private func take(_ old: String) async {
-        guard text != old else { return }
-        if fits(text) { wrong = !(await commit(text)) } else { wrong = true }
+    private func take() async {
+        guard text != place.base else { return }
+        guard fits(text) else { wrong = true; return }
+        place.base = text
+        wrong = !(await commit(text))
     }
     var body: some View {
         TextField(text: $text) { Text(verbatim: control.name) }.focused($focus).font(.subheadline.weight(.medium)).autocorrectionDisabled().submitLabel(.done)
             .foregroundStyle(wrong ? Tone.red : changed ? look.accent : Color.primary).padding(.horizontal, 14).frame(width: width, height: 40)
             .background(RoundedRectangle(cornerRadius: Corner.small + 2).fill(look.soft))
-            .onAppear { text = value }.onChange(of: value) { _, now in text = now; wrong = false }.onChange(of: text) { _, _ in wrong = false; if focus { typing.edit(id, text != value) } }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { now in frame = now; if focus { typing.frame = now } }
+            .onAppear { text = value; place.base = value }.onChange(of: value) { _, now in text = now; place.base = now; wrong = false }.onChange(of: text) { _, _ in wrong = false; if focus { typing.edit(id, text != place.base) } }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { now in place.frame = now; if focus { typing.frame = now } }
             .onChange(of: focus) { _, now in
-                let old = value
-                guard !now else { typing.begin(id) { await take(old) }; typing.frame = frame; return }
+                guard !now else { typing.begin(id) { await take() }; typing.frame = place.frame; return }
                 // What does not fit is not kept.
-                Task { if !wrong { await take(old) }; if wrong { text = value; wrong = false }; typing.end(id) }
+                Task { if !wrong { await take() }; if wrong { text = value; place.base = value; wrong = false }; typing.end(id) }
             }
+            // Another page was opened while the keyboard was still there.
+            .onDisappear { if typing.owner == id { if fits(text) { Task { await take() } }; typing.end(id) } }
     }
 }
 

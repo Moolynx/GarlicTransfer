@@ -196,7 +196,8 @@ struct FileSummary: Codable, Equatable {
     /// The newest file of a save: the one the game saved last, among those the editor knows. The page asks
     /// again whenever something on it changes, so the answer is kept.
     func newest(_ files: [SaveFile], of entry: SaveEntry) -> SaveFile? {
-        let editor = file(for: entry.gameID)?.sha ?? ""
+        // An editor that is known but not read yet cannot say which files are its own.
+        let editor = info(for: entry.gameID) == nil ? "" : file(for: entry.gameID)?.sha ?? ""
         if let last = newest[entry.id], last.known == summaries.count, last.editor == editor, last.files == files { return last.file }
         let file = findNewest(files, of: entry)
         newest[entry.id] = Newest(files: files, editor: editor, known: summaries.count, file: file)

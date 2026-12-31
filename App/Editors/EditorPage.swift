@@ -176,15 +176,19 @@ struct EditorPage: View {
     private var buttons: some View {
         HStack(spacing: 10) {
             if tab == .editor {
-                PillButton(title: "Undo", look: look, style: .plain) { step(forward: false) }.keyboardShortcut("z", modifiers: .command).disabled((session.sheet?.undo ?? 0) == 0 && !typed)
-                PillButton(title: "Redo", look: look, style: .plain) { step(forward: true) }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled((session.sheet?.redo ?? 0) == 0)
+                HStack(spacing: 18) {
+                    PillButton(title: "Undo", look: look, style: .plain) { step(forward: false) }.keyboardShortcut("z", modifiers: .command).disabled((session.sheet?.undo ?? 0) == 0 && !typed)
+                    PillButton(title: "Redo", look: look, style: .plain) { step(forward: true) }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled((session.sheet?.redo ?? 0) == 0)
+                }.padding(.trailing, 6)
             } else {
                 if width - 2 * padding < HexEditor.room {
                     IconButton(symbol: "number", name: "Value") { panel = panel == .value ? nil : .value }
                     IconButton(symbol: "magnifyingglass", name: "Search") { panel = panel == .search ? nil : .search }
                 }
-                PillButton(title: "Undo", look: look, style: .plain) { hex.undo() }.keyboardShortcut("z", modifiers: .command).disabled(hex.bytes?.canUndo != true)
-                PillButton(title: "Redo", look: look, style: .plain) { hex.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(hex.bytes?.canRedo != true)
+                HStack(spacing: 18) {
+                    PillButton(title: "Undo", look: look, style: .plain) { hex.undo() }.keyboardShortcut("z", modifiers: .command).disabled(hex.bytes?.canUndo != true)
+                    PillButton(title: "Redo", look: look, style: .plain) { hex.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(hex.bytes?.canRedo != true)
+                }.padding(.trailing, 6)
             }
             PillButton(title: saveWords, look: look, style: dirty ? .filled : .soft) { save() }.keyboardShortcut("s", modifiers: .command).disabled(!dirty || model.busy || session.working)
         }
