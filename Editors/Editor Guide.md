@@ -233,7 +233,7 @@ groups: [
 | Field | Where | Meaning |
 |---|---|---|
 | `area` | Group | Heading in the list of groups, such as **Hero** or **World**. It stands above this group and the next ones with the same `area` |
-| `icon` | Group | The symbol in front of its name. **Every group should have one.** See [Symbols](#symbols) |
+| `icon` | Group | The symbol in front of its name. Recommended for every group. See [Symbols](#symbols) |
 | `section` | Control | Heading on the page, above this control and the next ones with the same `section`. Not for columns |
 | `sections` | Group | More about its sections, by name: `help`, `note` and `all`. Only for sections that need it |
 | `help` | Group, section, control | An explanation behind a small button. It can have several sentences, up to 400 characters |
@@ -246,31 +246,26 @@ groups: [
 
 ### Symbols
 
-Give every group an `icon`. With symbols, players find a group faster, and all editors look alike.
+An `icon` for every group is recommended, because players find a group faster with it. **Which symbol goes with which group is up to the editor.** These are only ideas:
 
-| Group | Symbol |
+| Group | Ideas |
 |---|---|
-| Quick Changes | `bolt` |
-| Stats, the hero | `person` |
-| Skills, perks | `star` |
-| Items | `bag` |
-| Weapons | `fight` |
-| Armour, clothes | `shield`, `shirt` |
-| Money, resources | `coin` |
-| Runes, gems | `gem` |
-| Recipes, potions | `flask` |
-| Horse, pets | `horse`, `paw` |
-| Map | `map` |
-| Quests, New Game+ | `flag` |
-| Reputation, people | `people` |
-| Statistics | `chart` |
-| Codex, story items | `book` |
-| This Save | `save` |
+| Quick Changes | `bolt`, `magic` |
+| Stats, the hero | `person`, `heart`, `chart` |
+| Skills, perks | `star`, `book` |
+| Items | `bag`, `key` |
+| Weapons, armour | `fight`, `target`, `shield`, `shirt` |
+| Money, resources | `coin`, `gem`, `tools` |
+| Recipes, potions, food | `flask`, `food`, `leaf` |
+| Animals, vehicles | `horse`, `paw`, `car`, `ship` |
+| Map, places | `map`, `world`, `home` |
+| Quests, trophies | `flag`, `trophy` |
+| Other people | `people` |
+| This Save | `save`, `clock` |
 
-- **Never only some of them.** A group without a symbol has an empty space in front of its name.
-- Use the symbols of the table for the same things, so that players know them from other games.
-- Two groups only share a symbol if they hold the same kind of thing, such as the items of two characters.
-- If nothing fits, take the closest one, and name the missing symbol in the report under **What Did Not Fit the Format**. An emoji in the name does not replace it.
+- A symbol that suits the game is better than one from this table. The same one can also stand at two groups.
+- If only some groups have a symbol, the others have an empty space in front of their name.
+- If a good one is missing, name it in the report under **What Did Not Fit the Format**, so that the app can get it.
 
 All symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`, `flag`, `flask`, `food`, `gem`, `heart`, `home`, `horse`, `key`, `leaf`, `lock`, `magic`, `map`, `music`, `paw`, `people`, `person`, `save`, `settings`, `shield`, `ship`, `shirt`, `star`, `target`, `tools`, `trophy`, `world`.
 
@@ -1056,7 +1051,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] A save of another game and a shortened file are refused, an unknown version gets a warning
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
-- [ ] Every group has an `icon` that fits, many groups have an `area`, and long pages have sections
+- [ ] Groups have an `icon` (recommended), many groups have an `area`, and long pages have sections
 - [ ] Every **Max All** says what it raises, with `allName` and until then in the `detail` of the list
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
@@ -1377,7 +1372,7 @@ function helped(where, help) { if (help !== undefined && (typeof help !== "strin
 /** Headings, symbols, explanations and Max All. */
 function divided(e) {
   const apart = (names) => names.filter((n, i) => n !== undefined && n !== names[i - 1] && names.indexOf(n) < i);
-  const bare = (e.groups || []).filter((g) => g.icon === undefined).map((g) => g.name); if (bare.length) notes.push(`No symbol: ${bare.join(", ")}. Every group should have an icon.`);
+  const bare = (e.groups || []).filter((g) => g.icon === undefined).map((g) => g.name); if (bare.length) notes.push(`No symbol: ${bare.join(", ")}. An icon is recommended.`);
   for (const a of new Set(apart((e.groups || []).map((g) => g.area)))) bad(`The groups of the area ${a} have to stand together.`);
   for (const g of e.groups || []) {
     const at = `Group ${g.name}`, controls = g.controls || [], used = new Set(controls.map((c) => c.section));
