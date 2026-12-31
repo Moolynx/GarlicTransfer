@@ -6,7 +6,7 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Agreed and drawn, not built yet.
+Version 1.5.0. Agreed and drawn, not built yet.
 
 **Buttons and Menus**
 
@@ -21,14 +21,24 @@ Agreed and drawn, not built yet.
 - [ ] **One tree for all saves.** The two panels go. Each date opens to its saves, with today already open. A save shows how it is doing, such as **This save is encrypted**, or the quest and the play time of its newest file if the game has an editor.
 - [ ] **A tap opens a save.** It opens the newest file in the editor, or in the hex editor if the game has none. If the save is encrypted, the app asks first, with **Decrypt and Open**.
 - [ ] **Three dots for the rest.** Open in Editor, Files, Encrypt and Upload, Export and Delete. An encrypted save has **Decrypt** and **Upload to PS5** instead. An upload still takes the whole game: the other saves go along unchanged.
+- [ ] **A date has three dots, too.** Upload to PS5, Decrypt All, Export All and Delete, for all saves of this date.
+- [ ] **Swiping works on saves and dates.** To the left is Delete, which asks first. To the right, a save has Files and Export.
+- [ ] **Select Saves** is in **Manage**, to pick several saves or dates at once, for example to delete them.
+- [ ] **The search covers all dates.**
 - [ ] **Files is a page of its own,** behind the three dots. It shows all files of this save, for Add File, Export and selecting files.
 - [ ] **The line below the name says what is missing,** such as **1 file changed, not on your PS5 yet**. **Upload to PS5** only has the colour of a main button when there is something to upload.
 - [ ] **Region / Re-sign** goes into **Manage** on this page.
+- [ ] **A decrypted save only opens by itself on the same page.** After Decrypt and Open, somebody may have gone somewhere else. The bar at the bottom then offers **Open**.
+
+**After an Import**
+
+- [ ] **Decrypt all at once.** The window still asks what to decrypt and shows the size of each save, because some are very large. Each game has **All**, and with several games there is one for all of them. Nothing is decrypted automatically, and there is no setting for it.
 
 **An Editor for Each Game**
 
 - [ ] **Two tabs.** **Editor** has switches, numbers, drop-downs and lists. **Advanced** is the hex editor. Without an editor for the game, there is only the hex editor.
 - [ ] **A box at the top changes the file.** The five newest come first, then the older ones by quest, with a search. The other saves of the date are below.
+- [ ] **Unsaved changes are never left behind.** The app asks to save or discard them when somebody changes the file or the tab, or leaves the editor.
 - [ ] **Editors come from this repository.** Each game is one file in the folder `Editors`. A new game needs no new version of the app, and nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions.
 - [ ] **Nothing is saved unchecked.** A file that cannot be read safely opens in Advanced, and an unknown version of the game gets a warning. After each change, the app reads the result again and compares it.
 

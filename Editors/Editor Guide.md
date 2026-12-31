@@ -637,7 +637,7 @@ Rules for scripts:
 - A game without an editor only has the hex editor, without tabs.
 - A file that no entry in `files` fits, or that does not pass its `check`, opens in **Advanced**. **Editor** is grey and says why.
 - A save with a warning, such as an unknown version, opens normally with a line at the top. The app asks once before the first change is saved.
-- With unsaved changes, the app asks to save or discard them before it switches between the tabs, because one cannot see what the other has not saved yet.
+- With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page.
 - **Advanced** shows the file as it is stored. If it is compressed, the values of the controls cannot be found there.
 
 **Changing a save**
