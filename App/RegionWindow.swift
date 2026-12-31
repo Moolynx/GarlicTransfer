@@ -6,6 +6,8 @@ struct RegionWindow:View {
     @AppStorage("privacyMode") private var privacyMode=false
     @ObservedObject var model:Model
     let look:PadLook
+    /// Opened on the page of this game, so the window starts with it.
+    var start:String?
     let onQueued:()->Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var check=RegionCheck()
@@ -266,8 +268,8 @@ struct RegionWindow:View {
                 ContentUnavailableView {Label("Decrypt a save first",systemImage:"lock")} description:{Text("Only decrypted saves can move to another region.")}.frame(maxHeight:.infinity)
             }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
-        .onAppear {if gameID.isEmpty,let first=games.first {choose(first)}}
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
+        .onAppear {if gameID.isEmpty,let first=games.first(where:{$0.id==start}) ?? games.first {choose(first)}}
         .onChange(of:picked) {_,_ in suggestAccount()}
         .task {await check.run();pickVersion()}
     }

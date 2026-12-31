@@ -315,6 +315,8 @@ struct HandoffDraft: Identifiable {
     var initial: UUID?
     /// Only these can be chosen, and all of them are ticked at first.
     var scopedIDs: Set<UUID>? = nil
+    /// Opened on the page of this game, so only its saves are listed.
+    var game: String?
     /// Open the upload window when the encrypted saves are ready.
     var thenUpload = false
     /// Part of a longer list of work that goes on afterwards.
@@ -405,7 +407,7 @@ private struct HandoffGroup: Identifiable {
     var saves: [HandoffSave] {
         var list = model.items.filter { fits($0) }.map { save($0) }
         if draft.operation == .resign { list += model.downloads.filter { fits($0) }.map { save($0) } }
-        return list
+        return draft.game.map { game in list.filter { $0.gameID == game } } ?? list
     }
 
     static func groups(_ saves: [HandoffSave]) -> [HandoffGroup] {
@@ -590,10 +592,16 @@ private struct HandoffGroup: Identifiable {
                 dismiss()
             }.disabled(!ready)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        // A list of saves needs more room than a question about one.
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: draft.scopedIDs == nil))
         .onAppear {
             ticked = draft.initial.map { [$0] } ?? (draft.scopedIDs == nil ? [] : all)
             ticked.formIntersection(all)
+            if draft.game != nil {
+                // The newest saves are most likely the ones. Earlier copies stay closed.
+                closed = Set(HandoffList.groups(saves).dropFirst().map(\.id))
+                if saves.count == 1 { ticked = all }
+            }
             suggestAccount(saves)
         }
         .onChange(of: ticked) { _, _ in suggestAccount(saves) }

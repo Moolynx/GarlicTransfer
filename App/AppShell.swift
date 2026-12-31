@@ -28,8 +28,10 @@ private struct OwnTextSize: ViewModifier {
 /// The windows that open over the pages. There is one at a time; the next one waits
 /// until the last one is gone.
 private enum AppWindow: Identifiable {
-    case get, send, region, work, setup, local, status, activity, cloud, cloudJob
+    case get, send, work, setup, local, status, activity, cloud, cloudJob
     case account(HandoffDraft)
+    /// Starts with this game, or with any.
+    case region(String?)
     /// Whose account the files belong to that are picked next.
     case resignFiles
     case facts(SaveEntry), backups(String)
@@ -260,8 +262,8 @@ private enum AppWindow: Identifiable {
             page = next
         }
     }
-    private func resign() {
-        if model.librarySaves().contains(where: { $0.kind != .decrypted }) { open(.account(HandoffDraft(operation: .resign))) } else { open(.resignFiles) }
+    private func resign(_ game: String? = nil) {
+        if model.librarySaves().contains(where: { $0.kind != .decrypted && (game == nil || $0.gameID == game) }) { open(.account(HandoffDraft(operation: .resign, game: game))) } else { open(.resignFiles) }
     }
     // MARK: Opening a save
 
@@ -302,7 +304,7 @@ private enum AppWindow: Identifiable {
                        resign: { ids in open(.account(HandoffDraft(operation: .resign, scopedIDs: ids))) })
     }
     private var actions: PadActions {
-        PadActions(library: saveActions, go: { go($0) }, resign: { resign() }, region: { open(.region) },
+        PadActions(library: saveActions, go: { go($0) }, resign: { resign($0) }, region: { open(.region($0)) },
                    bring: { shared, edit in
                        forget()
                        if edit { model.keepShared(shared) { page = .game(shared.game) } } else {
@@ -342,7 +344,7 @@ private enum AppWindow: Identifiable {
         case .cloudJob: CloudJobWindow(model: model, cloud: model.cloud, work: model.workProgress, look: look, openGame: { page = .game($0) }) { self.window = nil }
         case .setup:
             SetupWindow(model: model, look: look, signIn: { self.window = nil; openSettings(.garlicSaves) }, pair: { self.window = nil; openSettings(.console) }) { self.window = nil }
-        case .region: RegionWindow(model: model, look: look) { open(.work) }
+        case .region(let game): RegionWindow(model: model, look: look, start: game) { open(.work) }
         case .account(let draft):
             ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in
                 uploadAfter = draft.thenUpload

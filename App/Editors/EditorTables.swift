@@ -10,7 +10,7 @@ struct EditorTableRows: View {
     let control: EditorSheet.Control
     @State private var adding = false
     @State private var added: EditorSheet.Entry?
-    private static let number: CGFloat = 92, choice: CGFloat = 168, toggle: CGFloat = 58
+    private static let choice: CGFloat = 168, toggle: CGFloat = 58
 
     init(kit: EditorKit, table: EditorSession.Table, control: EditorSheet.Control) {
         self.kit = kit
@@ -36,7 +36,7 @@ struct EditorTableRows: View {
     private func name(_ row: EditorRow) -> String { first.flatMap { words($0, row) } ?? "Unknown" }
     /// Columns that stand beside the name and can be changed there.
     private var beside: [EditorSheet.Control] { Array(columns.dropFirst().filter { ["number", "choice", "switch"].contains($0.kind) }.prefix(kit.wide ? 2 : 1)) }
-    private func width(_ column: EditorSheet.Control) -> CGFloat { column.kind == "number" ? Self.number : column.kind == "choice" ? Self.choice : Self.toggle }
+    private func width(_ column: EditorSheet.Control) -> CGFloat { column.kind == "number" ? kit.number : column.kind == "choice" ? Self.choice : Self.toggle }
     private func below(_ row: EditorRow, _ tags: Set<String>) -> String {
         let ids = Set(beside.map(\.id))
         return columns.dropFirst().filter { !ids.contains($0.id) }.compactMap { column -> String? in
@@ -147,12 +147,20 @@ struct EditorTableRows: View {
         let tags = Set(all.compactMap(\.tag) + all.flatMap { $0.counts.values.flatMap(\.keys) })
         return (session.info?.filters ?? []).filter { tags.contains($0.tag) }
     }
-    @ViewBuilder private func tools(_ all: [EditorRow]) -> some View {
-        let long = all.count >= 12, filters = filters(all)
-        if long || !filters.isEmpty || control.add == true {
+    /// Raises one column in the rows that are shown.
+    private func raise(_ column: EditorSheet.Control, _ rows: [EditorRow]) {
+        kit.careful([(control.name, control.warning), (column.name, column.warning)], key + "|" + column.id, "Max All") {
+            Task { await session.change("max", table.path + [column.id], outer: table.outer, rows: rows.filter { $0.cells[column.id] != nil }.map(\.id)) }
+        }
+    }
+    @ViewBuilder private func tools(_ all: [EditorRow], _ shown: [EditorRow]) -> some View {
+        let long = all.count >= 12, filters = filters(all), raised = columns.filter { $0.kind == "number" && $0.all == true }
+        if long || !filters.isEmpty || control.add == true || !raised.isEmpty {
             HStack(spacing: 8) {
                 if long { EditorSearch(hint: "Search", text: place.searching(key), look: look); sorting } else { Spacer(minLength: 0) }
                 EditorFilterMenu(filters: filters, info: session.info, place: place, look: look)
+                if raised.count == 1 { PillButton(title: "Max All", look: look, height: ButtonHeight.row) { raise(raised[0], shown) }.disabled(shown.isEmpty).accessibilityHint(Text(verbatim: raised[0].name)) }
+                else if !raised.isEmpty { Menu { ForEach(raised) { column in Button { raise(column, shown) } label: { Text(verbatim: column.name) } } } label: { EditorTool(name: "Max All", look: look) }.disabled(shown.isEmpty) }
                 if control.add == true { PillButton(title: "Add", look: look, height: ButtonHeight.row) { if first?.kind == "choice", first?.list != nil { adding = true } else { add(nil) } }
                     .popover(isPresented: $adding) {
                         EditorPicker(kit: kit, title: "Add " + (first?.name ?? control.name), list: first?.list, options: nil, now: nil) { entry in added = entry; adding = false }
@@ -210,7 +218,7 @@ struct EditorTableRows: View {
     var body: some View {
         if let all = session.rows[table] {
             let tags = place.hidden(session.info), shown = visible(all, tags), plain = (place.order[key]?.by ?? "").isEmpty, tree = plain && all.contains { $0.level > 0 } ? tree(all) : nil
-            tools(all).plainRow(22)
+            tools(all, shown).plainRow(22)
             if !all.isEmpty, !beside.isEmpty { titles.plainRow(22) }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
                 VStack(alignment: .leading, spacing: 0) {
@@ -220,7 +228,7 @@ struct EditorTableRows: View {
             }
             if shown.isEmpty { Text(all.isEmpty ? "Nothing here" : "Nothing found").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 64).plainRow(22) }
         } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 80).plainRow(22).onAppear { session.show(table) }
+            ProgressView().frame(maxWidth: .infinity, minHeight: 80).plainRow(22)
         }
     }
 }
@@ -245,9 +253,8 @@ struct EditorFlagRows: View {
         }
     }
     private func turnAll(_ entries: [EditorSheet.Entry], _ on: Bool) {
-        let risky = on ? entries.filter { $0.warning != nil } : []
         kit.careful(control.warning, control.id, control.name) {
-            kit.careful(risky.isEmpty ? nil : risky.count == 1 ? risky[0].name + ": " + (risky[0].warning ?? "") : "\(risky.count) of them can cause trouble. Tap one to read why.", control.id + "|all", "Turn All On") {
+            kit.careful(on ? entries.map { ($0.name, $0.warning) } : [], control.id + "|all", "Turn All On") {
                 Task { await session.change("flags", path, on: on, values: entries.map(\.value)) }
             }
         }
@@ -274,7 +281,7 @@ struct EditorFlagRows: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let group = entry.group, index == 0 || shown[index - 1].group != group { Text(verbatim: group).font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.top, 16).padding(.bottom, 6) }
                 HStack(spacing: 14) {
-                    EditorWords(name: entry.name, detail: entry.detail ?? "", look: kit.look)
+                    EditorWords(name: entry.name, detail: entry.detail ?? "", note: entry.note, look: kit.look)
                     Spacer(minLength: 0)
                     Toggle(isOn: Binding(get: { on.contains(entry.value) }, set: { turn(entry, $0) })) { Text(verbatim: entry.name) }.labelsHidden().tint(kit.look.button)
                 }.padding(.vertical, 8).frame(minHeight: 54).overlay(alignment: .top) { EditorDivider(look: kit.look) }
@@ -305,10 +312,13 @@ struct EditorGroupPage: View {
 
     // MARK: Controls of the group
 
+    private func help(_ control: EditorSheet.Control, _ path: [String]) -> (text: String, key: String, place: EditorPlace)? { control.help.map { ($0, path.joined(separator: "/"), place) } }
+    private func words(_ control: EditorSheet.Control, _ path: [String], detail: String? = nil, row: EditorValue? = nil, value: EditorValue? = nil) -> EditorWords {
+        EditorWords(name: control.name, detail: detail.flatMap { $0.isEmpty ? nil : $0 } ?? control.detail ?? "", note: control.note, alarm: session.alarm(path, row, control, value), beta: isBeta(control), help: help(control, path), look: look)
+    }
     private func titled(_ control: EditorSheet.Control) -> some View {
-        let note = session.note(at: [control.id], nil)
         let side = EditorValueControl(kit: kit, path: [control.id], control: control, value: control.value)
-        let words = EditorWords(name: control.name, detail: control.off.map { $0.isEmpty ? control.detail ?? "" : $0 } ?? control.detail ?? "", note: note, beta: isBeta(control), look: look)
+        let words = words(control, [control.id], detail: control.off, value: control.value)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 20) { words.frame(minWidth: 200, maxWidth: .infinity, alignment: .leading); side }
             VStack(alignment: .leading, spacing: 10) { words; side }.frame(maxWidth: .infinity, alignment: .leading)
@@ -318,7 +328,7 @@ struct EditorGroupPage: View {
         let said = session.words(after: [control.id])
         return HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
-                EditorWords(name: control.name, detail: control.off ?? control.detail ?? "", beta: isBeta(control), look: look)
+                words(control, [control.id], detail: control.off)
                 if let said { Text(verbatim: said).font(.footnote).foregroundStyle(look.accent) }
             }
             Spacer(minLength: 0)
@@ -326,15 +336,17 @@ struct EditorGroupPage: View {
                 .accessibilityLabel(Text("Apply")+Text(verbatim: " " + control.name))
         }.padding(.vertical, 10).frame(minHeight: 60)
     }
-    private func link(_ title: String, _ detail: String, _ count: String, beta: Bool = false, _ stop: EditorPlace.Stop) -> some View {
-        Button { place.path.append(stop) } label: {
-            HStack(spacing: 14) {
-                EditorWords(name: title, detail: detail, beta: beta, look: look).foregroundStyle(Color.primary)
-                Spacer(minLength: 0)
-                Text(verbatim: count).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-            }.padding(.vertical, 10).frame(minHeight: 60).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+    /// Opens a list that has a page of its own.
+    private func link(_ control: EditorSheet.Control, _ path: [String], outer: EditorValue? = nil, _ count: String) -> some View {
+        HStack(spacing: 14) {
+            words(control, path, detail: control.off)
+            Spacer(minLength: 0)
+            Text(verbatim: count).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+        .padding(.vertical, 10).frame(minHeight: 60).contentShape(Rectangle())
+        .onTapGesture { if control.off == nil { place.path.append(.long(.init(path: path, outer: outer), control.name)) } }
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isButton)
     }
     private func count(_ control: EditorSheet.Control) -> String {
         if control.kind == "flags" { return "\(control.on?.count ?? 0) on" }
@@ -345,27 +357,79 @@ struct EditorGroupPage: View {
         else if control.kind == "flags" { EditorFlagRows(kit: kit, control: control) }
         else { EditorTableRows(kit: kit, table: table, control: control).id(table) }
     }
-    private func heading(_ title: String, _ detail: String?) -> some View {
+    private func heading(_ title: String, _ detail: String? = nil, help: String? = nil, note: EditorNote? = nil, _ key: String = "", beta: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                Text(verbatim: title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                if beta { Text("Beta").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 2).background(Capsule().fill(look.soft)) }
+                if help != nil { EditorHelpButton(place: place, key: key, name: title) }
+            }
             if let detail, !detail.isEmpty { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary) }
+            if let note { EditorNoteLine(note: note) }
+            EditorHelpText(place: place, key: key, help: help, look: look)
         }.padding(.top, 18).padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
     }
-    @ViewBuilder private var controls: some View {
-        let longs = group.controls.filter(\.isLong), single = longs.count == 1 ? longs[0].id : nil
-        heading(group.name, group.detail).plainRow(22)
-        ForEach(group.controls) { control in
-            Group {
-                if control.isLong {
-                    if control.id != single { link(control.name, control.off ?? control.detail ?? "", count(control), beta: isBeta(control), .long(.init(path: [control.id], outer: nil), control.name)).disabled(control.off != nil) }
-                    else if group.controls.count > 1 || control.name != group.name { heading(control.name, control.detail) } else if let detail = control.detail { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 6) }
+
+    // MARK: Sections
+
+    /// The numbers of a section that Max All can raise.
+    private func raised(_ name: String) -> [EditorSheet.Control] { group.controls.filter { $0.section == name && $0.kind == "number" && $0.off == nil } }
+    private func isFull(_ control: EditorSheet.Control) -> Bool {
+        guard let most = control.limits?.usual?.last?.double, let now = control.value?.double else { return true }
+        return now >= most
+    }
+    private func section(_ name: String) -> some View {
+        let more = group.sections?[name], key = "section|" + group.name + "|" + name, numbers = raised(name)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(verbatim: name).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                if more?.help != nil { EditorHelpButton(place: place, key: key, name: name) }
+                Spacer(minLength: 12)
+                if more?.all == true {
+                    PillButton(title: "Max All", look: look, height: ButtonHeight.row) {
+                        kit.careful(numbers.map { ($0.name, $0.warning) }, key, "Max All") { Task { await session.change("max", [numbers[0].id], ids: numbers.map(\.id)) } }
+                    }.disabled(numbers.allSatisfy(isFull)).accessibilityLabel(Text("Max All") + Text(verbatim: ", " + name))
                 }
-                else if control.kind == "action" { action(control).disabled(control.off != nil).opacity(control.off == nil ? 1 : 0.6) }
-                else if control.off != nil { titled(control).disabled(true).opacity(0.6) }
-                else { titled(control) }
-            }.overlay(alignment: .top) { if !(control.id == single) { EditorDivider(look: look) } }.plainRow(22)
-            if control.id == single { long(control, .init(path: [control.id], outer: nil)) }
+            }
+            if let note = more?.note { EditorNoteLine(note: note) }
+            EditorHelpText(place: place, key: key, help: more?.help, look: look)
+        }.padding(.top, 24).padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    /// Lists that stand on the page of the group. The others have a page of their own.
+    private var here: Set<String> {
+        let longs = group.controls.filter(\.isLong)
+        return Set(longs.filter { longs.count == 1 || session.isShort($0) }.map(\.id))
+    }
+    @ViewBuilder private var controls: some View {
+        let here = here
+        heading(group.name, group.detail, help: group.help, note: group.note, "group|" + group.name).plainRow(22)
+        ForEach(Array(group.controls.enumerated()), id: \.element.id) { index, control in
+            let last = index > 0 ? group.controls[index - 1] : nil, starts = control.section != last?.section
+            VStack(alignment: .leading, spacing: 0) {
+                if starts, let name = control.section { section(name) } else if starts { Color.clear.frame(height: 24) }
+                Group {
+                    if here.contains(control.id) {
+                        if group.controls.count > 1 || control.name != group.name { heading(control.name, control.detail, help: control.help, note: control.note, control.id, beta: isBeta(control)) }
+                        else if control.detail != nil || control.note != nil { VStack(alignment: .leading, spacing: 4) { if let detail = control.detail { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary) }; if let note = control.note { EditorNoteLine(note: note) } }.padding(.bottom, 6) }
+                    }
+                    else if control.isLong { link(control, [control.id], count(control)).opacity(control.off == nil ? 1 : 0.6) }
+                    else if control.kind == "action" { action(control).disabled(control.off != nil).opacity(control.off == nil ? 1 : 0.6) }
+                    else if control.off != nil { titled(control).disabled(true).opacity(0.6) }
+                    else { titled(control) }
+                }.frame(maxWidth: .infinity, alignment: .leading).overlay(alignment: .top) { if !here.contains(control.id) { EditorDivider(look: look) } }
+            }.plainRow(22)
+            if here.contains(control.id) { long(control, .init(path: [control.id], outer: nil)) }
         }
+    }
+    /// What has to be read for this page.
+    private var tables: Set<EditorSession.Table> {
+        guard !place.path.isEmpty else { let here = here; return Set(group.controls.filter { $0.kind == "table" && $0.off == nil && here.contains($0.id) }.map { .init(path: [$0.id], outer: nil) }) }
+        return Set(place.path.compactMap { stop in
+            switch stop {
+            case .long(let table, _): return control(table.path)?.kind == "table" ? table : nil
+            case .row(let table, _, _): return table
+            }
+        })
     }
 
     // MARK: One row with everything in it
@@ -377,18 +441,18 @@ struct EditorGroupPage: View {
                 let path = table.path + [column.id]
                 Group {
                     if column.kind == "table" {
-                        if let counts = row.counts[column.id] { link(column.name, column.detail ?? "", counts.filter { !tags.contains($0.key) }.values.reduce(0, +).formatted(), .long(.init(path: path, outer: id), column.name)) }
+                        if let counts = row.counts[column.id] { link(column, path, outer: id, counts.filter { !tags.contains($0.key) }.values.reduce(0, +).formatted()) }
                     } else if column.kind == "action" {
                         if let why = row.buttons[column.id] {
                             HStack(spacing: 20) {
-                                EditorWords(name: column.name, detail: why.isEmpty ? column.detail ?? "" : why, look: look)
+                                words(column, path, detail: why)
                                 Spacer(minLength: 0)
                                 PillButton(title: "Apply", look: look, height: ButtonHeight.row) { kit.careful(column.warning, path.joined(separator: "/"), column.name) { Task { await session.change("run", path, row: id) } } }.disabled(!why.isEmpty)
                             }.padding(.vertical, 10).frame(minHeight: 60)
                         }
                     } else if let value = row.cells[column.id] {
                         HStack(spacing: 20) {
-                            EditorWords(name: column.name, detail: column.detail ?? "", note: session.note(at: path, id), look: look)
+                            words(column, path, row: id, value: value)
                             Spacer(minLength: 0)
                             EditorValueControl(kit: kit, path: path, row: id, control: column, value: value, shown: row.names[column.id])
                         }.padding(.vertical, 10).frame(minHeight: 60)
@@ -415,7 +479,9 @@ struct EditorGroupPage: View {
         List {
             if let stop = place.path.last {
                 back.plainRow(22)
-                heading(stop.title, nil).padding(.top, -14).plainRow(22)
+                Group {
+                    if case .long(let table, _) = stop, let control = control(table.path) { heading(stop.title, control.detail, help: control.help, note: control.note, table.path.joined(separator: "/")) } else { heading(stop.title) }
+                }.padding(.top, -14).plainRow(22)
                 switch stop {
                 case .long(let table, _): if let control = control(table.path) { long(control, table) }
                 case .row(let table, let id, _): row(table, id)
@@ -426,5 +492,6 @@ struct EditorGroupPage: View {
         // Another page begins at its top.
         .id(group.name + place.path.map(\.title).joined(separator: "/"))
         .modifier(PanelCard(look: look))
+        .onChange(of: tables, initial: true) { _, now in session.need(now) }
     }
 }

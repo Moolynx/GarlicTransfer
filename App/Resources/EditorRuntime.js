@@ -364,7 +364,7 @@ const sentence = (e) => { const t = String(e?.message || e).trim(); return t ? t
 const fits = (f, name) => new RegExp("^" + f.match.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i").test(name);
 const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => words(a[k]) !== words(b[k]));
 const bytesAt = async (url) => { const answer = await fetch(url); if (!answer.ok) throw new Error("The file could not be read."); return new Uint8Array(await answer.arrayBuffer()); };
-let module, file, raw, save, steps = [], ready = null;
+let module, file, raw, save, steps = [], past = [], future = [], ready = null;
 
 const all = () => module.editor.groups.flatMap((g) => g.controls);
 const control = (path) => path.slice(1).reduce((c, id) => c.columns.find((k) => k.id === id), all().find((c) => c.id === path[0]));
@@ -381,6 +381,15 @@ async function carryOut(s) {
     case "flags": for (const v of s.values) await save.flag(c, v, s.on); return;
     case "add": return save.add(c, s.value === null ? undefined : s.value, s.outer ?? undefined);
     case "remove": await save.remove(c, s.row, s.outer ?? undefined); return;
+    case "max": {
+      // A section names its controls, a column its rows. Whatever is higher already stays.
+      let count = 0; const targets = s.rows ? s.rows.map((row) => [c, row]) : s.ids.map((id) => [control([id]), undefined]), beside = s.rows ? holder(s.path).columns : [];
+      for (const [k, row] of targets) {
+        if (k.when && !(await save.holds(k.when, row, beside))) continue; const now = await save.show(k, row); if (now === undefined || now === null) continue;
+        const l = await save.limits(k, row), top = (l.game || l.tried)?.[1]; if (top === undefined || Number(now) >= top) continue; await save.set(k, top, row); count++;
+      }
+      return count;
+    }
     case "run": if (s.row !== undefined && s.row !== null) return save.run(c.run, s.row); { const said = []; for (const d of c.do) { if (d.run) { if (await save.can(d.run) === true) said.push(await save.run(d.run)); } else await save.act({ do: [d] }); } return said.filter(Boolean).join(", "); }
   }
 }
@@ -388,7 +397,7 @@ async function replay() { await reopen(); for (const s of steps) await carryOut(
 const target = (s) => `${s.path.join("/")}|${s.row ?? ""}|${s.do === "flag" ? words(s.value) : ""}`;
 
 async function stateOf(c, tagged) {
-  const s = { id: c.id, kind: c.kind, name: c.name }; for (const k of ["detail", "status", "warning", "unit", "look", "step", "add", "delete", "all", "list", "pattern"]) if (c[k] !== undefined) s[k] = k === "add" ? true : c[k];
+  const s = { id: c.id, kind: c.kind, name: c.name }; for (const k of ["detail", "status", "warning", "unit", "look", "step", "add", "delete", "all", "list", "pattern", "section", "help", "note"]) if (c[k] !== undefined) s[k] = k === "add" ? true : c[k];
   if (c.kind === "table") { s.columns = c.columns.map(column); s.count = (await save.list(c)).length; }
   if (c.when && !(await save.holds(c.when))) { s.off = c.why || "Not possible in this save"; return s; }
   if (c.kind === "table") return s;
@@ -404,12 +413,12 @@ async function stateOf(c, tagged) {
   if (c.kind === "choice") { const o = c.list ? null : await save.options(c); if (o) s.options = o; s.shown = nameOf(o || save.lists[c.list], v) ?? null; }
   return s;
 }
-const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.add ? { add: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
+const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.note ? { note: k.note } : {}), ...(k.help ? { help: k.help } : {}), ...(k.all ? { all: true } : {}), ...(k.add ? { add: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
 
 window.garlic = {
   /** Reads an editor. Everything about it that does not depend on a save. */
   async load(url) {
-    module = await import(url); file = raw = save = undefined; steps = [];
+    module = await import(url); file = raw = save = undefined; steps = []; past = []; future = [];
     const e = module.editor; if (!e || e.format !== 1) throw new Error("This editor needs a newer version of the app.");
     return plain({ name: e.name, version: e.version || "", status: e.status || "beta", filters: e.filters || [], stats: e.stats || [], summary: e.files.some((f) => f.summary), files: e.files.map((f) => ({ match: f.match, name: f.name || "" })) });
   },
@@ -425,7 +434,7 @@ window.garlic = {
   },
   /** Opens a file. It says why when the editor cannot change it. */
   async open(url, name) {
-    steps = []; ready = null; save = undefined; file = module.editor.files.find((x) => fits(x, name)); if (!file) return plain({ no: "The editor of this game is not made for this file." });
+    steps = []; past = []; future = []; ready = null; save = undefined; file = module.editor.files.find((x) => fits(x, name)); if (!file) return plain({ no: "The editor of this game is not made for this file." });
     raw = await bytesAt(url);
     try { await reopen(); } catch (e) { const no = e?.unfit ? "This file is not one that the editor of this game can change." : sentence(e); save = undefined; return plain({ no }); }
     return plain({ warning: save.warning ? "This version of the game is not known to the editor yet. Values may be wrong." : "" });
@@ -438,9 +447,10 @@ window.garlic = {
     for (const g of module.editor.groups) {
       if ((g.file || own) !== file.id || !(await save.holds(g.when))) continue;
       const controls = []; for (const c of g.controls) controls.push(await stateOf(c));
-      const ids = new Set(g.controls.map((c) => c.id)); groups.push({ name: g.name, detail: g.detail || "", controls, changes: steps.filter((s) => ids.has(s.path[0])).length });
+      const ids = new Set(g.controls.map((c) => c.id)); const more = {}; for (const k of ["area", "icon", "help", "note", "sections"]) if (g[k]) more[k] = g[k];
+      groups.push({ name: g.name, detail: g.detail || "", ...more, controls, changes: steps.filter((s) => ids.has(s.path[0])).length });
     }
-    return plain({ groups, tagged, changes: steps.length });
+    return plain({ groups, tagged, changes: steps.length, undo: past.length, redo: future.length });
   },
   /** The rows of a table. A table inside a row gets the ID of that row. */
   async rows(path, outer) {
@@ -465,17 +475,25 @@ window.garlic = {
     const l = await save.limits(c, row); return plain({ limits: { min: l.min ?? 0, max: l.max, usual: l.game || l.tried, tried: !l.game && !!l.tried } });
   },
   async change(step) {
-    ready = null; const key = target(step); let last = -1;
+    ready = null; const key = target(step), before = steps.slice(); let last = -1;
     if (step.do === "set" || step.do === "flag") for (let i = steps.length - 1; i >= 0 && ["set", "flag"].includes(steps[i].do); i--) if (target(steps[i]) === key) { last = i; break; }
     try {
       if (last < 0 && step.do === "set") step.was = await save.show(control(step.path), step.row); if (last < 0 && step.do === "flag") step.was = !!(await save.get(control(step.path), undefined, step.value));
       const said = await carryOut(step), now = step.do === "flag" ? step.on : step.value;
+      if (step.do === "max" && !said) return plain({ said: "Nothing is below the limit of the game", changes: steps.length });
       if (last < 0) { if (!["set", "flag"].includes(step.do) || words(step.was) !== words(now)) steps.push(step); }
       else if (words(steps[last].was) === words(now)) steps.splice(last, 1); else steps[last] = { ...step, was: steps[last].was };
-      return plain({ said: typeof said === "string" && step.do === "run" ? said : "", row: step.do === "add" ? said : null, changes: steps.length });
+      if (steps.length !== before.length || steps.some((s, i) => s !== before[i])) { past.push(before); if (past.length > 200) past.shift(); future = []; }
+      return plain({ said: typeof said === "string" && step.do === "run" ? said : "", row: step.do === "add" ? said : null, changes: steps.length, steps: plain(steps) });
     } catch (e) { const error = sentence(e); try { await replay(); } catch { steps = []; await reopen(); } return plain({ error, changes: steps.length }); }
   },
-  async undoAll() { steps = []; ready = null; await reopen(); return plain({ changes: 0 }); },
+  /** One change back, or forward again. The original is opened again and the other changes are repeated. */
+  async back(forward) {
+    const from = forward ? future : past, to = forward ? past : future; if (!from.length) return plain({ changes: steps.length, steps: plain(steps) });
+    ready = null; to.push(steps); steps = from.pop(); await replay(); return plain({ changes: steps.length, steps: plain(steps) });
+  },
+  /** The changes of an earlier time, after the web view had to start again. */
+  async resume(text) { steps = JSON.parse(text); past = []; future = []; ready = null; try { await replay(); } catch (e) { steps = []; await reopen(); return plain({ error: sentence(e), changes: 0 }); } return plain({ changes: steps.length, steps: plain(steps) }); },
   /** The finished file, opened again and compared before the app may keep it. */
   async finish() {
     const before = await save.values(), count = steps.length; let bytes, after;
@@ -486,6 +504,6 @@ window.garlic = {
   },
   part(from, count) { const b = ready.subarray(from, from + count); let text = ""; for (let i = 0; i < b.length; i += 32768) text += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return btoa(text); },
   /** The app has stored it, so this is the file from now on. */
-  async kept() { raw = ready; ready = null; steps = []; await reopen(); return plain({ changes: 0 }); },
+  async kept() { raw = ready; ready = null; steps = []; past = []; future = []; await reopen(); return plain({ changes: 0 }); },
 };
 })();

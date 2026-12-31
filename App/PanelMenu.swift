@@ -139,10 +139,12 @@ struct PanelMenuLines: View {
     lines.append(PanelLine("Import from Community", "Saves other players shared", "person.2") { actions.go(.community) })
     return lines
 }
-@MainActor func regionLines(_ model: Model, _ actions: PadActions, apart: Bool = false) -> [PanelLine] {
+/// - Parameter game: on the page of a game, only its saves count.
+@MainActor func regionLines(_ model: Model, _ actions: PadActions, game: GameEntries? = nil, apart: Bool = false) -> [PanelLine] {
     let off = model.busy ? model.busyWords : nil
-    return [PanelLine("Change Region", "Such as American to European", "globe", off: off, apart: apart) { actions.region() },
-            PanelLine("Re-sign a Save", "Move a save to another PSN account", "person", off: off) { actions.resign() }]
+    let decrypted = game.map { $0.tops.contains { $0.editable != nil } } ?? true, encrypted = game.map { $0.entries.contains { $0.original != nil || $0.result != nil } } ?? true
+    return [PanelLine("Change Region", "Such as American to European", "globe", off: off ?? (decrypted ? nil : "Decrypt a save of this game first"), apart: apart) { actions.region(game?.id) },
+            PanelLine("Re-sign a Save", "Move a save to another PSN account", "person", off: off ?? (encrypted ? nil : "This game has no encrypted save")) { actions.resign(game?.id) }]
 }
 /// What can be done with all saves of a game at once.
 /// - Parameter page: on the page of the game, which has a button for the upload.
@@ -158,7 +160,7 @@ struct PanelMenuLines: View {
     if !locked.isEmpty { lines.append(PanelLine("Decrypt All", locked.count == 1 ? "1 save is still encrypted" : "\(locked.count) saves are still encrypted", "lock.open", off: model.decryptObstacle(nil)) { model.decrypt(locked) }) }
     if let select { lines.append(PanelLine("Select Saves", "To upload, export or delete several", "checkmark.circle") { select() }) }
     if !folders.isEmpty || model.cloud.allowed { lines.append(PanelLine("Backup / Restore", model.cloud.allowed ? "On this \(Here.device) or in the cloud" : "On this \(Here.device)", "clock.arrow.circlepath") { actions.backups(game.id) }) }
-    if page { lines += regionLines(model, actions, apart: true) }
+    if page { lines += regionLines(model, actions, game: game, apart: true) }
     if !folders.isEmpty { lines.append(PanelLine("Show in Files", "The decrypted files of this game", "folder", apart: page) { model.showInFiles(folders) }) }
     lines.append(PanelLine("Export All", "The originals from PS5", "square.and.arrow.up", off: originals.isEmpty ? "There are no originals from PS5" : nil, apart: page && folders.isEmpty) { model.exportOriginals(originals, name: game.name) })
     var apart = true

@@ -24,6 +24,8 @@ struct EditorPage: View {
     @StateObject private var session = EditorSession()
     @StateObject private var place = EditorPlace()
     @State private var info: EditorInfo?
+    /// A box holds something that is not one of the changes yet.
+    @State private var typed = false
     @State private var copy: UUID
     @State private var path = ""
     @State private var tab = Tab.editor
@@ -38,6 +40,7 @@ struct EditorPage: View {
     /// The save was made by a version of the game the editor does not know, and somebody goes on anyway.
     @State private var warned = false
     @State private var width: CGFloat = 1194
+    @State private var height: CGFloat = 834
 
     init(model: Model, library: SaveLibraryStore, store: EditorStore, request: EditorRequest, look: PadLook, close: @escaping () -> Void) {
         self.model = model
@@ -58,7 +61,9 @@ struct EditorPage: View {
     private func entry(_ copy: UUID) -> SaveEntry? { game?.entries.first { $0.editable?.id == copy } }
     private var file: SaveFile? { library.files[copy]?.first { $0.path == path } }
     private var name: String { path.split(separator: "/").last.map(String.init) ?? path }
-    private var dirty: Bool { tab == .editor ? session.changes > 0 : hex.bytes?.unsaved == true }
+    private var dirty: Bool { tab == .editor ? session.changes > 0 || typed : hex.bytes?.unsaved == true }
+    /// The keyboard leaves less room, and the controls need it.
+    private var tight: Bool { tab == .editor && height < 560 }
 
     private func address() async throws -> URL { try SaveFiles.url(path, in: try await model.shelves.folder(of: copy)) }
     /// The files of a save, once somebody has looked at its folder.
@@ -97,7 +102,8 @@ struct EditorPage: View {
             if next == .editor, let info {
                 // It had to stop, or another game was open before.
                 _ = await store.prepare(request.game)
-                await session.open(url, info: info, engine: store.engine)
+                let game = request.game
+                await session.open(url, key: copy.uuidString + "|" + path, info: info, engine: store.engine) { [store] in await store.prepare(game) != nil }
                 if case .closed(let words) = session.state { refused = words } else { tab = .editor; return }
             }
             tab = .advanced
@@ -109,10 +115,13 @@ struct EditorPage: View {
 
     /// Asks first when something is not saved.
     private func leave(_ go: @escaping @MainActor () -> Void) {
-        guard dirty else { return go() }
-        question = AppQuestion(title: "Save Your Changes?", message: "\(name) has changes that are not saved.", answers: [
-            .init(title: "Save", detail: "You can still undo them later.") { save(go) },
-            .init(title: "Don't Save", detail: "The changes are lost.", final: true, action: go)])
+        Task {
+            if tab == .editor { await place.typing.settle() }
+            guard dirty else { return go() }
+            question = AppQuestion(title: "Save Your Changes?", message: "\(name) has changes that are not saved.", answers: [
+                .init(title: "Save", detail: "You can still undo them later.") { save(go) },
+                .init(title: "Don't Save", detail: "The changes are lost.", final: true) { if tab == .editor { session.drop() }; go() }])
+        }
     }
     private func save(_ then: @escaping @MainActor () -> Void = {}) {
         guard tab == .editor else {
@@ -120,12 +129,24 @@ struct EditorPage: View {
             model.refreshLibrary()
             return then()
         }
-        let write: @MainActor () -> Void = { Task { if await session.save(model) { then() } } }
-        var reasons: [String] = []
-        if !session.warning.isEmpty, !warned { reasons.append(session.warning + (session.warning.hasSuffix(".") ? "" : ".")) }
-        if !session.unusual.isEmpty { reasons.append(session.unusual.count == 1 ? "1 value is outside of what the game allows, or was never tried in the game." : "\(session.unusual.count) values are outside of what the game allows, or were never tried in the game.") }
-        guard !reasons.isEmpty else { return write() }
-        question = AppQuestion(title: "Save Anyway?", message: reasons.joined(separator: " ") + " The original from your PS5 stays as it is.", answers: [.init(title: "Save") { warned = true; write() }])
+        Task {
+            // What is still in a box counts too.
+            await place.typing.settle()
+            guard session.notice == nil else { return }
+            let write: @MainActor () -> Void = { Task { if await session.save(model) { then() } } }
+            var reasons: [String] = []
+            if !session.warning.isEmpty, !warned { reasons.append(session.warning + (session.warning.hasSuffix(".") ? "" : ".")) }
+            let alarms = session.alarms
+            if alarms > 0 { reasons.append(alarms == 1 ? "1 value is outside of what the game allows, or was never tried in the game." : "\(alarms) values are outside of what the game allows, or were never tried in the game.") }
+            guard !reasons.isEmpty else { return write() }
+            question = AppQuestion(title: "Save Anyway?", message: reasons.joined(separator: " ") + " The original from your PS5 stays as it is.", answers: [.init(title: "Save") { warned = true; write() }])
+        }
+    }
+    /// The app ended before these were saved.
+    private func offer(_ draft: EditorDraft) {
+        question = AppQuestion(title: "Restore Unsaved Changes?", message: (draft.count == 1 ? "1 change to \(name) was" : "\(draft.count) changes to \(name) were") + " not saved when the app closed.", answers: [
+            .init(title: "Restore", detail: "You can look at them before you save.") { Task { await session.takeDraft(true) } },
+            .init(title: "Discard", detail: "The changes are lost.", final: true) { Task { await session.takeDraft(false) } }])
     }
 
     // MARK: Top
@@ -151,12 +172,12 @@ struct EditorPage: View {
         guard tab == .editor, session.changes > 0, width >= 700 else { return "Save" }
         return session.changes == 1 ? "Save 1 Change" : "Save \(session.changes) Changes"
     }
+    private func step(forward: Bool) { Task { await place.typing.settle(); await session.undo(forward: forward) } }
     private var buttons: some View {
         HStack(spacing: 10) {
             if tab == .editor {
-                PillButton(title: "Undo All", look: look, style: .plain) {
-                    question = AppQuestion(title: "Undo All Changes?", message: "The file is as it was when you opened it.", answers: [.init(title: "Undo All", final: true) { Task { await session.undoAll() } }])
-                }.disabled(session.changes == 0 || session.working)
+                PillButton(title: "Undo", look: look, style: .plain) { step(forward: false) }.keyboardShortcut("z", modifiers: .command).disabled((session.sheet?.undo ?? 0) == 0 && !typed)
+                PillButton(title: "Redo", look: look, style: .plain) { step(forward: true) }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled((session.sheet?.redo ?? 0) == 0)
             } else {
                 if width - 2 * padding < HexEditor.room {
                     IconButton(symbol: "number", name: "Value") { panel = panel == .value ? nil : .value }
@@ -217,11 +238,16 @@ struct EditorPage: View {
     private func names(_ groups: [EditorSheet.Group]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(groups) { group in
-                        let on = group.name == current?.name
+                VStack(alignment: .leading, spacing: 2) {
+                    let icons = groups.contains { $0.icon != nil }
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                        let on = group.name == current?.name, area = group.area ?? "", last = index > 0 ? groups[index - 1].area ?? "" : ""
+                        if area != last {
+                            if area.isEmpty { Color.clear.frame(height: 12) } else { Text(verbatim: area).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.top, index == 0 ? 6 : 16).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
+                        }
                         Button { choose(group) } label: {
-                            HStack {
+                            HStack(spacing: 12) {
+                                if icons { Image(systemName: EditorIcon.symbol(group.icon) ?? "circle").font(.system(size: 15)).foregroundStyle(on ? look.accent : Color.secondary).frame(width: 22).opacity(EditorIcon.symbol(group.icon) == nil ? 0 : 1).accessibilityHidden(true) }
                                 Text(verbatim: group.name).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
                                 Spacer(minLength: 8)
                                 if group.changes > 0 { Text(verbatim: String(group.changes)).font(.subheadline).monospacedDigit().foregroundStyle(look.accent) }
@@ -237,8 +263,12 @@ struct EditorPage: View {
     private func menu(_ groups: [EditorSheet.Group]) -> some View {
         HStack(spacing: 14) {
             Menu {
-                ForEach(groups) { group in
-                    Button { choose(group) } label: { if group.name == current?.name { Label { Text(verbatim: group.name) } icon: { Image(systemName: "checkmark") } } else { Text(verbatim: group.name) } }
+                ForEach(Array(EditorIcon.areas(groups).enumerated()), id: \.offset) { _, area in
+                    Picker(selection: Binding(get: { current?.name ?? "" }, set: { name in if let group = groups.first(where: { $0.name == name }) { choose(group) } })) {
+                        ForEach(area.groups) { group in
+                            Group { if let symbol = EditorIcon.symbol(group.icon) { Label { Text(verbatim: group.name) } icon: { Image(systemName: symbol) } } else { Text(verbatim: group.name) } }.tag(group.name)
+                        }
+                    } label: { Text(verbatim: area.name) }.pickerStyle(.inline)
                 }
             } label: {
                 HStack(spacing: 8) {
@@ -259,7 +289,7 @@ struct EditorPage: View {
             }.frame(maxHeight: .infinity)
         case .open:
             if let sheet = session.sheet, let group = current {
-                let page = EditorGroupPage(kit: EditorKit(session: session, place: place, look: look, wide: width >= 860, ask: { question = $0 }), group: group)
+                let page = EditorGroupPage(kit: EditorKit(session: session, place: place, look: look, width: width, ask: { question = $0 }), group: group)
                 if width >= 760 { HStack(spacing: 14) { if sheet.groups.count > 1 { names(sheet.groups) }; page } }
                 else { VStack(spacing: 12) { menu(sheet.groups); page } }
             } else { Text("This editor has nothing for this file.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -271,7 +301,7 @@ struct EditorPage: View {
     var body: some View {
         VStack(spacing: 14) {
             top
-            box
+            if !tight { box }
             if ready, tab == .editor, !session.warning.isEmpty { line(session.warning, orange: true) }
             if ready, tab == .advanced, let refused { line(refused, orange: false) }
             Group {
@@ -283,13 +313,36 @@ struct EditorPage: View {
         }
         .padding(.horizontal, padding).padding(.top, 14).padding(.bottom, 16)
         .background(look.ground.ignoresSafeArea()).tint(look.accent)
-        .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
+        .onGeometryChange(for: CGSize.self) { space in space.size } action: { size in width = size.width; height = size.height }
+        .background { EditorTapAway(typing: place.typing).frame(width: 0, height: 0) }
+        .onReceive(place.typing.$isEdited) { typed = $0 }
         .task { await start() }
         .onDisappear { store.held = false }
         // Refine Search goes on with another save.
         .onChange(of: hex.copy) { _, now in if tab == .advanced, now != copy { copy = now; path = hex.path; model.listFiles(now) } }
         .onChange(of: session.notice) { _, notice in if let notice { question = .notice("Editor", notice); session.notice = nil } }
+        .onChange(of: session.draft != nil) { _, there in if there, let draft = session.draft { offer(draft) } }
         .asks($question, look)
+    }
+}
+
+/// The symbols a group of an editor can have.
+enum EditorIcon {
+    private static let all = ["bag": "bag", "bolt": "bolt", "book": "book", "car": "car", "chart": "chart.bar", "clock": "clock", "coin": "dollarsign.circle", "fight": "figure.fencing", "fire": "flame", "flag": "flag",
+                              "flask": "flask", "food": "fork.knife", "gem": "diamond", "heart": "heart", "home": "house", "horse": "figure.equestrian.sports", "key": "key", "leaf": "leaf", "lock": "lock", "magic": "wand.and.stars",
+                              "map": "map", "music": "music.note", "paw": "pawprint", "people": "person.2", "person": "person", "save": "internaldrive", "settings": "gearshape", "shield": "shield", "ship": "sailboat",
+                              "shirt": "tshirt", "star": "star", "target": "target", "tools": "hammer", "trophy": "trophy", "world": "globe"]
+    /// Nil for one that only a later version of the app knows.
+    static func symbol(_ name: String?) -> String? { name.flatMap { all[$0] } }
+    #if DEBUG
+    /// The ones this system does not have. A test looks at them.
+    static var missing: [String] { all.values.filter { UIImage(systemName: $0) == nil } }
+    #endif
+    /// Groups that stand together under one heading.
+    static func areas(_ groups: [EditorSheet.Group]) -> [(name: String, groups: [EditorSheet.Group])] {
+        groups.reduce(into: []) { list, group in
+            if let last = list.last, last.name == group.area ?? "" { list[list.count - 1].groups.append(group) } else { list.append((group.area ?? "", [group])) }
+        }
     }
 }
 
