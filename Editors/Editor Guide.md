@@ -6,7 +6,7 @@ It is written for Claude, other AIs and people. Read it completely before you ma
 
 **Format 1, draft 3.** No released version of GarlicTransfer reads editors yet. The format becomes final once editors for two real, complicated games have passed.
 
-New in draft 3, after the first real game: DLC and store items are allowed. [Tables inside rows](#tables-inside-rows), row levels and headings, [filters](#filters), values to sort by, a warning for a single entry, buttons that say what they did or why they cannot be used, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version. A file made for draft 2 still works.
+New in draft 3, after the first real game: the rule about online play and items sold for real money is gone, so the maker of an editor decides what it can change. [Tables inside rows](#tables-inside-rows), row levels and headings, [filters](#filters), values to sort by, a warning for a single entry, buttons that say what they did or why they cannot be used, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version. A file made for draft 2 still works.
 
 ## If You Got This Guide in a Chat
 
@@ -63,10 +63,9 @@ Use the simplest way that works:
 2. **Warn first, refuse last.** A save is only refused when it cannot be read or written safely, such as a file of another kind or one that is incomplete. For everything else there are warnings, and the player decides. The original always stays.
 3. **Keep every other byte.** A change touches its own value and what depends on it, such as sizes and checksums. Nothing else.
 4. **Stay in the limits of the game.** `min` and `max` are the limits of the game. If the game has none, use the highest value that is safe, not the one of the number type.
-5. **Nothing for online play or rankings.** DLC and store items are allowed. A `tag` lets the player show or hide them. See [Filters](#filters).
-6. **Nothing private.** No saves, account IDs, user names or keys of a person in the file. Examples use made-up bytes.
-7. **Say what is proven.** `beta` until somebody has loaded the changed save in the game. Only then `tested`.
-8. **An ID never changes.** Names and texts can.
+5. **Nothing private.** No saves, account IDs, user names or keys of a person in the file. Examples use made-up bytes.
+6. **Say what is proven.** `beta` until somebody has loaded the changed save in the game. Only then `tested`.
+7. **An ID never changes.** Names and texts can.
 
 ## One File for Each Game
 
@@ -924,8 +923,6 @@ Before an editor goes into the folder `Editors`:
 - [ ] A save of another game and a shortened file are refused, an unknown version gets a warning
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` are the limits of the game, or the highest safe value
-- [ ] No control touches online play or rankings
-- [ ] DLC and store items have a `tag` and a filter
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
 - [ ] No `id` has changed since the last version
