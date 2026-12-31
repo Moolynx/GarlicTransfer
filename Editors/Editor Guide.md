@@ -6,7 +6,7 @@ It is written for Claude, other AIs and people. Read it completely before you ma
 
 **Format 1, draft 3.** No released version of GarlicTransfer reads editors yet. The format becomes final once editors for two real, complicated games have passed.
 
-New in draft 3, after the first real game: the rule about online play and items sold for real money is gone, so the maker of an editor decides what it can change. [Tables inside rows](#tables-inside-rows), row levels and headings, [filters](#filters), values to sort by, a warning for a single entry, buttons that say what they did or why they cannot be used, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version. A file made for draft 2 still works.
+New in draft 3, after the first real game: the rule about online play and items sold for real money is gone, so the maker of an editor decides what it can change. Numbers can go past the limits of the game with a warning, see `game` under [Controls](#controls). [Tables inside rows](#tables-inside-rows), row levels and headings, [filters](#filters), values to sort by, a warning for a single entry, buttons that say what they did or why they cannot be used, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version. A file made for draft 2 still works.
 
 ## If You Got This Guide in a Chat
 
@@ -62,7 +62,7 @@ Use the simplest way that works:
 1. **Never guess.** A control is only added when its place has been proven with real saves. If something is unclear, ask for another save or leave it out.
 2. **Warn first, refuse last.** A save is only refused when it cannot be read or written safely, such as a file of another kind or one that is incomplete. For everything else there are warnings, and the player decides. The original always stays.
 3. **Keep every other byte.** A change touches its own value and what depends on it, such as sizes and checksums. Nothing else.
-4. **Stay in the limits of the game.** `min` and `max` are the limits of the game. If the game has none, use the highest value that is safe, not the one of the number type.
+4. **Any value the save can hold.** `min` and `max` are the lowest and highest value that fits in the save. If the game itself allows less, `game` says so, and the app warns above and below it. The player decides. A value that does not fit in the save would turn into another number, so it cannot be entered.
 5. **Nothing private.** No saves, account IDs, user names or keys of a person in the file. Examples use made-up bytes.
 6. **Say what is proven.** `beta` until somebody has loaded the changed save in the game. Only then `tested`.
 7. **An ID never changes.** Names and texts can.
@@ -284,16 +284,18 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 **number**
 
 ```js
-{ id: "strength", name: "Strength", kind: "number", min: 1, max: 30,
+{ id: "strength", name: "Strength", kind: "number", min: 0, max: 1000, game: [1, 30],
   at: { offset: "0x1C", type: "f32" } }
 ```
 
-- `min` and `max` are required. If they depend on the save, use `limits: "script"` instead.
-- `look` is `slider` or `field`. Without it, a range of up to 1,000 steps gets a slider with a number beside it, and a larger one gets a field.
+- `min` and `max` are required: the lowest and highest value that can be entered. They have to fit in the save. For `u16`, for example, this is 65535, and with `store`, it is the number after the calculation that counts.
+- `game` is what the game itself allows, such as `game: [1, 30]`. The slider covers this range, and the field also takes values outside of it. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
+- If the limits depend on the save, use `limits: "script"` instead of all three.
+- `look` is `slider` or `field`. Without it, a range of up to 1,000 steps, counted in `game` if there is one, gets a slider with a number beside it, and a larger one gets a field.
 - `step` defaults to 1. For decimals, use for example `0.1`.
 - `unit` is shown after the number, such as `kg`.
 - `store` is explained in [When the Game Counts Differently](#when-the-game-counts-differently).
-- A value outside the limits is shown as it is and only changes when the player changes it.
+- A value in the save that is outside `min` and `max` is shown as it is and only changes when the player changes it.
 
 **choice**
 
@@ -418,7 +420,7 @@ A column can be a table itself, as deep as needed. The row then shows how many e
   ] }
 ```
 
-- `to` is a value, `min`, `max`, `on` or `off`.
+- `to` is a value, `min`, `max`, `on` or `off`. With `game`, `min` and `max` are the limits of the game, so that one tap never goes past them unnoticed.
 - `run` starts a function of the script. It can return a short text, such as **Repaired 12 items**, which the app shows under the button.
 - With `can`, the script says beforehand whether there is something to do. If not, the button is grey and shows the reason, such as **Nothing to repair**.
 - An action never does more than its name and detail say.
@@ -559,7 +561,7 @@ export const script = {
   check(model) {},                     // true, a text that says why not, or { warning: "…" }
   read(model, name, row) {},           // the value of a control, or null if it does not apply
   write(model, name, value, row) {},
-  limits(model, name, row) {},         // { min, max }, for limits: "script"
+  limits(model, name, row) {},         // { min, max, game }, for limits: "script"
   options(model, name, row) {},        // a list, for options: "script"
   rows(model, name, outer) {},         // the rows of a table, in the order shown
   add(model, name, value, outer) {},   // returns the ID of the row
@@ -733,7 +735,7 @@ export const editor = {
           at: { offset: "0x10", type: "i32" }
         },
         {
-          id: "strength", name: "Strength", kind: "number", min: 1, max: 30,
+          id: "strength", name: "Strength", kind: "number", min: 0, max: 1000, game: [1, 30],
           at: { offset: "0x1C", type: "f32" }
         },
         {
@@ -922,7 +924,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] Everything under **Not Proven** was proven in another way, or is named in the report
 - [ ] A save of another game and a shortened file are refused, an unknown version gets a warning
 - [ ] Every control was proven with at least two saves
-- [ ] `min` and `max` are the limits of the game, or the highest safe value
+- [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
 - [ ] No `id` has changed since the last version
@@ -1109,6 +1111,8 @@ class Save {
     await this.put(c, value, row);
   }
   async limits(c, row) { return c.limits === "script" ? this.script.limits(this.model, c.at.script, row) : c; }
+  // For actions: the limit of the game, if the control goes further than the game does.
+  async usual(c, which) { const l = await this.limits(c); return l.game ? l.game[which === "min" ? 0 : 1] : l[which] ?? 0; }
   async options(c, row) { return c.options === "script" ? this.script.options(this.model, c.at.script, row) : c.options || this.lists[c.list]; }
   // Tables. A table inside a row gets the ID of that row as parent.
   async list(c, parent) {
@@ -1157,7 +1161,7 @@ class Save {
       if (step.run) { await this.run(step.run); continue; }
       const t = (await this.controls()).find((x) => x.id === step.set); if (!t) continue;
       if (t.kind === "flags") for (const e of this.lists[t.list]) await this.flag(t, e.value, step.to === "on");
-      else await this.set(t, step.to === "on" ? true : step.to === "off" ? false : step.to === "max" || step.to === "min" ? (await this.limits(t))[step.to] : step.to);
+      else await this.set(t, step.to === "on" ? true : step.to === "off" ? false : step.to === "max" || step.to === "min" ? await this.usual(t, step.to) : step.to);
     }
   }
   async run(name, row) { const said = await this.script.run(this.model, name, row); if (said !== undefined && typeof said !== "string") throw new Error(`run "${name}" has to return a text or nothing`); return said; }
@@ -1205,6 +1209,12 @@ function checkList(e, n, l) {
   if (new Set(l.map((x) => x.value)).size !== l.length) bad(`List ${n}: a value exists twice.`);
   for (const x of l) { tagged(e, `List ${n}, ${x.name}`, x.tag); for (const k of Object.keys(x.stats || {})) if (!e.stats?.some((y) => y.id === k)) bad(`List ${n}: ${k} is not in stats.`); }
 }
+// The limits have to fit into the save, and those of the game into them.
+function range(l, at = l.at) {
+  if (l.game && !(l.game.length === 2 && l.game[0] < l.game[1] && l.game[0] >= l.min && l.game[1] <= l.max)) return "game has to be [lowest, highest], within min and max.";
+  const all = !at ? [] : Array.isArray(at) ? at : isPlace(at) ? [at] : Object.values(at), stored = (v) => Math.round(v * (l.store?.times || 1) + (l.store?.plus || 0));
+  for (const a of all) { const [low, high] = RANGE[a.type] || (/^[ui]64$/.test(a.type) ? [a.type === "u64" ? 0 : -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [-Infinity, Infinity]); if (stored(l.min) < low || stored(l.max) > high) return `min and max do not fit in ${a.type}.`; }
+}
 function tagged(e, where, tag) { if (tag !== undefined && !e.filters?.some((f) => f.tag === tag)) bad(`${where}: the tag ${tag} has no filter.`); }
 function structure(m, name, source) {
   const e = m.editor; if (!e) return bad("There is no `export const editor`.");
@@ -1222,6 +1232,7 @@ function structure(m, name, source) {
     if (c.detail) need(!/[.!]$/.test(c.detail), "detail ends without a full stop.");
     if (!["table", "action", "page"].includes(c.kind)) need(c.at, "at is missing.");
     if (c.kind === "number") need(c.limits === "script" || c.min < c.max, "min and max are needed, min below max.");
+    if (c.kind === "number") { const e = range(c); if (e) need(false, e); }
     if (c.kind === "time") need(c.max && ["milliseconds", "seconds", "minutes", "frames"].includes(c.unit), "unit and max are needed.");
     if (c.kind === "choice") need(c.options || e.lists?.[c.list], "options or an existing list is needed.");
     if (c.kind === "flags") need(e.lists?.[c.list], "an existing list is needed.");
@@ -1311,7 +1322,7 @@ async function run() {
         if (row === undefined) continue;
         if (k.kind === "choice" && k.list) for (const r of list) { const v = await s.show(k, r.id); if (v !== undefined && v !== null && !s.lists[k.list].some((e) => e.value === v)) into(blank, own, v); }
         if (k.kind === "flags") { bad(`${id}, ${k.id}: flags cannot be a column. Use a table inside the row.`); continue; }
-        const o = k.kind === "choice" ? choices(await s.options(k, row)) : null, limits = o || ["switch", "text"].includes(k.kind) ? {} : await s.limits(k, row);
+        const o = k.kind === "choice" ? choices(await s.options(k, row)) : null, limits = o || ["switch", "text"].includes(k.kind) ? {} : await s.limits(k, row); if (k.limits === "script") { const e = range(limits, null); if (e) bad(`${own}: ${e}`); }
         const v = k.kind === "switch" ? !now : o ? (o.find((e) => e.value !== now) || o[0])?.value : k.kind === "text" ? (now === "A" ? "B" : "A") : now === limits.max ? limits.min ?? 0 : limits.max;
         if (v !== undefined) await go(own, own, (x) => put(x, k, v, row), v !== now, row);
       }
@@ -1328,7 +1339,7 @@ async function run() {
       else if (c.kind === "switch") await go(c.id, c.id, (x) => put(x, c, !now), true);
       else if (c.kind === "text") await go(c.id, c.id, (x) => put(x, c, now === "A" ? "B" : "A"), true);
       else if (c.kind === "choice") { const o = choices(await s.options(c)); if (c.list && !s.lists[c.list].some((e) => e.value === now)) into(blank, c.id, now); for (const e of new Set([o[0], o.at(-1)])) if (e && e.value !== now) await go(c.id, `${c.id} = ${e.name}`, (x) => put(x, c, e.value), true); }
-      else for (const k of ["min", "max"]) { const v = (await s.limits(c))[k] ?? 0; if (v !== now) await go(c.id, `${c.id} = ${v}`, (x) => put(x, c, v), true); }
+      else for (const k of ["min", "max"]) { if (c.limits === "script") { const e = range(await s.limits(c), null); if (e) bad(`${c.id}: ${e}`); } const v = (await s.limits(c))[k] ?? 0; if (v !== now) await go(c.id, `${c.id} = ${v}`, (x) => put(x, c, v), true); }
     }
     report.push(`- Changes tried: ${count}`);
     // 3. What has to be refused
