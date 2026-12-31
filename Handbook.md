@@ -16,6 +16,7 @@ Agreed on 31 December 2026 and drawn on its own canvas. Nothing here is built ye
 
 ### Later
 
+- **A page of changes for each game.** An idea, not agreed yet. After decrypting, a game opens a page with switches, numbers and lists instead of the raw bytes, with the save to change chosen at the top. What can be changed in a game is described in a folder of a separate repository, so nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions. The save itself is checked too, and one with an unknown layout is refused. The view of the raw bytes stays for every other file.
 - One app for iPad and Mac. It starts with a plan and drawings. Running the iPad app on the Mac is another way to get there.
 - Keeping up with new versions of [GarlicTransfer](https://github.com/earthonion/GarlicTransfer).
 
