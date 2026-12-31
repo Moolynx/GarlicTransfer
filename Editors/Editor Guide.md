@@ -419,7 +419,7 @@ rows: (model, name) => [
 
 #### Tables Inside Rows
 
-A column can be a table itself, as deep as needed. The row then shows how many entries it has, and a tap opens them on a page of their own. For quests and their steps:
+A column can be a table itself, as deep as needed. The row then shows how many entries it has, without those that a filter hides, and a tap opens them on a page of their own. For quests and their steps:
 
 ```js
 { id: "quests", name: "Quests", kind: "table", rows: { script: "quests" },
@@ -511,6 +511,7 @@ filters: [
 - If it depends on the save which entries have the tag, add `script: true` to the filter, such as `{ tag: "too-heavy", name: "Show Items That Need More Strength", script: true }`. The script then returns their values in `tagged`, and the app asks again after every change.
 - `on` is how the box starts, `true` if it is left out. The app remembers the choice of the player for this editor. It is not a change of the save.
 - What is in the save is never hidden because of its list entry: a DLC item that the character already has stays in the table, and a DLC perk that is on stays in the list. Only the `tag` of the row itself hides a row.
+- A row that gets its `tag` through a change, such as a place that was just set to **Hidden**, stays visible until the page is opened again. The player can then change it back.
 - Also useful for things that are many and seldom needed, such as people without a name.
 
 ## Compressed Saves and Checksums
