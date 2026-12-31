@@ -53,6 +53,8 @@ struct FileSummary: Codable, Equatable {
     private var games: [String: String?] = [:]
     private var queue: [Wanted] = []
     private var reading: Task<Void, Never>?
+    /// It still finds out what some files are about.
+    @Published private(set) var isReading = false
     private let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GarlicTransfer/Editors", isDirectory: true)
     private let notes = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("summaries.json")
 
@@ -225,6 +227,7 @@ struct FileSummary: Codable, Equatable {
         guard !new.isEmpty else { return }
         queue = new + queue.filter { !new.contains($0) }
         guard reading == nil else { return }
+        isReading = true
         reading = Task {
             var tired = 0
             while !queue.isEmpty, tired < 3 {
@@ -235,6 +238,7 @@ struct FileSummary: Codable, Equatable {
             }
             queue = []
             reading = nil
+            isReading = false
             if summaries.count > 4000 { summaries = [:] }
             try? JSONEncoder().encode(summaries).write(to: notes, options: .atomic)
         }

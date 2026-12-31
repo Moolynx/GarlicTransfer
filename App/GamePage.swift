@@ -291,7 +291,7 @@ struct GamePage:View {
         }.buttonStyle(.plain).overlay(alignment:.top) {line}
     }
     private func results(_ game:GameEntries)->some View {
-        let list=found(game),waiting=game.entries.contains{$0.editable.map{library.files[$0.id]==nil && !library.missing.contains($0.id)} ?? false}
+        let list=found(game),waiting=editors.isReading || game.entries.contains{$0.editable.map{library.files[$0.id]==nil && !library.missing.contains($0.id)} ?? false}
         return List {
             Text(verbatim:list.isEmpty ? waiting ? "Searching…" : "Nothing found" : list.count==1 ? "1 file" : "\(list.count) files").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal,22).frame(minHeight:54).plainRow(0)
             ForEach(list.prefix(400)) {foundRow($0).plainRow(0)}

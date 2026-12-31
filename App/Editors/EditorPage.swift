@@ -359,6 +359,11 @@ private struct EditorFileBox: View {
             if entry.editable == nil, work == nil, let original = entry.original { PillButton(title: "Decrypt", look: look, height: ButtonHeight.row) { model.decrypt([original.id]) }.disabled(model.decryptObstacle(entry) != nil) }
         }.padding(.horizontal, 16)
     }
+    /// About as high as what is in it, so a few files do not stand in an empty box.
+    private func height(_ files: Int, _ saves: Int) -> CGFloat {
+        let own = CGFloat(min(files, 5)) * 58 + (files > 5 ? 320 : 0), others = saves > 1 ? CGFloat(saves - 1) * 60 + 52 : 0
+        return max(120, own + others + 24)
+    }
     var body: some View {
         let version = version, entry = version?.entries.first { $0.editable?.id == copy }, files = entry.map { store.ordered(library.present(copy), of: $0) } ?? []
         let words = search.trimmingCharacters(in: .whitespaces), work = model.entryWork()
@@ -385,7 +390,7 @@ private struct EditorFileBox: View {
                 }.padding(.vertical, 8)
             }.scrollBounceBehavior(.basedOnSize)
         }
-        .frame(minHeight: 120, idealHeight: 560, maxHeight: 620)
+        .frame(height: min(600, height(files.count, version?.entries.count ?? 1)))
         .onAppear { if let entry { store.look(files.map { ($0, entry) }, model: model) } }
     }
 }
