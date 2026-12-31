@@ -13,11 +13,12 @@ Agreed on 31 December 2026 and drawn on its own canvas. Nothing here is built ye
 - [ ] **No more Pause.** It goes from the bar, from Activity and from the question before stopping, so that Stop is the same for every job. **Resume** stays for interruptions: when iPadOS ends the time in the background, or the connection is lost. The bar then says **Interrupted**, not Paused.
 - [ ] **Smooth pinch.** The covers follow the fingers, change the number of columns on the way, and settle on whole columns when the fingers let go. Until now, there are four fixed sizes and the covers jump from one to the next. There are no + and - buttons at the top, because the search field is already narrow there. How it feels has to be tried on a real iPad.
 - [ ] **Smaller Covers and Bigger Covers.** The two lines in the sorting menu say Posters now. Everywhere else, the word is covers.
+- [ ] **App Lock.** The app opens with a password. Once unlocked, it stays unlocked on this iPad, also after an update, and only asks again when the password has changed. Settings, About has **Lock App**. The password is a secret of the repository and is never written down in it. The app only contains a check value that is slow to try out, so the password has to be long. The lock keeps casual visitors out. It cannot stop somebody who builds the app from the public code without it.
 
 ### Later
 
 - **A page of changes for each game.** An idea, not agreed yet. After decrypting, a game opens a page with switches, numbers and lists instead of the raw bytes, with the save to change chosen at the top. What can be changed in a game is described in a folder of a separate repository, so nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions. The save itself is checked too, and one with an unknown layout is refused. The view of the raw bytes stays for every other file.
-- **A lock for these pages.** An idea, not agreed yet. The descriptions are encrypted with a password, so that the page only opens for people who know it. The password is not in the app or in a repository.
+- **A lock for these pages.** An idea, not agreed yet. The descriptions are encrypted with the password of the App Lock, so that only people who know it can open them.
 - One app for iPad and Mac. It starts with a plan and drawings. Running the iPad app on the Mac is another way to get there.
 - Keeping up with new versions of [GarlicTransfer](https://github.com/earthonion/GarlicTransfer).
 
