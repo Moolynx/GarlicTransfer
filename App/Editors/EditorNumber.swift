@@ -142,6 +142,11 @@ struct EditorNumberField: View {
 
     // MARK: Typing
 
+    /// A number is short, and the handles of the selection would cover it.
+    private static func hideHandles(_ view: UIView) {
+        for display in view.interactions.compactMap({ $0 as? UITextSelectionDisplayInteraction }) { for handle in display.handleViews { handle.alpha = 0 } }
+        view.subviews.forEach(hideHandles)
+    }
     private func enter() {
         guard !open else { return }
         begin {
@@ -246,7 +251,10 @@ struct EditorNumberField: View {
                         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
                             // The next key replaces the number.
                             guard let field = note.object as? UITextField, field.convert(field.bounds, to: nil).intersects(place.frame) else { return }
-                            DispatchQueue.main.async { field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument) }
+                            DispatchQueue.main.async {
+                                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+                                Self.hideHandles(field)
+                            }
                         }
                     side(true)
                 }
