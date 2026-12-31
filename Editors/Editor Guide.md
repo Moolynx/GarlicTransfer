@@ -4,9 +4,11 @@ This is the one guide for making an **editor**: a single file that tells GarlicT
 
 It is written for Claude, other AIs and people. Read it completely before you make or change an editor.
 
-**Format 1, draft 3.** No released version of GarlicTransfer reads editors yet. The format becomes final once editors for two real, complicated games have passed.
+**Format 1, draft 4.** No released version of GarlicTransfer reads editors yet. The format becomes final once editors for two real, complicated games have passed.
 
-New in draft 3, after the first real game: the rule about online play and items sold for real money is gone, so the maker of an editor decides what it can change. Numbers can go past the limits of the game with a warning, see `game` under [Controls](#controls). [Tables inside rows](#tables-inside-rows), row levels and headings, [filters](#filters), values to sort by, a warning for a single entry, buttons that say what they did or why they cannot be used, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version. A file made for draft 2 still works.
+**New in draft 4:** a [summary](#summary-of-a-file) of each file for the list of saves, sorting with the lowest first, a warning before a row is deleted, [filters that depend on the save](#filters), `tried` for limits that are not known, and a clear list of what a script can use. The test tool allows only that, and it names controls that could not be used in any save. A file made for draft 2 or 3 still works.
+
+**New in draft 3:** the maker of an editor decides what it can change, and numbers can go past the limits of the game with a warning. [Tables inside rows](#tables-inside-rows), row levels and headings, filters, values to sort by, warnings for single entries, buttons that say what they did, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version.
 
 ## If You Got This Guide in a Chat
 
@@ -134,6 +136,7 @@ A game can have several saves, and each save can have several files. The drop-do
 | `checksums` | No | What has to be calculated again after a change |
 | `check` | Yes | What must be true. If not, the file opens in **Advanced** |
 | `known` | No | Checks for the versions of the game that were tried. If they are not true, the app opens the save and warns first |
+| `summary` | No | What the list of saves shows for this file. See [Summary of a File](#summary-of-a-file) |
 | `versions`, `otherwise` | No | See [Different Versions of a Game](#different-versions-of-a-game) |
 
 ### Checks
@@ -149,6 +152,33 @@ All of them must be true.
 | This path exists, for `json` | `{ path: "player.gold" }` |
 
 Use `check` for the kind of file and its size, so that a shortened file is refused. Use `known` for the version. A script can check more in its own `check`.
+
+Try `known` with a save of another version, or with one whose version you changed by hand. A short text is easily part of a longer one: `Version="10506"` is also found in `NewVersion="10506"`. Take the character before it along.
+
+### Summary of a File
+
+A save can hold 59 files with names such as `autosave171.whs`. The summary says what the player knows them by, like the **Load** menu of the game:
+
+```js
+summary: { name: "quest", detail: ["played", "region"], order: "save-number" }
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | Yes | The main line, such as the quest or the place |
+| `detail` | No | The second line, such as the play time. Several are joined by commas |
+| `order` | No | A number that is higher in a newer file. The newest is shown first |
+| `saved` | No | When the player saved, as `2026-12-31T09:49`. Used for the order if there is no `order` |
+
+Each field names a control, also one of the kind `info`. The app has to open every file for this. If that takes long, write `summary: "script"`, and the script reads it from the beginning of the file:
+
+```js
+summary(bytes, app) {
+  return { name: "Wedding Crashers", detail: "17 h 12 min", saved: "2026-12-31T09:49", order: 171 };
+}
+```
+
+It gets the content after all `layers`, and should not unpack the rest of the save. Aim for less than 10 milliseconds. Without a `summary`, the list shows the file name and its date.
 
 ### Two Kinds of Files
 
@@ -290,7 +320,8 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 
 - `min` and `max` are required: the lowest and highest value that can be entered. They have to fit in the save. For `u16`, for example, this is 65535, and with `store`, it is the number after the calculation that counts.
 - `game` is what the game itself allows, such as `game: [1, 30]`. The slider covers this range, and the field also takes values outside of it. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
-- If the limits depend on the save, use `limits: "script"` instead of all three.
+- `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows **Never tried in the game** instead. Use one of both.
+- If the limits depend on the save, use `limits: "script"` instead of all of them.
 - `look` is `slider` or `field`. Without it, a range of up to 1,000 steps, counted in `game` if there is one, gets a slider with a number beside it, and a larger one gets a field.
 - `step` defaults to 1. For decimals, use for example `0.1`.
 - `unit` is shown after the number, such as `kg`.
@@ -318,7 +349,7 @@ Use `list: "weapons"` instead of `options` for more than about ten. The drop-dow
   at: { offset: "0x20", type: "bit" } }
 ```
 
-The `value` of each list entry is the number of its bit, counted from the place in `at`: 0 to 7 are in the first byte, 8 to 15 in the second. With `type: "u8"` it is the number of a byte that is 0 or 1. For a script, it can also be a text. An entry with a `warning` asks first. The app adds **All On** and **All Off**. `all: false` hides them.
+The `value` of each list entry is the number of its bit, counted from the place in `at`: 0 to 7 are in the first byte, 8 to 15 in the second. With `type: "u8"` it is the number of a byte that is 0 or 1. For a script, it can also be a text. An entry with a `warning` asks before it is turned on, but not when it is turned off. The app adds **All On** and **All Off**. `all: false` hides them.
 
 **text**
 
@@ -377,7 +408,7 @@ For a script, a row is just its ID, or an object that says more:
 | `group` | Heading above this row and the next ones with the same `group` |
 | `level` | `0`, `1`, `2` … A higher level is indented below the row before it, and can be folded. For trees, such as regions, towns and their people |
 | `tag` | See [Filters](#filters) |
-| `delete` | `false` for a row that must stay, such as something the character is wearing |
+| `delete` | `false` for a row that must stay, such as something the character is wearing. A text is shown as a warning before the row is deleted, such as **This belongs to a quest that may not finish** |
 
 ```js
 rows: (model, name) => [
@@ -420,7 +451,7 @@ A column can be a table itself, as deep as needed. The row then shows how many e
   ] }
 ```
 
-- `to` is a value, `min`, `max`, `on` or `off`. With `game`, `min` and `max` are the limits of the game, so that one tap never goes past them unnoticed.
+- `to` is a value, `min`, `max`, `on` or `off`. With `game` or `tried`, `min` and `max` are those limits, so that one tap never goes past them unnoticed.
 - `run` starts a function of the script. It can return a short text, such as **Repaired 12 items**, which the app shows under the button.
 - With `can`, the script says beforehand whether there is something to do. If not, the button is grey and shows the reason, such as **Nothing to repair**.
 - An action never does more than its name and detail say.
@@ -463,7 +494,7 @@ lists: {
 | `tag` | See [Filters](#filters) |
 | `stats` | Values to sort by, such as `{ damage: 45, strength: 12 }` |
 
-- The names of the `stats` are in `editor`: `stats: [{ id: "damage", name: "Damage" }, { id: "strength", name: "Strength Needed" }]`. The list then has **Sort By** with the ones that occur in it, and shows the chosen one beside each entry. The highest is first.
+- The names of the `stats` are in `editor`: `stats: [{ id: "damage", name: "Damage" }, { id: "strength", name: "Strength Needed" }]`. The list then has **Sort By** with the ones that occur in it, and shows the chosen one beside each entry. The highest is first. With `low: true` it is the lowest, for example for weight or noise. A second tap turns the order around.
 - Names are the ones the player sees in the game, not internal ones.
 - Entries that can cause trouble, such as items of a running quest, get a `warning`. Only what certainly breaks a save is left out.
 - **Thousands of entries** make the file large. `"script"` means that the script makes the list, for example from a compressed text in the file. See `list` in [Scripts](#scripts).
@@ -477,8 +508,9 @@ filters: [
 ```
 
 - Every list entry and every row with this `tag` is only shown when the box is ticked. The box is above each list and table in which the tag occurs.
+- If it depends on the save which entries have the tag, add `script: true` to the filter, such as `{ tag: "too-heavy", name: "Show Items That Need More Strength", script: true }`. The script then returns their values in `tagged`, and the app asks again after every change.
 - `on` is how the box starts, `true` if it is left out. The app remembers the choice of the player for this editor. It is not a change of the save.
-- What is in the save is never hidden because of its list entry: a DLC item that the character already has stays in the table. Only the `tag` of the row itself hides a row.
+- What is in the save is never hidden because of its list entry: a DLC item that the character already has stays in the table, and a DLC perk that is on stays in the list. Only the `tag` of the row itself hides a row.
 - Also useful for things that are many and seldom needed, such as people without a name.
 
 ## Compressed Saves and Checksums
@@ -568,6 +600,8 @@ export const script = {
   remove(model, name, row, outer) {},
   run(model, name, row) {},            // for an action, can return a text
   can(model, name, row) {},            // true, a text that says why not, or null
+  tagged(model, tag, list) {},         // the values with this tag, for filters with script: true
+  summary(bytes, app) {},              // for summary: "script", without opening the save
   list(name, app) {},                  // the entries of a list, for lists: { … : "script" }
 };
 ```
@@ -588,12 +622,12 @@ export const script = {
 | `await app.pack(kind, bytes)` | The other way |
 | `app.hash(kind, bytes)` | The checksums from above, as Uint8Array, highest byte first |
 | `app.base64(text)` | Text to Uint8Array, for data inside the file |
-| `app.list(name)` | A list of the editor, not inside `list` itself |
+| `app.list(name)` | A list of the editor, not inside `list` or `summary` |
 | `app.log(text)` | A line in the log of the app. Never content of a save |
 
 Rules for scripts:
 
-1. **It runs in a browser engine without a page.** Standard JavaScript, `TextDecoder`, `DataView` and `WebAssembly` work. There is no `document`, no `window`, nothing of Node and no internet.
+1. **It runs in a browser engine without a page.** Standard JavaScript works, and besides it only `TextEncoder`, `TextDecoder`, `WebAssembly`, `structuredClone`, `atob` and `btoa`. There is no `document`, no `window`, no `console`, no `setTimeout`, nothing of Node and no internet. The test tool has only the same.
 2. **Same in, same out.** No clock, no random numbers. For **Undo**, the app opens the original again and repeats the other changes. The same steps have to give the same bytes and the same IDs of rows.
 3. `open` followed by `close` without a change gives the same content.
 4. If something is unexpected, `throw new Error("…")` with a sentence that a player understands. Never carry on.
@@ -1022,10 +1056,10 @@ function find(b, pattern, nth) {
 }
 
 class Save {
-  static async open(module, file, raw) {
+  static async open(module, file, raw) { const s = await Save.unpacked(module, file, raw); await s.start(); return s; }
+  static async unpacked(module, file, raw) {
     const s = new Save(); Object.assign(s, { editor: module.editor, script: module.script, file, json: file.layout === "json", lists: {} });
     s.app = { unpack: sys.unpack, pack: sys.pack, hash: sys.hash, base64: sys.base64, file: file.id, log: () => {}, list: (n) => s.lists[n] };
-    for (const [name, list] of Object.entries(s.editor.lists || {})) s.lists[name] = list === "script" ? await s.script.list(name, s.app) : list;
     s.levels = [Uint8Array.from(raw)];
     for (const layer of file.layers || []) {
       const b = s.levels.at(-1), from = num(layer.from || 0), body = b.subarray(from);
@@ -1036,7 +1070,12 @@ class Save {
       else out = await sys.unpack(layer.kind, body);
       s.levels.push(Uint8Array.from(out));
     }
-    s.b = s.levels.at(-1); if (s.json) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(s.b));
+    s.b = s.levels.at(-1); return s;
+  }
+  async start() {
+    const s = this, file = s.file;
+    for (const [name, list] of Object.entries(s.editor.lists || {})) s.lists[name] = list === "script" ? await s.script.list(name, s.app) : list;
+    if (s.json) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(s.b));
     for (const c of file.check) if (!s.passes(c)) throw new Error("check not passed: " + JSON.stringify(c));
     if (file.versions) { s.version = Object.keys(file.versions).find((k) => file.versions[k].every((c) => s.passes(c))); if (!s.version) { if (!file.otherwise) throw new Error("unknown version of the save"); s.version = file.otherwise; s.warning = "unknown version, opened as " + file.otherwise; } }
     if (file.known && !file.known.every((c) => s.passes(c))) s.warning = "unknown version";
@@ -1046,7 +1085,6 @@ class Save {
       const fine = s.script.check ? await s.script.check(s.model) : true;
       if (fine?.warning) s.warning = fine.warning; else if (fine !== true) throw new Error(fine);
     }
-    return s;
   }
   level(n) { return n === undefined || n >= this.levels.length - 1 ? this.b : this.levels[n]; }
   passes(c) {
@@ -1112,7 +1150,7 @@ class Save {
   }
   async limits(c, row) { return c.limits === "script" ? this.script.limits(this.model, c.at.script, row) : c; }
   // For actions: the limit of the game, if the control goes further than the game does.
-  async usual(c, which) { const l = await this.limits(c); return l.game ? l.game[which === "min" ? 0 : 1] : l[which] ?? 0; }
+  async usual(c, which) { const l = await this.limits(c), usual = l.game || l.tried; return usual ? usual[which === "min" ? 0 : 1] : l[which] ?? 0; }
   async options(c, row) { return c.options === "script" ? this.script.options(this.model, c.at.script, row) : c.options || this.lists[c.list]; }
   // Tables. A table inside a row gets the ID of that row as parent.
   async list(c, parent) {
@@ -1166,6 +1204,15 @@ class Save {
   }
   async run(name, row) { const said = await this.script.run(this.model, name, row); if (said !== undefined && typeof said !== "string") throw new Error(`run "${name}" has to return a text or nothing`); return said; }
   async flag(c, value, on) { await this.put(c, c.at.script ? !!on : on ? 1 : 0, undefined, value); }
+  // What the list of saves shows for this file. A script reads it from the file alone, without opening it.
+  static async summary(module, file, raw) {
+    const s = await Save.unpacked(module, file, raw), x = await module.script.summary(s.b, s.app); return x;
+  }
+  async summed() {
+    const c = this.file.summary, all = this.editor.groups.flatMap((g) => g.controls), one = async (id) => { const k = all.find((x) => x.id === id), v = await this.show(k); return k.kind === "choice" ? (await this.options(k)).find((e) => e.value === v)?.name : v; };
+    const detail = []; for (const id of [c.detail || []].flat()) detail.push(await one(id));
+    return { name: String(await one(c.name) ?? ""), detail: detail.filter((x) => x !== undefined && x !== null).join(", "), ...(c.saved ? { saved: await one(c.saved) } : {}), ...(c.order ? { order: await one(c.order) } : {}) };
+  }
   // Everything the page shows, to compare before and after. Rows are named by their place, or by their ID.
   async values(byId) {
     const all = {};
@@ -1211,7 +1258,7 @@ function checkList(e, n, l) {
 }
 // The limits have to fit into the save, and those of the game into them.
 function range(l, at = l.at) {
-  if (l.game && !(l.game.length === 2 && l.game[0] < l.game[1] && l.game[0] >= l.min && l.game[1] <= l.max)) return "game has to be [lowest, highest], within min and max.";
+  for (const k of ["game", "tried"]) if (l[k] && !(l[k].length === 2 && l[k][0] < l[k][1] && l[k][0] >= l.min && l[k][1] <= l.max)) return `${k} has to be [lowest, highest], within min and max.`;
   const all = !at ? [] : Array.isArray(at) ? at : isPlace(at) ? [at] : Object.values(at), stored = (v) => Math.round(v * (l.store?.times || 1) + (l.store?.plus || 0));
   for (const a of all) { const [low, high] = RANGE[a.type] || (/^[ui]64$/.test(a.type) ? [a.type === "u64" ? 0 : -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [-Infinity, Infinity]); if (stored(l.min) < low || stored(l.max) > high) return `min and max do not fit in ${a.type}.`; }
 }
@@ -1245,6 +1292,9 @@ function structure(m, name, source) {
   };
   for (const g of e.groups || []) { if (g.file && !files.has(g.file)) bad(`Group ${g.name}: file ${g.file} does not exist.`); if (g.when) whens.push([g.name, g.when]); const f = e.files?.find((x) => x.id === (g.file || e.files[0].id)); for (const c of g.controls || []) one(c, g.name, f?.script); }
   for (const f of e.filters || []) if (!f.tag || !f.name) bad("filters: tag and name are needed.");
+  for (const f of e.filters || []) if (f.script && !m.script?.tagged) bad(`filters, ${f.tag}: the script needs tagged.`);
+  for (const f of e.files || []) if (f.summary === "script") { if (!m.script?.summary) bad(`File ${f.id}: the script needs summary.`); }
+    else if (f.summary) for (const id of [f.summary.name, f.summary.detail || [], f.summary.saved || [], f.summary.order || []].flat()) if (!seen.has(id)) bad(`File ${f.id}: summary names ${id}, which does not exist.`);
   for (const f of e.stats || []) if (!f.id || !f.name) bad("stats: id and name are needed.");
   for (const f of e.files || []) if (f.otherwise && !f.versions?.[f.otherwise]) bad(`File ${f.id}: otherwise has to be one of versions.`);
   const known = (w, own) => w.all || w.any ? (w.all || w.any).every((x) => known(x, own)) : w.script ? true : seen.has(w.id) || own?.some((x) => x.id === w.id);
@@ -1271,7 +1321,9 @@ async function run() {
   const [editorPath, ...saves] = args; if (!editorPath) { console.log("node check-editor.mjs editor.js save1 save2 [--set id=value --out file]"); return; }
   const source = fs.readFileSync(editorPath, "utf8"), report = [`# Report: ${path.basename(editorPath)}`, ""];
   // Like in the app: no internet, no random numbers, nothing of Node.
-  const found = new Set(), tried = new Map(), sides = new Map(), blank = new Map(), print = console.log; for (const k of ["fetch", "WebSocket", "Buffer", "process", "require"]) globalThis[k] = undefined; Math.random = () => { throw new Error("Math.random is not allowed"); };
+  const found = new Set(), usable = new Set(), orders = [], tried = new Map(), sides = new Map(), blank = new Map(), print = console.log; const clock = performance, language = new Set(["Object", "Function", "Array", "Number", "parseFloat", "parseInt", "Infinity", "NaN", "undefined", "Boolean", "String", "Symbol", "Date", "Promise", "RegExp", "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "globalThis", "JSON", "Math", "Intl", "ArrayBuffer", "Atomics", "Uint8Array", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "Uint8ClampedArray", "BigUint64Array", "BigInt64Array", "DataView", "Map", "BigInt", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Proxy", "Reflect", "Iterator", "SharedArrayBuffer", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape", "eval", "isFinite", "isNaN", "TextDecoder", "TextEncoder", "WebAssembly", "atob", "btoa", "structuredClone"]);
+  for (const k of Object.getOwnPropertyNames(globalThis)) if (!language.has(k)) try { Object.defineProperty(globalThis, k, { value: undefined, configurable: true, writable: true }); } catch { /* stays */ }
+  Math.random = () => { throw new Error("Math.random is not allowed"); };
   let m = {}; const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "editor-")), "editor.mjs"); fs.writeFileSync(copy, source);
   try { m = await import(url.pathToFileURL(copy).href); structure(m, path.basename(editorPath), source); }
   catch (e) { const told = child.spawnSync(proc.execPath, ["--check", copy], { encoding: "utf8" }).stderr || String(e?.stack || e); bad(`The file cannot be read. ${told.split("\n").filter((l) => l.trim() && !l.includes("node:") && !l.startsWith("Node.js")).slice(0, 4).map((l) => l.trim()).join(" | ").replaceAll(url.pathToFileURL(copy).href, "line").replaceAll(copy, "line")}`); }
@@ -1281,10 +1333,23 @@ async function run() {
     const own = path.basename(p), name = `Save ${saves.indexOf(p) + 1}`, raw = new Uint8Array(fs.readFileSync(p)), file = m.editor.files.find((f) => fits(f, own)) || (m.editor.files.length === 1 ? m.editor.files[0] : null);
     report.push("", `## ${name}`, ""); if (!file) { bad(`${name}: no entry in files fits.`); continue; }
     if (!fits(file, own)) notes.push(`${name}: its file name does not fit ${file.match}, tried anyway.`);
-    let s, start = performance.now(); try { s = await Save.open(m, file, raw); } catch (e) { bad(`${name}: not opened. ${text(e)}`); continue; }
+    let s, start = clock.now(); try { s = await Save.open(m, file, raw); } catch (e) { bad(`${name}: not opened. ${text(e)}`); continue; }
     for (const [n, l] of Object.entries(s.lists)) checkList(m.editor, n, l);
     if (s.warning) report.push(`- Opened with a warning: ${s.warning}`);
-    report.push(`- File: ${file.id}, opened in ${Math.round(performance.now() - start)} ms${s.version ? `, version ${s.version}` : ""}`);
+    if (file.summary) try {
+      if (file.summary === "script") await Save.summary(m, file, raw); // the first time may prepare something
+      const at = clock.now(), x = file.summary === "script" ? await Save.summary(m, file, raw) : await s.summed(), took = Math.round(clock.now() - at);
+      if (!x || typeof x.name !== "string" || !x.name) bad(`${name}: the summary has no name.`);
+      else {
+        if (x.detail !== undefined && typeof x.detail !== "string") bad(`${name}: detail of the summary has to be a text.`);
+        if (x.order !== undefined && typeof x.order !== "number") bad(`${name}: order of the summary has to be a number.`);
+        if (x.saved !== undefined && x.saved !== null && !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.saved)) bad(`${name}: saved of the summary has to be like 2026-12-31T09:49.`);
+        report.push(`- Summary: ${["name", "detail", "saved", "order"].filter((k) => x[k] !== undefined && x[k] !== null && x[k] !== "").join(", ")}, read in ${took} ms`); if (file.summary === "script" && took > 50) notes.push(`${name}: the summary took ${took} ms. It should not open the whole save.`);
+        if (x.order !== undefined) orders.push(`${file.id} ${x.order}`);
+      }
+    } catch (e) { bad(`${name}: the summary could not be read. ${text(e)}`); }
+    if (file.script) for (const f of m.editor.filters || []) if (f.script) for (const n of Object.keys(s.lists)) { const v = await s.script.tagged(s.model, f.tag, n); if (!Array.isArray(v) || v.some((x) => !s.lists[n].some((y) => y.value === x))) bad(`${name}, filter ${f.tag}: tagged has to return values of the list ${n}.`); }
+    report.push(`- File: ${file.id}, opened in ${Math.round(clock.now() - start)} ms${s.version ? `, version ${s.version}` : ""}`);
     const values = await s.values(), missing = Object.keys(values).filter((k) => (values[k] === undefined || values[k] === null) && !k.includes(" > "));
     report.push(`- Controls: ${(await s.controls()).length}, values: ${Object.keys(values).length}`); if (missing.length) report.push(`- Not found in this save: ${missing.join(", ")}`); for (const k of Object.keys(values)) if (!missing.includes(k)) found.add(k.split(" > ")[0]);
     if (sets.length) {
@@ -1311,7 +1376,7 @@ async function run() {
     };
     const actions = new Set((await s.controls()).filter((c) => c.kind === "action").map((c) => c.id)), choices = (l) => l.filter((e) => e.choose !== false);
     const table = async (c, parent, id) => {
-      const list = await s.list(c, parent), first = c.columns[0]; for (const r of list) tagged(m.editor, `${name}, ${id}`, r.tag);
+      const list = await s.list(c, parent), first = c.columns[0]; for (const r of list) { tagged(m.editor, `${name}, ${id}`, r.tag); if (![undefined, true, false].includes(r.delete) && typeof r.delete !== "string") bad(`${name}, ${id}: delete of a row is false or a text.`); }
       if (new Set(list.map((r) => r.id)).size !== list.length) bad(`${name}, ${id}: two rows have the same ID.`);
       for (const k of c.columns) {
         const own = `${id} > ${k.id}`, usable = async (r) => s.holds(k.when, r, c.columns);
@@ -1331,7 +1396,7 @@ async function run() {
       if (c.delete && free.length) for (const r of new Set([free[0], free.at(-1)])) await go(`${id} > delete`, `${id}, delete`, async (x) => { const n = (await x.rows(c, parent)).length; await x.remove(c, r.id, parent); if ((await x.rows(c, parent)).length !== n - 1) throw new Error("the row was not deleted"); });
     };
     for (const c of await s.controls(true)) {
-      const now = values[c.id];
+      const now = values[c.id]; usable.add(c.id);
       if (c.kind === "table") { await table(c, undefined, c.id); continue; }
       if (c.kind === "action") { if (!tried.has(c.id)) tried.set(c.id, false); let able = c.do.some((d) => d.set); for (const d of c.do) if (d.run && await s.can(d.run) === true) able = true; if (able) await go(c.id, c.id, (x) => x.act(c)); continue; }
       if (["info", "page"].includes(c.kind) || c.kind !== "flags" && (now === undefined || now === null)) continue;
@@ -1347,11 +1412,13 @@ async function run() {
   }
   if (!sets.length) {
     const never = [...tried].filter(([, done]) => !done).map(([id]) => id);
+    if (saves.length && !problems.length) for (const c of m.editor.groups.flatMap((g) => g.controls)) if (!usable.has(c.id) && !["info", "page"].includes(c.kind)) never.push(`${c.id}, could not be used in any save`);
+    if (new Set(orders).size !== orders.length) notes.push("Two saves have the same order in the summary. That is only right if it is the same save.");
     if (sides.size) report.push("", "## Also Changed", "", "Each line has to be intended.", "", ...[...sides].map(([t, n]) => `- ${t}, in ${n.size === saves.length ? "every save" : `save ${[...n].join(", ")}`}`));
     if (never.length) report.push("", "## Not Proven", "", "These did nothing in any of the saves. Try them with a save in which there is something to do, or say in the report how they were proven.", "", ...never.map((id) => `- ${id}`));
     for (const [id, all] of blank) notes.push(`${id}: ${all.size} ${all.size === 1 ? "value has" : "values have"} no name in the list. Add them with choose: false.`);
   }
-  if (saves.length && !problems.length && !sets.length) { const never = m.editor.groups.flatMap((g) => g.controls).filter((c) => !["action", "page"].includes(c.kind) && !found.has(c.id)).map((c) => c.id); if (never.length) notes.push(`Not found in any save, so not tried: ${never.join(", ")}`); }
+  if (saves.length && !problems.length && !sets.length) { const never = m.editor.groups.flatMap((g) => g.controls).filter((c) => !["action", "page"].includes(c.kind) && !found.has(c.id) && (usable.has(c.id) || c.kind === "info")).map((c) => c.id); if (never.length) notes.push(`Not found in any save, so not tried: ${never.join(", ")}`); }
   report.splice(2, 0, problems.length ? `**${problems.length} ${problems.length === 1 ? "problem" : "problems"}**` : saves.length > 1 ? "**No problems found**" : "**No problems found, but try at least two saves**", "");
   if (problems.length) report.push("", "## Problems", "", ...problems.map((t) => "- " + t));
   if (notes.length) report.push("", "## Notes", "", ...[...new Set(notes)].map((t) => "- " + t));
