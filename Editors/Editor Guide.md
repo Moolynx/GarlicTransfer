@@ -265,6 +265,7 @@ The player sees 250, and the save gets 2499.
 | `detail` | No | One short line, no full stop |
 | `status` | No | `beta`, when the editor is `tested` but this control is not |
 | `warning` | No | One sentence. The app shows it before the change is made |
+| `note` | No | A short line in colour, such as **May be unstable**. See [Coloured Notes](#coloured-notes) |
 | `when` | No | The control can only be used if this is true |
 | `why` | With `when` | Shown when it is not true, such as **Only with the expansion** |
 
@@ -273,6 +274,30 @@ The player sees 250, and the save gets 2499.
 In a column of a table, `when` first looks at the columns of the same row, and `why` is not needed: the column is just empty in rows where it is not true.
 
 A group can have `when`, too. If it is not true, the whole group is hidden, for example for a second character that is not in the save yet.
+
+### Coloured Notes
+
+`detail` is always grey. For something the player should notice, there is `note`:
+
+```js
+{ id: "speed", name: "Movement Speed", kind: "number", min: 0, max: 10,
+  detail: "How fast the hero walks",
+  note: { text: "Above 3, the game may be unstable", tone: "warning" },
+  at: { offset: "0x24", type: "f32" } }
+```
+
+| `tone` | Colour | For |
+|---|---|---|
+| `good` | Green | Something to recommend, such as **Works in every chapter** |
+| `warning` | Orange | It may be unstable, or nobody knows all of its effects |
+| `danger` | Red | It can stop a quest or break the save |
+
+- Controls, columns, groups and list entries can have one. It stands on a line of its own below `detail`.
+- One short line without a full stop. The words have to say it all, because not everybody can tell the colours apart.
+- An editor names the meaning, not the colour. The app has several themes and a light mode, and a fixed colour could not be read in all of them.
+- Use it rarely. If every line has a colour, nobody notices any of them.
+- `note` is always there to read. `warning` asks before the change. Something with `danger` should have both.
+- Version 1.5.0 of the app leaves notes out. A later version shows them, and nothing in the editor has to be changed for that.
 
 ### Kinds
 
@@ -468,6 +493,7 @@ lists: {
 | `group` | Heading, such as **Weapons** |
 | `detail` | Second line |
 | `warning` | One sentence. The app asks before this entry is chosen or added |
+| `note` | A short line in colour. See [Coloured Notes](#coloured-notes) |
 | `choose` | `false` for something that has a name but is never offered, such as a broken shield. Without it, the page would show **Unknown** |
 | `tag` | See [Filters](#filters) |
 | `stats` | Values to sort by, such as `{ damage: 45, strength: 12 }` |
@@ -1241,13 +1267,20 @@ const problems = [], notes = [], bad = (t) => problems.includes(t) || problems.p
 function checkList(e, n, l) {
   if (!Array.isArray(l) || l.some((x) => x.value === undefined || !x.name)) return bad(`List ${n}: every entry needs value and name.`);
   if (new Set(l.map((x) => x.value)).size !== l.length) bad(`List ${n}: a value exists twice.`);
-  for (const x of l) { tagged(e, `List ${n}, ${x.name}`, x.tag); for (const k of Object.keys(x.stats || {})) if (!e.stats?.some((y) => y.id === k)) bad(`List ${n}: ${k} is not in stats.`); }
+  for (const x of l) { noted(`List ${n}, ${x.name}`, x.note); tagged(e, `List ${n}, ${x.name}`, x.tag); for (const k of Object.keys(x.stats || {})) if (!e.stats?.some((y) => y.id === k)) bad(`List ${n}: ${k} is not in stats.`); }
 }
 // The limits have to fit into the save, and those of the game into them.
 function range(l, at = l.at) {
   for (const k of ["game", "tried"]) if (l[k] && !(l[k].length === 2 && l[k][0] < l[k][1] && l[k][0] >= l.min && l[k][1] <= l.max)) return `${k} has to be [lowest, highest], within min and max.`;
   const all = !at ? [] : Array.isArray(at) ? at : isPlace(at) ? [at] : Object.values(at), stored = (v) => Math.round(v * (l.store?.times || 1) + (l.store?.plus || 0));
   for (const a of all) { const [low, high] = RANGE[a.type] || (/^[ui]64$/.test(a.type) ? [a.type === "u64" ? 0 : -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [-Infinity, Infinity]); if (stored(l.min) < low || stored(l.max) > high) return `min and max do not fit in ${a.type}.`; }
+}
+const TONES = ["good", "warning", "danger"];
+function noted(where, note) {
+  if (note === undefined) return;
+  if (typeof note?.text !== "string" || !note.text.trim()) return bad(`${where}: a note needs a text.`);
+  if (!TONES.includes(note.tone)) bad(`${where}: the tone of a note has to be ${TONES.join(", ")}.`);
+  if (note.text.length > 80) bad(`${where}: a note has to be one short line, 80 characters at most.`);
 }
 function tagged(e, where, tag) { if (tag !== undefined && !e.filters?.some((f) => f.tag === tag)) bad(`${where}: the tag ${tag} has no filter.`); }
 function structure(m, name, source) {
@@ -1262,7 +1295,7 @@ function structure(m, name, source) {
   for (const f of e.files || []) { if (!f.match) bad(`File ${f.id}: match is missing.`); if (!f.check?.length) bad(`File ${f.id}: check is missing.`); if (f.script && !(m.script?.open && m.script?.close)) bad(`File ${f.id}: the script needs open and close.`); }
   const one = (c, where, scripted, column) => {  // column: all columns of the table
     const at = `${where}, ${c.id || c.name || "?"}`, need = (ok, t) => { if (!ok) bad(`${at}: ${t}`); };
-    need(/^[a-z0-9-]+$/.test(c.id || ""), "id has to be small letters, digits and -."); need(c.name, "name is missing."); need(KINDS.includes(c.kind), `unknown kind ${c.kind}.`);
+    need(/^[a-z0-9-]+$/.test(c.id || ""), "id has to be small letters, digits and -."); need(c.name, "name is missing."); noted(at, c.note); need(KINDS.includes(c.kind), `unknown kind ${c.kind}.`);
     if (!column) { need(!seen.has(c.id), "this id exists twice."); seen.add(c.id); }
     if (c.detail) need(!/[.!]$/.test(c.detail), "detail ends without a full stop.");
     if (!["table", "action"].includes(c.kind)) need(c.at, "at is missing.");
@@ -1277,7 +1310,7 @@ function structure(m, name, source) {
     if (c.at) { const a = Array.isArray(c.at) ? c.at : isPlace(c.at) ? [c.at] : Object.values(c.at); for (const p of a) { need(!!p.script === !!scripted, scripted ? "this file is opened by the script, so at needs script." : "at can only use script if the file has script: true."); if (!p.script && !p.path) need(p.type, "at needs a type."); } }
     if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
   };
-  for (const g of e.groups || []) { if (g.file && !files.has(g.file)) bad(`Group ${g.name}: file ${g.file} does not exist.`); if (g.when) whens.push([g.name, g.when]); const f = e.files?.find((x) => x.id === (g.file || e.files[0].id)); for (const c of g.controls || []) one(c, g.name, f?.script); }
+  for (const g of e.groups || []) { noted(`Group ${g.name}`, g.note); if (g.file && !files.has(g.file)) bad(`Group ${g.name}: file ${g.file} does not exist.`); if (g.when) whens.push([g.name, g.when]); const f = e.files?.find((x) => x.id === (g.file || e.files[0].id)); for (const c of g.controls || []) one(c, g.name, f?.script); }
   for (const f of e.filters || []) if (!f.tag || !f.name) bad("filters: tag and name are needed.");
   for (const f of e.filters || []) if (f.script && !m.script?.tagged) bad(`filters, ${f.tag}: the script needs tagged.`);
   for (const f of e.files || []) if (f.summary === "script") { if (!m.script?.summary) bad(`File ${f.id}: the script needs summary.`); }
