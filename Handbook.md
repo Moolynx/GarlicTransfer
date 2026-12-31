@@ -11,9 +11,6 @@ Collected so far, not built yet.
 - [ ] **A larger window for Re-sign.** It is as small as a question now, although it lists saves. It gets the size of Upload to PS5.
 - [ ] **Re-sign from a game only shows this game.** Opened from Manage on the page of a game, the window lists the saves of all games. The button on the page with all games keeps the whole list.
 - [ ] **Coloured notes in editors.** A line below the description in green, orange or red, such as **May be unstable**. The editor says what it means, and the app picks the colour. The field is already in the [Editor Guide](Editors/Editor%20Guide.md#coloured-notes), and version 1.5.0 leaves it out.
-
-Suggested, to be agreed:
-
 - [ ] **Change Region from a game starts with this game.** It has the same problem as Re-sign.
 - [ ] **Unsaved changes survive in the background.** When iPadOS ends the engine of an editor to free memory, changes that were not saved are lost. The app could remember the steps and repeat them.
 
