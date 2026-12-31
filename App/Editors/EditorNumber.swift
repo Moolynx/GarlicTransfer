@@ -83,6 +83,77 @@ struct EditorRange: Equatable {
     }
 }
 
+/// The number while somebody types. As long as it is fresh, the next key replaces it. A selection of the system would
+/// do the same, but its handles cover a short number.
+private struct EditorDigits: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var fresh: Bool
+    let name: String
+    let colour: Color
+    let tint: Color
+    let began: (UITextField) -> Void
+    let ended: () -> Void
+
+    func makeCoordinator() -> Helper { Helper(self) }
+    func makeUIView(context: Context) -> UITextField {
+        let field = Field()
+        field.delegate = context.coordinator
+        field.text = text
+        field.textAlignment = .center
+        field.keyboardType = .numbersAndPunctuation
+        field.returnKeyType = .done
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartDashesType = .no
+        field.adjustsFontSizeToFitWidth = true
+        field.minimumFontSize = 9
+        field.accessibilityLabel = name
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Helper.changed), for: .editingChanged)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Helper.touched))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        field.addGestureRecognizer(tap)
+        return field
+    }
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.now = self
+        if field.text != text { field.text = text }
+        let size = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(context.environment.dynamicTypeSize))).pointSize
+        field.font = .monospacedDigitSystemFont(ofSize: size, weight: .medium)
+        field.textColor = UIColor(colour)
+        field.tintColor = UIColor(tint)
+    }
+    func sizeThatFits(_ size: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? { CGSize(width: size.width ?? 60, height: size.height ?? 40) }
+
+    /// Opens the keyboard as soon as it is on the page.
+    private final class Field: UITextField {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() } }
+        }
+    }
+    @MainActor final class Helper: NSObject, UITextFieldDelegate, UIGestureRecognizerDelegate {
+        var now: EditorDigits
+        init(_ now: EditorDigits) { self.now = now }
+        @objc func changed(_ field: UITextField) { now.text = field.text ?? "" }
+        /// Whoever taps into the number wants to change a part of it.
+        @objc func touched() { now.fresh = false }
+        func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            guard now.fresh else { return true }
+            now.fresh = false
+            field.text = string
+            now.text = string
+            return false
+        }
+        func textFieldDidBeginEditing(_ field: UITextField) { now.began(field) }
+        func textFieldDidEndEditing(_ field: UITextField) { now.ended() }
+        func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder(); return true }
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
 /// A box with a number. A tap opens the keyboard, and a minus and a plus appear at its ends. Nothing moves for that.
 struct EditorNumberField: View {
     let typing: EditorTyping
@@ -103,7 +174,7 @@ struct EditorNumberField: View {
     /// The number in the save, or what was taken last.
     @State private var base = ""
     @State private var wrong = false
-    /// The whole number counts as selected, and the next key replaces it. A selection of the system has handles, and they would cover a short number.
+    /// The whole number counts as selected, and the next key replaces it.
     @State private var fresh = false
     @State private var run: Task<Void, Never>?
     @State private var running = false
@@ -112,7 +183,6 @@ struct EditorNumberField: View {
     @State private var later: Task<Void, Never>?
     @State private var taking: Task<Bool, Never>?
     @State private var place = Place()
-    @FocusState private var focus: Bool
 
     /// Where the box is, without drawing it again when it moves.
     private final class Place {
@@ -152,13 +222,6 @@ struct EditorNumberField: View {
 
     // MARK: Typing
 
-    private func type(_ new: String) {
-        guard fresh, new != text else { text = new; return }
-        fresh = false
-        text = new.hasPrefix(text) ? String(new.dropFirst(text.count)) : new.count < text.count ? "" : new
-        // The field still has the old number, also when the new one is the same.
-        if place.field?.text != text { place.field?.text = text }
-    }
     private func enter() {
         guard !open else { return }
         begin {
@@ -170,7 +233,6 @@ struct EditorNumberField: View {
             place.gone = false
             typing.begin(id) { halt(); await take() }
             typing.frame = place.frame
-            DispatchQueue.main.async { focus = true }
         }
     }
     /// Makes it one of the changes. False when the save cannot hold it.
@@ -259,15 +321,12 @@ struct EditorNumberField: View {
             if open {
                 HStack(spacing: 0) {
                     side(false)
-                    TextField("", text: Binding(get: { text }, set: type)).focused($focus).multilineTextAlignment(.center).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().submitLabel(.done).minimumScaleFactor(0.6)
-                        .foregroundStyle(wrong ? Tone.red : edited || changed ? look.accent : Color.primary).frame(maxWidth: .infinity, minHeight: 40).accessibilityLabel(Text(verbatim: name))
-                        .background { if fresh { Text(verbatim: text).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.clear).padding(.horizontal, 3).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(look.accent.opacity(0.4))).accessibilityHidden(true) } }
-                        .simultaneousGesture(TapGesture().onEnded { fresh = false })
-                        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
-                            guard let field = note.object as? UITextField, field.convert(field.bounds, to: nil).intersects(place.frame) else { return }
-                            place.field = field
-                            DispatchQueue.main.async { place.reveal() }
-                        }
+                    EditorDigits(text: $text, fresh: $fresh, name: name, colour: wrong ? Tone.red : edited || changed ? look.accent : .primary, tint: look.accent, began: { field in
+                        place.field = field
+                        DispatchQueue.main.async { place.reveal() }
+                    }, ended: leave)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background { if fresh { Text(verbatim: text).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.clear).padding(.horizontal, 3).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(look.accent.opacity(0.4))).accessibilityHidden(true) } }
                     side(true)
                 }
             } else {
@@ -280,7 +339,6 @@ struct EditorNumberField: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: enter)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in place.frame = frame; if open { typing.frame = frame } }
-        .onChange(of: focus) { _, now in if !now { leave() } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if open { place.reveal() } }
         .onChange(of: text) { _, _ in wrong = false; typing.edit(id, open && edited) }
         // Undo while the box is open.
