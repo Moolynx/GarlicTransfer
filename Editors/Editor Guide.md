@@ -1,26 +1,10 @@
 # Editor Guide
 
-This is the one guide for making an **editor**: a single file that tells GarlicTransfer what can be changed in the saves of one game. The app reads it the way Excel reads a workbook. The app stays the same, and a new game only needs a new file.
+This is the guide for making an **editor**: a single file that tells GarlicTransfer what can be changed in the saves of one game. The app reads it the way Excel reads a workbook. The app stays the same, and a new game only needs a new file.
 
-It is written for Claude, other AIs and people. Read it completely before you make or change an editor.
+It is written for everybody who makes an editor, people and AI assistants alike. Read it completely before you make or change one.
 
-**Format 1, draft 4.** No released version of GarlicTransfer reads editors yet. The format becomes final once editors for two real, complicated games have passed.
-
-**New in draft 4:** a [summary](#summary-of-a-file) of each file for the list of saves, sorting with the lowest first, a warning before a row is deleted, [filters that depend on the save](#filters), `tried` for limits that are not known, and a clear list of what a script can use. The test tool allows only that, and it names controls that could not be used in any save. A file made for draft 2 or 3 still works.
-
-**New in draft 3:** the maker of an editor decides what it can change, and numbers can go past the limits of the game with a warning. [Tables inside rows](#tables-inside-rows), row levels and headings, filters, values to sort by, warnings for single entries, buttons that say what they did, names that are only shown, an example with [two kinds of files](#two-kinds-of-files), and a warning instead of a refusal for an unknown version.
-
-## If You Got This Guide in a Chat
-
-You are asked to make an editor for a game. This is how the work is shared:
-
-1. **You know the game.** You have its saves, and maybe an editor that already works. The chat that makes the app knows the app. Neither can look into the other, so this guide is the agreement between both.
-2. **Do not change the format.** If something of the game does not fit, leave it out, and write it down in the report. The format is then changed in one place, for all games.
-3. **Use what already works.** If there is an editor for this game, for example a web page, take the part that reads and writes the save and put it into the `script`. Leave the screens, buttons and styles out, because the app draws the page. The old editor stays as it is.
-4. **Test it yourself.** The [test tool](#test-tool) at the end of this guide follows the same rules as the app. Take it out, run it with at least two real saves, and repair the file until it finds no problems.
-5. **Hand over two files:** the editor, such as `PPSA00001 Example Quest.js`, and `Editor Report.md`, which the test tool makes. Fill in its last part, **What Did Not Fit the Format**, by hand: what is missing, what the player would have seen, and what the save needs for it.
-
-Do not put saves, account IDs or names of players into either file.
+This is **Format 1**. Fields can be added to it later, and an older version of the app ignores them. An editor never brings a format of its own.
 
 ## Contents
 
@@ -122,7 +106,7 @@ export const editor = {
 
 ### Files
 
-A game can have several saves, and each save can have several files. The drop-down at the top of the page shows every file of the game. Files that fit one of these entries open with the controls, all others in **Advanced**.
+A game can have several saves, and each save can have several files. Files that fit one of these entries open with the controls, all others in **Advanced**.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -645,11 +629,11 @@ Rules for scripts:
 1. The app looks into the folder `Editors` at most once a day, or when the player pulls down.
 2. It loads the file whose name begins with an ID of the game, in any region. It only loads editors for games the player has.
 3. The file stays on the iPad and works without internet. A changed file replaces it the next time the page is opened, never while it is open.
-4. An editor can also be opened from the Files app, to try it before it is on GitHub. It is marked as **Not from GitHub** and counts until it is removed.
 
-**One page for a file**
+**From a save to its editor**
 
-- A tap on a file opens one page with two tabs at the top: **Editor** with the controls, and **Advanced** with the hex editor. The drop-down below them shows every file of the game.
+- A tap on a save opens its newest file. If the save is encrypted, the app asks first, decrypts it and then opens it.
+- The page has two tabs at the top: **Editor** with the controls, and **Advanced** with the hex editor. The box below them changes to another file of the same save. It shows the five newest first and the older ones by the `name` of their summary, with a search.
 - A game without an editor only has the hex editor, without tabs.
 - A file that no entry in `files` fits, or that does not pass its `check`, opens in **Advanced**. **Editor** is grey and says why.
 - A save with a warning, such as an unknown version, opens normally with a line at the top. The app asks once before the first change is saved.
@@ -679,18 +663,19 @@ Rules for scripts:
 
 ## How to Make an Editor
 
-This is the order for Claude or anybody else.
+This order works best:
 
 1. **Ask for the material.** A decrypted save of the player, and two saves with one known difference, such as before and after spending 100 gold. Ask what the player wants to change.
 2. **Look at the file.** What are the first bytes? Is it text, plain bytes, compressed or encrypted? Is there a checksum?
 3. **Open and close it without a change.** Before the first control, the result has to have the same content.
 4. **Find a value and prove it.** Compare the two saves, change it, and look whether everything else still fits. One match in one save is no proof. Use at least two saves.
 5. **Find what depends on it.** Sizes, checksums, a second copy of the value, a total.
-6. **Write `editor`.** Start with the fewest controls that are useful. Use a script only when the table in [The Idea](#the-idea) says so.
-7. **Write `check`.** A save of another game and a shortened file have to be refused. An unknown version gets a warning, unless it cannot be read.
-8. **Run the [test tool](#test-tool)** with at least two real saves. It opens and saves them without a change, tries the controls and reads every result again. Repair the file until there are no problems, and read two parts of the report: every line under **Also Changed** has to be intended, and what is under **Not Proven** needs another save or another proof.
-9. **Hand it over as `beta`** with the report. Say exactly what was tested and what was not. Suggest one small change as the first try in the game, and keep the original.
-10. **After the game has loaded it,** set `tested`, for single controls or for all.
+6. **Use what already works.** If there is an editor for this game already, for example a web page, take the part that reads and writes the save and put it into the `script`. Leave its screens, buttons and styles out, because the app draws the page.
+7. **Write `editor`.** Start with the fewest controls that are useful. Use a script only when the table in [The Idea](#the-idea) says so.
+8. **Write `check`.** A save of another game and a shortened file have to be refused. An unknown version gets a warning, unless it cannot be read.
+9. **Run the [test tool](#test-tool)** with at least two real saves. It opens and saves them without a change, tries the controls and reads every result again. Repair the file until there are no problems, and read two parts of the report: every line under **Also Changed** has to be intended, and what is under **Not Proven** needs another save or another proof.
+10. **Hand it over as `beta`** with the report. Say exactly what was tested and what was not, and which part of the game did not fit the format. Suggest one small change as the first try in the game, and keep the original.
+11. **After the game has loaded it,** set `tested`, for single controls or for all.
 
 When you change an existing editor, read it completely first, keep every `id` and test the old controls as well.
 

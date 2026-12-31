@@ -6,7 +6,9 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Agreed on 31 December 2026 and drawn on its own canvas. Nothing here is built yet.
+Agreed and drawn, not built yet.
+
+**Buttons and Menus**
 
 - [ ] **Menus below their button.** Since iPadOS 26, a system menu grows out of its button and covers it, and there is no setting for its place. Get Saves, Region / Re-sign and Manage open the app's own panel below the button instead, like PS5 Status and Activity. Every line has one short description that does not wrap. Small menus stay as they are: sorting, Export, the three dots and holding a finger on a game or save.
 - [ ] **A grey line says why.** In these panels, a line that cannot be used shows the reason instead of its description, such as **Your PS5 was not found on your network**.
@@ -14,9 +16,26 @@ Agreed on 31 December 2026 and drawn on its own canvas. Nothing here is built ye
 - [ ] **Smooth pinch.** The covers follow the fingers, change the number of columns on the way, and settle on whole columns when the fingers let go. Until now, there are four fixed sizes and the covers jump from one to the next. There are no + and - buttons at the top, because the search field is already narrow there. How it feels has to be tried on a real iPad.
 - [ ] **Smaller Covers and Bigger Covers.** The two lines in the sorting menu say Posters now. Everywhere else, the word is covers.
 
+**The Page of a Game**
+
+- [ ] **One tree for all saves.** The two panels go. Each date opens to its saves, with today already open. A save shows how it is doing, such as **This save is encrypted**, or the quest and the play time of its newest file if the game has an editor.
+- [ ] **A tap opens a save.** It opens the newest file in the editor, or in the hex editor if the game has none. If the save is encrypted, the app asks first, with **Decrypt and Open**.
+- [ ] **Three dots for the rest.** Open in Editor, Files, Encrypt and Upload, Export and Delete. An encrypted save has **Decrypt** and **Upload to PS5** instead. An upload still takes the whole game: the other saves go along unchanged.
+- [ ] **Files is a page of its own,** behind the three dots. It shows all files of this save, for Add File, Export and selecting files.
+- [ ] **The line below the name says what is missing,** such as **1 file changed, not on your PS5 yet**. **Upload to PS5** only has the colour of a main button when there is something to upload.
+- [ ] **Region / Re-sign** goes into **Manage** on this page.
+
+**An Editor for Each Game**
+
+- [ ] **Two tabs.** **Editor** has switches, numbers, drop-downs and lists. **Advanced** is the hex editor. Without an editor for the game, there is only the hex editor.
+- [ ] **A box at the top changes the file.** The five newest come first, then the older ones by quest, with a search. The other saves of the date are below.
+- [ ] **Editors come from this repository.** Each game is one file in the folder `Editors`. A new game needs no new version of the app, and nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions.
+- [ ] **Nothing is saved unchecked.** A file that cannot be read safely opens in Advanced, and an unknown version of the game gets a warning. After each change, the app reads the result again and compares it.
+
+How an editor is made is in the [Editor Guide](Editors/Editor%20Guide.md). It also holds a test tool with the same rules as the app.
+
 ### Later
 
-- **An editor for each game.** An idea, not agreed yet. A tap on a file opens one page with two tabs: **Editor** with switches, numbers, drop-downs and lists, and **Advanced** with the raw bytes. The file is chosen at the top. A game without an editor only has the raw bytes, without tabs. Each game is one file in the folder `Editors` of this repository, and the app only reads it, so a new game needs no new version of the app and nothing in the app is made for one single game. One game ID is enough, because the app knows the IDs of the other regions. The file itself is checked too: one that cannot be read safely is refused, and an unknown version of the game only gets a warning. How the files are made is in the [Editor Guide](Editors/Editor%20Guide.md). It also holds a test tool with the same rules as the app, so an editor is tried with real saves before it comes here. The format is final once two complicated games have passed.
 - One app for iPad and Mac. It starts with a plan and drawings. Running the iPad app on the Mac is another way to get there.
 - Keeping up with new versions of [GarlicTransfer](https://github.com/earthonion/GarlicTransfer).
 
@@ -476,7 +495,7 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 ### From an Idea to a Version
 
 1. Ideas are collected in the list under **Next Version**.
-2. What changes on the screen is drawn first. Every version gets a new canvas.
+2. What changes on the screen is drawn first.
 3. When the list is agreed, it is built in one go.
 4. Only what a change touches is tested, with one short test for each part.
 5. The version is released, and the list starts empty again.
