@@ -41,6 +41,7 @@ struct EditorPage: View {
     @State private var warned = false
     @State private var width: CGFloat = 1194
     @State private var height: CGFloat = 834
+    @State private var keyboard = false
 
     init(model: Model, library: SaveLibraryStore, store: EditorStore, request: EditorRequest, look: PadLook, close: @escaping () -> Void) {
         self.model = model
@@ -63,7 +64,7 @@ struct EditorPage: View {
     private var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     private var dirty: Bool { tab == .editor ? session.changes > 0 || typed : hex.bytes?.unsaved == true }
     /// The keyboard leaves less room, and the controls need it.
-    private var tight: Bool { tab == .editor && height < 560 }
+    private var tight: Bool { tab == .editor && keyboard && height < 560 }
 
     private func address() async throws -> URL { try SaveFiles.url(path, in: try await model.shelves.folder(of: copy)) }
     /// The files of a save, once somebody has looked at its folder.
@@ -320,6 +321,8 @@ struct EditorPage: View {
         .onGeometryChange(for: CGSize.self) { space in space.size } action: { size in width = size.width; height = size.height }
         .background { EditorTapAway(typing: place.typing).frame(width: 0, height: 0) }
         .onReceive(place.typing.$isEdited) { typed = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .task { await start() }
         .onDisappear { store.held = false }
         // Refine Search goes on with another save.
