@@ -257,6 +257,15 @@ Symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`
 - It goes to the limit of the game and never past it. So every number it changes needs `game`, `tried` or `limits: "script"`.
 - It counts as one change, and what is grey or hidden by a filter stays as it is.
 - To mix numbers with switches and lists, use an [action](#kinds) instead.
+- **The button says what goes up.** **Max All** alone is not clear when there are other values beside it that it does not change. In a list of weapons, for example, it raises the level, but not the quality. Give the button a name with `allName`, beside `all`:
+
+```js
+{ id: "level", name: "Level", kind: "number", all: true, allName: "Max Level", … }
+```
+
+- A column always gets an `allName`. A section only needs one if its heading does not say it already, such as **Attributes**.
+- The name is short and in Title Case, up to 20 characters, and names only what really changes.
+- `all` stays `true`. The app does not show `allName` yet. Until then, the button says **Max All**, so say in the `detail` of the list what it raises.
 
 Version 1.5.0 of the app leaves out everything from these two chapters. A later version shows it, and nothing in the editor has to be changed for that.
 
@@ -1020,6 +1029,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
 - [ ] Many groups have an `area`, and long pages have sections
+- [ ] Every **Max All** says what it raises, with `allName` and until then in the `detail` of the list
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
 - [ ] No `id` has changed since the last version, and `version` has gone up
