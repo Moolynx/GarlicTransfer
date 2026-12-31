@@ -35,7 +35,7 @@
 export const editor = {
   format: 1,
   name: "Kingdom Come: Deliverance II",
-  version: "1.1",
+  version: "1.2",
   status: "beta",
   files: [
     {
@@ -75,9 +75,9 @@ export const editor = {
       { value: "undying", name: "Undying", group: "Combat", detail: "Hits hurt, but Henry can't die and heals 100 health a second", note: { text: "Can stop quests in which Henry has to lose a fight", tone: "danger" }, warning: "Turn this off before fights that Henry is meant to lose." },
       { value: "god-mode", name: "God Mode", group: "Combat", detail: "About 100 times the damage, free attacks and no death", note: { text: "Can stop quests in which Henry has to lose a fight", tone: "danger" }, warning: "This is the riskiest buff, and it has to be off for fights that Henry is meant to lose." },
       { value: "endless-stamina", name: "Endless Stamina", group: "Getting Around", detail: "Stamina refills 10 times faster" },
-      { value: "infinite-stamina", name: "Infinite Stamina", group: "Getting Around", detail: "Should add 1,000 stamina", note: { text: "Not confirmed in the game", tone: "warning" } },
+      { value: "infinite-stamina", name: "Infinite Stamina", group: "Getting Around", detail: "Should add 1,000 stamina, not confirmed in the game" },
       { value: "huge-backpack", name: "Huge Backpack", group: "Getting Around", detail: "Henry can carry a lot more" },
-      { value: "no-hunger", name: "No Hunger or Tiredness", group: "Getting Around", detail: "Nourishment and energy stop dropping", note: { text: "Overeating can't wear off while this is on", tone: "warning" }, warning: "Henry should not eat while this is on, because overeating can't wear off." },
+      { value: "no-hunger", name: "No Hunger or Tiredness", group: "Getting Around", detail: "Nourishment and energy stop dropping", warning: "Henry should not eat while this is on, because overeating can't wear off." },
       { value: "fast-feet", name: "Fast Feet", group: "Getting Around", detail: "Henry moves 15% faster and carries 20% less" },
       { value: "no-fall-damage", name: "No Fall Damage", group: "Getting Around", detail: "Falling from any height does no damage" },
       { value: "saddle", name: "Glued to the Saddle", group: "Getting Around", detail: "Henry can't be thrown or pulled off his horse" },
@@ -207,12 +207,11 @@ export const editor = {
     {
       name: "Map", area: "World", icon: "map",
       sections: {
-        "Smaller Places": { help: "Laundries, drying racks, hunting spots, camps and so on. The save does not say which is which, so they can only be changed together. Beds are left out, because the game makes a new, undiscovered set of them every time it loads." },
+        "Smaller Places": { help: "Laundries, drying racks, hunting spots, camps and so on. The save does not say which is which, so they can only be changed together. Beds are not counted. The game makes a new, undiscovered set of them every time it loads, so the button writes them in a way that the game keeps." },
       },
       controls: [
         { id: "places-count", name: "Discovered", kind: "info", section: "Smaller Places", at: { script: "places-count" } },
-        { id: "discover-small", name: "Discover Smaller Places", kind: "action", section: "Smaller Places", detail: "All that show as undiscovered", help: "Afterwards, the map can't show which ones Henry really visited. A few side encounters and camp tips also check whether he has found a place.", do: [{ run: "discover-small" }] },
-        { id: "add-places", name: "Add Missing Places", kind: "action", section: "Smaller Places", detail: "Up to 91 that the Explorer perk leaves out", help: "For the Trosky region. The game only puts a place into the save when it shows it on the map, and the perk leaves some out. These are the ones that were found in other saves.", do: [{ run: "add-places" }] },
+        { id: "discover-small", name: "Discover All Smaller Places", kind: "action", section: "Smaller Places", detail: "With beds and the ones the Explorer perk leaves out", help: "In the Trosky region, this also adds up to 91 places that are not in the save yet. Afterwards, the map can't show which places Henry really visited. A few side encounters and camp tips also check whether he has found a place.", do: [{ run: "discover-small" }] },
         { id: "discover-named", name: "Discover Towns and Landmarks", kind: "action", section: "Towns and Landmarks", detail: "All that show as undiscovered", do: [{ run: "discover-named" }] },
         {
           id: "places", name: "All Towns and Landmarks", kind: "table", section: "Towns and Landmarks", detail: "Hidden ones can give away the story",
@@ -304,7 +303,7 @@ export const editor = {
     },
     {
       name: "Statistics", area: "Records", icon: "chart",
-      note: { text: "The effect on trophies is not known", tone: "warning" },
+      help: "The game counts these by itself. What a change does to trophies is not known.",
       controls: [
         {
           id: "statistics", name: "Statistics", kind: "table", rows: { script: "statistics" },
@@ -326,7 +325,7 @@ export const editor = {
       controls: [
         { id: "save-number", name: "Save Number", kind: "number", section: "Settings", min: 1, max: 999999999, look: "field", detail: "The game gives the next save the next number", at: { script: "save-number" } },
         {
-          id: "game-mode", name: "Game Mode", kind: "choice", section: "Settings", note: { text: "The game only sets this for a new game", tone: "warning" }, options: [{ value: "normal", name: "Normal" }, { value: "hardcore", name: "Hardcore" }],
+          id: "game-mode", name: "Game Mode", kind: "choice", section: "Settings", options: [{ value: "normal", name: "Normal" }, { value: "hardcore", name: "Hardcore" }],
           warning: "The game sets this when a new game starts, and Hardcore trophies may not count for a changed save.", at: { script: "game-mode" },
         },
         { id: "quest", name: "Current Quest", kind: "info", section: "About This Save", at: { script: "quest" } },
@@ -1313,6 +1312,56 @@ class SaveSession {
     const above = this.containersOf(m.marks.start).filter(n => n.start < m.marks.start);
     this.spliceResize(m.marks.body, m.marks.len, concatBytes(parts), [...above, m.marks]);
     return { done: m.missing.length };
+  }
+
+  // Beds in the newest set, which is the first run of the list with no id twice. The game adds a set for the current region on
+  // every load, in front of the old ones, and doesn't look at the old ones.
+  mapBeds() { return this.remember('beds', () => this.findMapBeds()); }
+
+  findMapBeds() {
+    const m = this.mapPlaces();
+    if (!m) return null;
+    const p = this.container.payload;
+    const set = new Map();
+    let last = null, found = 0;
+    for (const r of m.marks.len ? this.tlvSeq(m.marks.body, m.marks.end) : []) {
+      if (!this.isBedMark(r)) continue;
+      const id = formatGuidLe(p, r.body);
+      if (set.has(id)) break;
+      set.set(id, r);
+      last = r;
+      if (r.len === 35 && p[r.body + 26] === 1 && p[r.body + 27] === 2) found++;
+    }
+    return { set, last, found, region: { trosecko: 2, kutnohorsko: 3 }[(this.extractXmlAttr('LevelName') || '').toLowerCase()] || 0 };
+  }
+
+  isBedMark(r) {
+    return r.tag === 0x4464 && r.len >= 31 && String.fromCharCode(...this.container.payload.subarray(r.body + 8, r.body + 15)) === 'BED POI';
+  }
+
+  // The game's own entry of a bed has region 0 and mark type 13 (u16 at 31), where other places have their region and type 0. Entries
+  // in that form never carry over to the next load. So each bed gets the three other mixes, discovered, in place of all its old ones.
+  // With them, the beds stayed discovered in the game. Which of the three it takes is not known.
+  writeBeds() {
+    const m = this.mapPlaces(), b = this.mapBeds();
+    if (!b || !b.set.size || !b.region) return false;
+    const p = this.container.payload;
+    const make = (r, region, type) => {
+      const q = new Uint8Array(35);
+      q.set(p.subarray(r.body, r.body + 16));
+      q[16] = region; q[22] = 9; q[26] = 1; q[27] = 2; q[31] = type; q[33] = 0xff; q[34] = 0xff;
+      return tlvBytes(0x4464, q);
+    };
+    const parts = [];
+    for (const r of this.tlvSeq(m.marks.body, m.marks.end)) {
+      const id = this.isBedMark(r) ? formatGuidLe(p, r.body) : null;
+      if (id === null || !b.set.has(id)) { parts.push(p.slice(r.start, r.end)); continue; }
+      if (b.set.get(id).start === r.start) parts.push(make(r, b.region, 0));
+      if (r.start === b.last.start) for (const [region, type] of [[b.region, 13], [0, 0]]) for (const x of b.set.values()) parts.push(make(x, region, type));
+    }
+    const above = this.containersOf(m.marks.start).filter(n => n.start < m.marks.start);
+    this.spliceResize(m.marks.body, m.marks.len, concatBytes(parts), [...above, m.marks]);
+    return { done: b.set.size };
   }
 
   // Each state is one byte that is rewritten where it stands.
@@ -2474,7 +2523,7 @@ function read(model, name, row) {
     case 'has-mutt': return !!s.ownedMutt().ent;
     case 'mutt-obedient': { const on = s.ownedMutt().ent ? s.activeCheats('mutt') : null; return on ? MUTT_CHEATS[0].ids.every(id => on.has(id)) : null; }
 
-    case 'places-count': { const m = s.mapPlaces(), p = s.container.payload; return m ? `${m.small.filter(at => p[at] === 2).length} of ${m.small.length} in this save` : null; }
+    case 'places-count': { const m = s.mapPlaces(), p = s.container.payload; if (!m) return null; const all = m.small.filter(at => p[at]); return all.length ? `${all.filter(at => p[at] === 2).length} of ${all.length} in this save` : 'None on the map yet'; }
     case 'place-name': return s.placeOf(row).name;
     case 'place-region': return REGIONS[s.placeOf(row).region] || 'Unknown';
     case 'place-state': return s.container.payload[s.placeOf(row).pos];
@@ -2615,6 +2664,13 @@ function remove(model, name, row) {
 
 const undiscovered = (model, list) => list.filter(at => model.container.payload[at] === 1);
 const smallPlaces = model => undiscovered(model, model.mapPlaces()?.small || []);
+// Beds that are not discovered in a way that lasts. The game's own entries have region 0 and type 13, and it drops them with every load.
+function openBeds(model) {
+  const b = model.mapBeds(), m = model.mapPlaces(), p = model.container.payload;
+  // Only where the map shows smaller places of this region already. It was never tried before that, such as in the prologue.
+  if (!b || !b.region || !m.small.some(at => at > m.marks.body && at < m.marks.end && p[at - 11] === b.region)) return 0;
+  return [...b.set.values()].filter(({ body, len }) => !(len === 35 && p[body + 26] === 1 && p[body + 27] === 2 && (p[body + 16] || p[body + 31] !== 13))).length;
+}
 const namedPlaces = model => undiscovered(model, (model.mapPlaces()?.named || []).map(x => x.pos));
 
 // Changes the save and returns what was done.
@@ -2641,9 +2697,18 @@ function run(model, name, row) {
       said = `Added ${some(todo.reduce((n, m) => n + m.to - m.from, 0), 'perk point')}`;
       break;
     }
-    case 'discover-small': { const todo = smallPlaces(s); s.setPlaces(todo, 2); said = `Discovered ${some(todo.length, 'place')}`; break; }
+    case 'discover-small': {
+      // Every step moves the records behind it, so the map is read again each time.
+      const added = s.mapPlaces()?.missing.length ? s.addMissingPlaces().done : 0;
+      s.changed();
+      const todo = smallPlaces(s), beds = openBeds(s);
+      s.setPlaces(todo, 2);
+      s.changed();
+      if (beds) s.writeBeds();
+      said = `Discovered ${[added + todo.length || !beds ? some(added + todo.length, 'place') : '', beds ? some(beds, 'bed') : ''].filter(Boolean).join(' and ')}`;
+      break;
+    }
     case 'discover-named': { const todo = namedPlaces(s); s.setPlaces(todo, 2); said = `Discovered ${some(todo.length, 'place')}`; break; }
-    case 'add-places': said = `Added ${some(s.addMissingPlaces().done || 0, 'place')}`; break;
     case 'raise-group': {
       const done = s.setGroupScore(row, (s.groups().get(row) || missing('This group')).score.value, true);
       said = `Raised ${[done.groups ? some(done.groups, 'group') : '', done.people ? some(done.people, 'person', 'people') : ''].filter(Boolean).join(' and ') || 'nobody'}`;
@@ -2677,9 +2742,8 @@ function can(model, name, row) {
       return Math.abs(h.nourishment - 100) > 0.005 || h.overeating || h.starving ? true : 'Nourishment is at 100 already';
     }
     case 'fill-perk-points': return s.missingPerkPoints()?.length ? true : 'No perk points are missing';
-    case 'discover-small': return !s.mapPlaces() ? map : smallPlaces(s).length ? true : 'No smaller place shows as undiscovered';
+    case 'discover-small': { const m = s.mapPlaces(); return !m ? map : smallPlaces(s).length || m.missing.length || openBeds(s) ? true : m.small.some(at => s.container.payload[at]) ? 'All smaller places are discovered already' : 'There are no smaller places on the map yet'; }
     case 'discover-named': return !s.mapPlaces() ? map : namedPlaces(s).length ? true : 'No town or landmark shows as undiscovered';
-    case 'add-places': { const m = s.mapPlaces(); return !m ? map : !m.reached ? 'The Trosky region is not on the map yet' : m.missing.length ? true : 'No places are missing'; }
     case 'raise-group': { const n = s.followers().get(row); return n === undefined || n === null ? null : n ? true : 'Nobody inside is lower'; }
     case 'reset-quest': return true;
   }
