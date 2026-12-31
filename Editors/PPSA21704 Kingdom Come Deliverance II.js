@@ -35,7 +35,7 @@
 export const editor = {
   format: 1,
   name: "Kingdom Come: Deliverance II",
-  version: "1.0",
+  version: "1.1",
   status: "beta",
   files: [
     {
@@ -71,19 +71,19 @@ export const editor = {
       { value: "super-fighter", name: "Super Fighter", group: "Combat", detail: "Enemy hits do 13% damage, and Henry heals 10 health a second" },
       { value: "duel-boost", name: "Duel Boost", group: "Combat", detail: "16% more damage dealt and 20% less taken" },
       { value: "fearsome", name: "Fearsome", group: "Combat", detail: "Enemies are far more likely to surrender or run away" },
-      { value: "invincible", name: "Invincible", group: "Combat", detail: "Enemy hits do no damage", warning: "Turn this off before fights that Henry is meant to lose." },
-      { value: "undying", name: "Undying", group: "Combat", detail: "Hits hurt, but Henry can't die and heals 100 health a second", warning: "Turn this off before fights that Henry is meant to lose." },
-      { value: "god-mode", name: "God Mode", group: "Combat", detail: "About 100 times the damage, free attacks and no death", warning: "This is the riskiest buff, and it has to be off for fights that Henry is meant to lose." },
+      { value: "invincible", name: "Invincible", group: "Combat", detail: "Enemy hits do no damage", note: { text: "Can stop quests in which Henry has to lose a fight", tone: "danger" }, warning: "Turn this off before fights that Henry is meant to lose." },
+      { value: "undying", name: "Undying", group: "Combat", detail: "Hits hurt, but Henry can't die and heals 100 health a second", note: { text: "Can stop quests in which Henry has to lose a fight", tone: "danger" }, warning: "Turn this off before fights that Henry is meant to lose." },
+      { value: "god-mode", name: "God Mode", group: "Combat", detail: "About 100 times the damage, free attacks and no death", note: { text: "Can stop quests in which Henry has to lose a fight", tone: "danger" }, warning: "This is the riskiest buff, and it has to be off for fights that Henry is meant to lose." },
       { value: "endless-stamina", name: "Endless Stamina", group: "Getting Around", detail: "Stamina refills 10 times faster" },
-      { value: "infinite-stamina", name: "Infinite Stamina", group: "Getting Around", detail: "Should add 1,000 stamina, not confirmed in the game" },
+      { value: "infinite-stamina", name: "Infinite Stamina", group: "Getting Around", detail: "Should add 1,000 stamina", note: { text: "Not confirmed in the game", tone: "warning" } },
       { value: "huge-backpack", name: "Huge Backpack", group: "Getting Around", detail: "Henry can carry a lot more" },
-      { value: "no-hunger", name: "No Hunger or Tiredness", group: "Getting Around", detail: "Nourishment and energy stop dropping", warning: "Henry should not eat while this is on, because overeating can't wear off." },
+      { value: "no-hunger", name: "No Hunger or Tiredness", group: "Getting Around", detail: "Nourishment and energy stop dropping", note: { text: "Overeating can't wear off while this is on", tone: "warning" }, warning: "Henry should not eat while this is on, because overeating can't wear off." },
       { value: "fast-feet", name: "Fast Feet", group: "Getting Around", detail: "Henry moves 15% faster and carries 20% less" },
       { value: "no-fall-damage", name: "No Fall Damage", group: "Getting Around", detail: "Falling from any height does no damage" },
       { value: "saddle", name: "Glued to the Saddle", group: "Getting Around", detail: "Henry can't be thrown or pulled off his horse" },
       { value: "stay-clean", name: "Stay Clean", group: "Getting Around", detail: "Dirt builds up about 20% slower" },
       { value: "hard-to-see", name: "Hard to See", group: "Stealth", detail: "Visibility and Conspicuousness drop as low as they go" },
-      { value: "invisible", name: "Invisible", group: "Stealth", detail: "People should not notice Henry", warning: "Turn this off for quests in which someone has to see Henry." },
+      { value: "invisible", name: "Invisible", group: "Stealth", detail: "People should not notice Henry", note: { text: "Can stop quests in which someone has to see Henry", tone: "danger" }, warning: "Turn this off for quests in which someone has to see Henry." },
       { value: "perfect-assassin", name: "Perfect Assassin", group: "Stealth", detail: "Stealth kills always succeed" },
       { value: "master-pickpocket", name: "Master Pickpocket", group: "Stealth", detail: "15 more levels in Thievery" },
       { value: "max-dialogue", name: "Max Dialogue Skills", group: "Talking", detail: "All six dialogue checks are at their highest" },
@@ -98,57 +98,62 @@ export const editor = {
   },
   groups: [
     {
-      name: "Quick Changes",
+      name: "Quick Changes", icon: "bolt",
       controls: [
-        { id: "upgrade-gear", name: "Upgrade All Gear", kind: "action", detail: "Highest quality and full condition for all gear Henry carries or wears", do: [{ run: "upgrade-gear" }] },
-        { id: "repair-gear", name: "Repair All Gear", kind: "action", detail: "Full condition for all gear Henry carries or wears", do: [{ run: "repair-gear" }] },
-        { id: "clean", name: "Clean Everything", kind: "action", detail: "Takes dirt and blood off everything Henry carries or wears", do: [{ run: "clean" }] },
-        { id: "upgrade-potions", name: "Upgrade Potions and Poisons", kind: "action", detail: "Swaps weak, normal and strong ones for Henry's version", do: [{ run: "upgrade-potions" }] },
-        { id: "reset-hunger", name: "Reset Hunger", kind: "action", detail: "Nourishment at 100, without overeating or starving", do: [{ run: "reset-hunger" }] },
-        { id: "fill-perk-points", name: "Fill Missing Perk Points", kind: "action", detail: "Gives the points that Henry's levels earned and he doesn't have", do: [{ run: "fill-perk-points" }] },
+        { id: "upgrade-gear", name: "Upgrade All Gear", kind: "action", section: "Gear and Potions", detail: "Highest quality and full condition", help: "For everything Henry carries or wears. Each piece goes to the highest quality it can have in the game.", do: [{ run: "upgrade-gear" }] },
+        { id: "repair-gear", name: "Repair All Gear", kind: "action", section: "Gear and Potions", detail: "Full condition", help: "For everything Henry carries or wears. The quality stays as it is. If two qualities are possible, it takes the higher one.", do: [{ run: "repair-gear" }] },
+        { id: "clean", name: "Clean Everything", kind: "action", section: "Gear and Potions", detail: "Takes off dirt and blood", help: "For everything Henry carries or wears.", do: [{ run: "clean" }] },
+        { id: "upgrade-potions", name: "Upgrade Potions and Poisons", kind: "action", section: "Gear and Potions", detail: "Swaps weak, normal and strong ones for Henry's version", do: [{ run: "upgrade-potions" }] },
+        { id: "reset-hunger", name: "Reset Hunger", kind: "action", section: "Henry", detail: "Nourishment at 100, without overeating or starving", help: "This also takes away the effects of overeating and starving, even while No Hunger or Tiredness is on.", do: [{ run: "reset-hunger" }] },
+        { id: "fill-perk-points", name: "Fill Missing Perk Points", kind: "action", section: "Henry", detail: "Points that his levels earned and he does not have", help: "The game gives a perk point at every even level. This compares the levels with the perks Henry has learned and with his free points, and adds what is missing. It never takes points away.", do: [{ run: "fill-perk-points" }] },
       ],
     },
     {
-      name: "Henry",
+      name: "Stats", area: "Henry", icon: "person",
+      sections: {
+        "Condition": { all: true, help: "The game goes from 0 to 100. Food, sleep and time change all three values, so they don't stay where they are set. For that, there are Lasting Buffs." },
+      },
       controls: [
-        { id: "money", name: "Groschen", kind: "number", min: 0.1, max: 214748364.7, step: 0.1, look: "field", at: { script: "money" } },
-        { id: "health", name: "Health", kind: "number", min: 0, max: 9999, game: [0, 100], at: { script: "health" } },
-        { id: "energy", name: "Energy", kind: "number", min: 0, max: 9999, game: [0, 100], at: { script: "energy" } },
-        { id: "nourishment", name: "Nourishment", kind: "number", min: 0, max: 9999, game: [0, 100], detail: "Above 100, Henry has overeaten", at: { script: "nourishment" } },
+        { id: "money", name: "Groschen", kind: "number", section: "Money", min: 0.1, max: 214748364.7, step: 0.1, look: "field", at: { script: "money" } },
+        { id: "health", name: "Health", kind: "number", section: "Condition", min: 0, max: 9999, game: [0, 100], at: { script: "health" } },
+        { id: "energy", name: "Energy", kind: "number", section: "Condition", min: 0, max: 9999, game: [0, 100], at: { script: "energy" } },
+        { id: "nourishment", name: "Nourishment", kind: "number", section: "Condition", min: 0, max: 9999, game: [0, 100], detail: "Above 100, Henry has overeaten", at: { script: "nourishment" } },
+        { id: "main-points", name: "Free Main Level Perk Points", kind: "number", section: "Main Level", min: 0, max: 65535, game: [0, 17], help: "The main level itself is not stored. The game works it out from the attributes and skills.", at: { script: "main-points" } },
         {
-          id: "attributes", name: "Attributes", kind: "table", detail: "The game adds 10 to every level during the prologue", rows: { script: "attributes" },
+          id: "attributes", name: "Attributes", kind: "table", detail: "Changing a level also changes its perk points", help: "The game gives a perk point at every even level, and so does the editor. During the prologue, the game adds 10 to every level. These are the levels without it.", rows: { script: "attributes" },
           columns: [
             { id: "name", name: "Attribute", kind: "info", at: { script: "skill-name" } },
-            { id: "level", name: "Level", kind: "number", min: 5, max: 30, at: { script: "skill-level" } },
+            { id: "level", name: "Level", kind: "number", min: 5, max: 30, game: [5, 30], all: true, at: { script: "skill-level" } },
             { id: "points", name: "Free Perk Points", kind: "number", min: 0, max: 65535, game: [0, 13], at: { script: "skill-points" } },
           ],
         },
         {
-          id: "skills", name: "Skills", kind: "table", detail: "Changing a level also gives or takes the perk points it earns", rows: { script: "skills" },
+          id: "skills", name: "Skills", kind: "table", detail: "Changing a level also changes its perk points", help: "The game gives a perk point at every even level, and so does the editor. During the prologue, the game adds 10 to every level. These are the levels without it.", rows: { script: "skills" },
           columns: [
             { id: "name", name: "Skill", kind: "info", at: { script: "skill-name" } },
-            { id: "level", name: "Level", kind: "number", min: 5, max: 30, at: { script: "skill-level" } },
+            { id: "level", name: "Level", kind: "number", min: 5, max: 30, game: [5, 30], all: true, at: { script: "skill-level" } },
             { id: "points", name: "Free Perk Points", kind: "number", min: 0, max: 65535, game: [0, 13], at: { script: "skill-points" } },
           ],
         },
-        { id: "main-points", name: "Free Main Level Perk Points", kind: "number", min: 0, max: 65535, game: [0, 17], at: { script: "main-points" } },
       ],
     },
     {
-      name: "Lasting Buffs",
-      detail: "Effects from the game's own files that stay until they are turned off here",
+      name: "Lasting Buffs", area: "Henry", icon: "magic",
+      help: "These effects are in the game's own files, and some of them were made for tests. They stay in the save until they are turned off here. The game does not show them in its list of buffs.",
+      detail: "Stay until they are turned off here",
       controls: [
         { id: "buffs", name: "Lasting Buffs", kind: "flags", list: "buffs", all: false, at: { script: "buffs" } },
       ],
     },
     {
-      name: "Items",
+      name: "Items", area: "Henry", icon: "bag",
+      help: "The game works out the condition and quality of gear from a hidden number in each piece. The editor only knows some of these numbers, so other pieces show Not known. After Repair or Upgrade All Gear, both are known. If two qualities are possible, Repair takes the higher one.",
       controls: [
         {
           id: "items", name: "Carried", kind: "table", detail: "Everything Henry carries and does not wear", rows: { script: "items" }, add: true, delete: true,
           columns: [
             { id: "item", name: "Item", kind: "choice", list: "items", at: { script: "item" } },
-            { id: "amount", name: "Amount", kind: "number", limits: "script", detail: "Gear has to be clean and in full condition for this", at: { script: "item-amount" } },
+            { id: "amount", name: "Amount", kind: "number", limits: "script", detail: "For gear only in full condition", help: "Copies of gear are made clean, without poison and in full condition. The piece itself has to be like that first. Repair and Clean Everything do it.", at: { script: "item-amount" } },
             { id: "quality", name: "Quality", kind: "choice", options: "script", at: { script: "item-quality" } },
             { id: "condition", name: "Condition", kind: "info", at: { script: "item-condition" } },
             { id: "dirt", name: "Dirt", kind: "info", at: { script: "item-dirt" } },
@@ -158,7 +163,7 @@ export const editor = {
           ],
         },
         {
-          id: "worn", name: "Worn", kind: "table", detail: "Take a piece off in the game to change its amount or delete it", rows: { script: "worn" },
+          id: "worn", name: "Worn", kind: "table", detail: "What Henry wears and holds", help: "Take a piece off in the game to change its amount or to delete it.", rows: { script: "worn" },
           columns: [
             { id: "item", name: "Item", kind: "info", at: { script: "item-name" } },
             { id: "quality", name: "Quality", kind: "choice", options: "script", at: { script: "item-quality" } },
@@ -172,21 +177,21 @@ export const editor = {
       ],
     },
     {
-      name: "Perks",
+      name: "Perks", area: "Henry", icon: "star",
       controls: [
-        { id: "perks", name: "Perks", kind: "flags", list: "perks", all: false, detail: "Perks added here don't cost perk points", at: { script: "perk" } },
+        { id: "perks", name: "Perks", kind: "flags", list: "perks", all: false, detail: "Perks added here don't cost perk points", help: "The level is what the game asks for before it offers a perk. Here, a perk can be turned on without it. Hidden Perks are in the game, but it does not show them.", at: { script: "perk" } },
         { id: "hardcore", name: "Hardcore Perks", kind: "flags", list: "hardcore", detail: "The drawbacks a new Hardcore game offers", at: { script: "perk" } },
       ],
     },
     {
-      name: "Recipes",
+      name: "Recipes", area: "Henry", icon: "flask",
       controls: [
         { id: "alchemy", name: "Alchemy Recipes", kind: "flags", list: "alchemy", at: { script: "perk" } },
         { id: "smithing", name: "Smithing Sketches", kind: "flags", list: "smithing", at: { script: "perk" } },
       ],
     },
     {
-      name: "Horse", when: { script: "has-horse" },
+      name: "Horse", area: "Companions", icon: "horse", when: { script: "has-horse" },
       controls: [
         { id: "horse-name", name: "Name", kind: "info", at: { script: "horse-name" } },
         { id: "horse-health", name: "Health", kind: "number", min: 0, max: 9999, game: [0, 100], at: { script: "horse-health" } },
@@ -194,20 +199,24 @@ export const editor = {
       ],
     },
     {
-      name: "Mutt", when: { script: "has-mutt" },
+      name: "Mutt", area: "Companions", icon: "paw", when: { script: "has-mutt" },
       controls: [
-        { id: "mutt-obedient", name: "Always Obedient", kind: "switch", detail: "Mutt's obedience stays at its highest", at: { script: "mutt-obedient" } },
+        { id: "mutt-obedient", name: "Always Obedient", kind: "switch", detail: "Mutt's obedience stays at its highest", help: "The save keeps his obedience as morale. With the highest morale, he should obey every command and not run away.", at: { script: "mutt-obedient" } },
       ],
     },
     {
-      name: "Map",
+      name: "Map", area: "World", icon: "map",
+      sections: {
+        "Smaller Places": { help: "Laundries, drying racks, hunting spots, camps and so on. The save does not say which is which, so they can only be changed together. Beds are left out, because the game makes a new, undiscovered set of them every time it loads." },
+      },
       controls: [
-        { id: "discover-small", name: "Discover Smaller Places", kind: "action", detail: "All laundries, camps, hunting spots and such that show as undiscovered", do: [{ run: "discover-small" }] },
-        { id: "add-places", name: "Add Missing Places", kind: "action", detail: "Up to 91 places in the Trosky region that the Explorer perk leaves out", do: [{ run: "add-places" }] },
-        { id: "discover-named", name: "Discover Towns and Landmarks", kind: "action", detail: "All that show as undiscovered", do: [{ run: "discover-named" }] },
-        { id: "places-count", name: "Smaller Places Discovered", kind: "info", at: { script: "places-count" } },
+        { id: "places-count", name: "Discovered", kind: "info", section: "Smaller Places", at: { script: "places-count" } },
+        { id: "discover-small", name: "Discover Smaller Places", kind: "action", section: "Smaller Places", detail: "All that show as undiscovered", help: "Afterwards, the map can't show which ones Henry really visited. A few side encounters and camp tips also check whether he has found a place.", do: [{ run: "discover-small" }] },
+        { id: "add-places", name: "Add Missing Places", kind: "action", section: "Smaller Places", detail: "Up to 91 that the Explorer perk leaves out", help: "For the Trosky region. The game only puts a place into the save when it shows it on the map, and the perk leaves some out. These are the ones that were found in other saves.", do: [{ run: "add-places" }] },
+        { id: "discover-named", name: "Discover Towns and Landmarks", kind: "action", section: "Towns and Landmarks", detail: "All that show as undiscovered", do: [{ run: "discover-named" }] },
         {
-          id: "places", name: "Towns and Landmarks", kind: "table", detail: "Hidden ones can give away places from later in the story", rows: { script: "places" },
+          id: "places", name: "All Towns and Landmarks", kind: "table", section: "Towns and Landmarks", detail: "Hidden ones can give away the story",
+          help: "Hidden places are not on the map yet, and some only appear later in the story. They are listed when Show Hidden Places is on.", rows: { script: "places" },
           columns: [
             { id: "name", name: "Place", kind: "info", at: { script: "place-name" } },
             { id: "state", name: "On the Map", kind: "choice", options: [{ value: 0, name: "Hidden" }, { value: 1, name: "Undiscovered" }, { value: 2, name: "Discovered" }], at: { script: "place-state" } },
@@ -217,7 +226,8 @@ export const editor = {
       ],
     },
     {
-      name: "Reputation",
+      name: "Reputation", area: "World", icon: "people",
+      help: "The game shows 0 to 100. In the save, the value can go down to -100, and the game shows 0 for everything below 0. Groups and people have values of their own. Only those that already have a value in this save are listed.",
       controls: [
         {
           id: "reputation-trosky", name: "Trosky Region", kind: "table", rows: { script: "reputation-trosky" },
@@ -226,7 +236,7 @@ export const editor = {
             { id: "name", name: "Group", kind: "info", at: { script: "group-name" } },
             { id: "score", name: "Reputation", kind: "number", min: -100, max: 100, detail: "The game shows 0 for everything below 0", at: { script: "group-score" } },
             { id: "inside", name: "Belongs To", kind: "info", at: { script: "group-inside" } },
-            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group" },
+            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group", detail: "Up to the value of this group", help: "Groups and people inside who are lower get the same value. Nobody is lowered, and those who are at 0 stay there." },
           ],
         },
         {
@@ -236,7 +246,7 @@ export const editor = {
             { id: "name", name: "Group", kind: "info", at: { script: "group-name" } },
             { id: "score", name: "Reputation", kind: "number", min: -100, max: 100, detail: "The game shows 0 for everything below 0", at: { script: "group-score" } },
             { id: "inside", name: "Belongs To", kind: "info", at: { script: "group-inside" } },
-            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group" },
+            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group", detail: "Up to the value of this group", help: "Groups and people inside who are lower get the same value. Nobody is lowered, and those who are at 0 stay there." },
           ],
         },
         {
@@ -246,7 +256,7 @@ export const editor = {
             { id: "name", name: "Group", kind: "info", at: { script: "group-name" } },
             { id: "score", name: "Reputation", kind: "number", min: -100, max: 100, detail: "The game shows 0 for everything below 0", at: { script: "group-score" } },
             { id: "inside", name: "Belongs To", kind: "info", at: { script: "group-inside" } },
-            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group" },
+            { id: "raise", name: "Raise Everyone Inside", kind: "action", run: "raise-group", detail: "Up to the value of this group", help: "Groups and people inside who are lower get the same value. Nobody is lowered, and those who are at 0 stay there." },
           ],
         },
         {
@@ -260,8 +270,10 @@ export const editor = {
       ],
     },
     {
-      name: "Quests",
-      detail: "What the save keeps about each quest. The names of the steps are the developers', partly in Czech",
+      name: "Quests", area: "World", icon: "flag",
+      help: "Changing a step does not change the journal, the people or the things that belong to the quest. Numbers and timers can only be looked at. Steps that only matter to the game itself are behind Show Technical Steps.",
+      note: { text: "Can stop a quest, and nothing here was tried in the game yet", tone: "danger" },
+      detail: "The names of the steps are the developers', partly in Czech",
       controls: [
         {
           id: "quests", name: "Quests", kind: "table", status: "beta", rows: { script: "quests" },
@@ -291,7 +303,8 @@ export const editor = {
       ],
     },
     {
-      name: "Statistics",
+      name: "Statistics", area: "Records", icon: "chart",
+      note: { text: "The effect on trophies is not known", tone: "warning" },
       controls: [
         {
           id: "statistics", name: "Statistics", kind: "table", rows: { script: "statistics" },
@@ -303,23 +316,23 @@ export const editor = {
       ],
     },
     {
-      name: "Codex",
+      name: "Codex", area: "Records", icon: "book",
       controls: [
         { id: "codex", name: "Codex Entries", kind: "flags", list: "codex", at: { script: "perk" } },
       ],
     },
     {
-      name: "This Save",
+      name: "This Save", area: "Records", icon: "save",
       controls: [
-        { id: "save-number", name: "Save Number", kind: "number", min: 1, max: 999999999, look: "field", detail: "The game gives the next save the next number", at: { script: "save-number" } },
+        { id: "save-number", name: "Save Number", kind: "number", section: "Settings", min: 1, max: 999999999, look: "field", detail: "The game gives the next save the next number", at: { script: "save-number" } },
         {
-          id: "game-mode", name: "Game Mode", kind: "choice", options: [{ value: "normal", name: "Normal" }, { value: "hardcore", name: "Hardcore" }],
+          id: "game-mode", name: "Game Mode", kind: "choice", section: "Settings", note: { text: "The game only sets this for a new game", tone: "warning" }, options: [{ value: "normal", name: "Normal" }, { value: "hardcore", name: "Hardcore" }],
           warning: "The game sets this when a new game starts, and Hardcore trophies may not count for a changed save.", at: { script: "game-mode" },
         },
-        { id: "quest", name: "Current Quest", kind: "info", at: { script: "quest" } },
-        { id: "region", name: "Region", kind: "info", at: { script: "region" } },
-        { id: "played", name: "Play Time", kind: "info", at: { script: "played" } },
-        { id: "version", name: "Game Version", kind: "info", at: { script: "version" } },
+        { id: "quest", name: "Current Quest", kind: "info", section: "About This Save", at: { script: "quest" } },
+        { id: "region", name: "Region", kind: "info", section: "About This Save", at: { script: "region" } },
+        { id: "played", name: "Play Time", kind: "info", section: "About This Save", at: { script: "played" } },
+        { id: "version", name: "Game Version", kind: "info", section: "About This Save", at: { script: "version" } },
       ],
     },
   ],
