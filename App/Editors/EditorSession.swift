@@ -185,7 +185,9 @@ struct EditorRow: Decodable, Identifiable {
 
     // MARK: Changing
 
-    private struct Changed: Decodable { let said: String?; let error: String?; let changes: Int }
+    private struct Changed: Decodable { let said: String?; let error: String?; let row: EditorValue?; let changes: Int }
+    /// The row that was added last.
+    private(set) var added: EditorValue?
     /// One step. The engine refuses what does not fit in the save.
     @discardableResult func change(_ what: String, _ path: [String], row: EditorValue? = nil, value: EditorValue? = nil, on: Bool? = nil, values: [EditorValue]? = nil, outer: EditorValue? = nil) async -> Bool {
         // One step after the other, however fast somebody taps.
@@ -202,6 +204,7 @@ struct EditorRow: Decodable, Identifiable {
         do {
             let answer: Changed = try await engine.ask("change", step)
             guard mine == turn else { return false }
+            added = answer.row
             if let error = answer.error { notice = error } else { said = answer.said.flatMap { $0.isEmpty ? nil : [place(path, row): $0] } ?? [:] }
             try await look(mine)
             return answer.error == nil

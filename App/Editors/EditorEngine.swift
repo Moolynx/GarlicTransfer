@@ -110,6 +110,8 @@ struct EditorTrouble: LocalizedError {
     private var waiting: CheckedContinuation<Void, Error>?
     private var count = 0
     private(set) var running = false
+    /// Goes up with every start. A new engine has not read any editor yet.
+    private(set) var life = 0
 
     private func start() async throws {
         guard web == nil else { return }
@@ -125,6 +127,7 @@ struct EditorTrouble: LocalizedError {
         (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow?.insertSubview(web, at: 0)
         self.web = web
         self.server = server
+        life += 1
         guard let page = URL(string: EditorFileServer.address("index.html")) else { return }
         try await withCheckedThrowingContinuation { (next: CheckedContinuation<Void, Error>) in
             waiting = next
@@ -151,17 +154,16 @@ struct EditorTrouble: LocalizedError {
         decisionHandler(action.request.url?.scheme == EditorFileServer.scheme ? .allow : .cancel)
     }
 
-    /// The address of a file for the next calls.
-    func offer(_ url: URL, _ kind: String = "") async throws -> String {
-        try await start()
+    /// The address of a file for the next calls. Only an editor starts the engine, because nothing works without one.
+    func offer(_ url: URL, editor: Bool = false) async throws -> String {
+        if editor { try await start() }
         count += 1
         guard let server else { throw EditorTrouble(words: "The editor stopped.") }
-        return server.offer(url, as: "\(count)" + kind)
+        return server.offer(url, as: "\(count)" + (editor ? ".js" : ""))
     }
     /// Calls one of the functions in EditorRuntime.js. All of them answer with JSON.
     func call(_ function: String, _ values: [Any]) async throws -> Data {
-        try await start()
-        guard let web else { throw EditorTrouble(words: "The editor stopped.") }
+        guard let web, running else { throw EditorTrouble(words: "The editor stopped.") }
         final class Once { var done = false }
         let once = Once()
         return try await withCheckedThrowingContinuation { (next: CheckedContinuation<Data, Error>) in

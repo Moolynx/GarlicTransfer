@@ -40,7 +40,15 @@ public struct EditorFile: Codable, Equatable, Hashable, Sendable {
     }
     /// Whether the name of a file fits "slot*.sav". A star stands for any characters, a question mark for one.
     public static func fits(_ name: String, _ pattern: String) -> Bool {
-        let words = NSRegularExpression.escapedPattern(for: pattern).replacingOccurrences(of: "\\*", with: ".*").replacingOccurrences(of: "\\?", with: ".")
-        return name.range(of: "^(?:" + words + ")$", options: [.regularExpression, .caseInsensitive]) != nil
+        // Asked for hundreds of files at once, so without a regular expression.
+        let name = Array(name.lowercased().unicodeScalars), pattern = Array(pattern.lowercased().unicodeScalars)
+        var at = 0, wanted = 0, star: Int?, back = 0
+        while at < name.count {
+            if wanted < pattern.count, pattern[wanted] == "*" { star = wanted; back = at; wanted += 1 }
+            else if wanted < pattern.count, pattern[wanted] == "?" || pattern[wanted] == name[at] { at += 1; wanted += 1 }
+            else if let star { back += 1; at = back; wanted = star + 1 }
+            else { return false }
+        }
+        return pattern[wanted...].allSatisfy { $0 == "*" }
     }
 }

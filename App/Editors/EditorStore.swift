@@ -42,7 +42,7 @@ struct FileSummary: Codable, Equatable {
     @Published private var summaries: [String: FileSummary] = [:]
     let engine = EditorEngine()
     /// The editor the engine has read.
-    private var loaded = ""
+    private var loaded = "", life = 0
     /// The last one it was given, also when it had to start again.
     private var used = ""
     /// A save is open. Its editor never changes until it is closed.
@@ -164,12 +164,13 @@ struct FileSummary: Codable, Equatable {
         return info
     }
     private func load(_ file: EditorFile) async -> EditorInfo? {
-        if loaded == file.sha, engine.running, let known = kept.infos[file.sha] { return known }
+        if loaded == file.sha, engine.running, engine.life == life, let known = kept.infos[file.sha] { return known }
         loaded = ""
         used = file.sha
         do {
-            let info: EditorInfo = try await engine.ask("load", try await engine.offer(place(file), ".js"))
+            let info: EditorInfo = try await engine.ask("load", try await engine.offer(place(file), editor: true))
             loaded = file.sha
+            life = engine.life
             if kept.infos[file.sha] != info { kept.infos[file.sha] = info; write() }
             return info
         } catch {
@@ -188,8 +189,18 @@ struct FileSummary: Codable, Equatable {
     }
     func summary(_ file: SaveFile, of entry: SaveEntry) -> FileSummary? { summaries[key(file, entry)].flatMap { $0.name.isEmpty ? nil : $0 } }
 
-    /// The newest file of a save: the one the game saved last, among those the editor knows.
+    private struct Newest { let files: [SaveFile]; let editor: String; let known: Int; let file: SaveFile? }
+    private var newest: [UUID: Newest] = [:]
+    /// The newest file of a save: the one the game saved last, among those the editor knows. The page asks
+    /// again whenever something on it changes, so the answer is kept.
     func newest(_ files: [SaveFile], of entry: SaveEntry) -> SaveFile? {
+        let editor = file(for: entry.gameID)?.sha ?? ""
+        if let last = newest[entry.id], last.known == summaries.count, last.editor == editor, last.files == files { return last.file }
+        let file = findNewest(files, of: entry)
+        newest[entry.id] = Newest(files: files, editor: editor, known: summaries.count, file: file)
+        return file
+    }
+    private func findNewest(_ files: [SaveFile], of entry: SaveEntry) -> SaveFile? {
         let info = info(for: entry.gameID), fitting = files.filter { info?.fits($0.name) == true }
         guard fitting.isEmpty else { return ordered(fitting, of: entry).first }
         // Without an editor, the largest of the newest files is most likely the save itself.

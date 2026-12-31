@@ -111,7 +111,16 @@ struct EditorTableRows: View {
 
     // MARK: Adding and deleting
 
-    private func add(_ value: EditorValue?) { kit.careful(control.warning, key, control.name) { Task { await session.change("add", table.path, value: value, outer: table.outer) } } }
+    /// The new row stands at the end, so it opens to be filled in.
+    private func add(_ value: EditorValue?) {
+        kit.careful(control.warning, key, control.name) {
+            Task {
+                guard await session.change("add", table.path, value: value, outer: table.outer) else { return }
+                place.search[key] = nil
+                if let id = session.added, let row = session.rows[table]?.first(where: { $0.id == id }), opens(row) { place.path.append(.row(table, id, name(row))) }
+            }
+        }
+    }
     private func remove(_ row: EditorRow) {
         let go: @MainActor () -> Void = { Task { await session.change("remove", table.path, row: row.id, outer: table.outer) } }
         if let warning = row.ask { kit.ask(AppQuestion(title: "Delete \(name(row))?", message: warning, answers: [.init(title: "Delete", final: true) { go() }])) } else { go() }
@@ -146,7 +155,7 @@ struct EditorTableRows: View {
                 EditorFilterMenu(filters: filters, info: session.info, place: place, look: look)
                 if control.add == true { PillButton(title: "Add", look: look, height: ButtonHeight.row) { if first?.kind == "choice", first?.list != nil { adding = true } else { add(nil) } }
                     .popover(isPresented: $adding) {
-                        EditorPicker(kit: kit, title: control.name, list: first?.list, options: nil, now: nil) { entry in added = entry; adding = false }
+                        EditorPicker(kit: kit, title: "Add " + (first?.name ?? control.name), list: first?.list, options: nil, now: nil) { entry in added = entry; adding = false }
                             .onDisappear {
                                 guard let entry = added else { return }
                                 added = nil

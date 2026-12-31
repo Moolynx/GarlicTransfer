@@ -222,7 +222,7 @@ struct GamePage:View {
                     Group {
                         if let work {EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work)} else {about(entry,work)}
                     }.font(.subheadline).foregroundStyle(.secondary)
-                }.lineLimit(narrow ? 2 : 1).padding(.vertical,narrow ? 8 : 0)
+                }.lineLimit(narrow ? 3 : 1).padding(.vertical,narrow ? 8 : 0)
                 Spacer(minLength:0)
                 if !picking,entry.editable != nil {Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)}
             }.frame(minHeight:66).contentShape(Rectangle())
@@ -359,6 +359,8 @@ struct GamePage:View {
         .background {Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true).allowsHitTesting(false)}
         .onChange(of:model.busy) {_,busy in if busy {picks=GamePicks()}}
         .onChange(of:searching || looking) {_,_ in read()}
+        // The editor can come later, such as after a time without internet.
+        .onChange(of:editors.info(for:gameID)) {_,_ in read()}
         .onReceive(library.$files.debounce(for:.milliseconds(250),scheduler:RunLoop.main)) {_ in read()}
         .onChange(of:model.finishedWork) {_,_ in read()}
     }

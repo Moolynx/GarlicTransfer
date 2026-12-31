@@ -70,7 +70,7 @@ struct EditorPage: View {
     private func start() async {
         info = await store.prepare(request.game)
         await go(request.copy, request.path, tab: nil)
-        store.held = true
+        if !Task.isCancelled { store.held = true }
     }
     /// Opens another file. Without a path it is the newest one of the save.
     private func go(_ copy: UUID, _ path: String?, tab wanted: Tab?) async {
@@ -96,7 +96,7 @@ struct EditorPage: View {
             refused = info == nil || info?.fits(name) == true ? nil : "The editor of this game is not made for this file."
             if next == .editor, let info {
                 // It had to stop, or another game was open before.
-                if !store.engine.running { _ = await store.prepare(request.game) }
+                _ = await store.prepare(request.game)
                 await session.open(url, info: info, engine: store.engine)
                 if case .closed(let words) = session.state { refused = words } else { tab = .editor; return }
             }
@@ -134,8 +134,9 @@ struct EditorPage: View {
         Button { leave(close) } label: {
             HStack(spacing: 7) {
                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .medium))
-                Text(verbatim: entry(copy)?.title ?? "Saves").font(.callout).lineLimit(1).truncationMode(.middle)
-            }.foregroundStyle(.secondary).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
+                // The hex editor has more buttons.
+                if width >= 500 || tab == .editor { Text(verbatim: entry(copy)?.title ?? "Saves").font(.callout).lineLimit(1).truncationMode(.middle) }
+            }.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: entry(copy)?.title ?? "Saves")).foregroundStyle(.secondary).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).hoverEffect(.highlight).keyboardShortcut("[", modifiers: .command)
     }
     private func half(_ title: LocalizedStringKey, _ value: Tab) -> some View {

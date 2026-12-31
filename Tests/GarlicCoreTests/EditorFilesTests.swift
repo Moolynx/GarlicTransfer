@@ -22,5 +22,9 @@ final class EditorFilesTests: XCTestCase {
         XCTAssertFalse(EditorFile.fits("slot10.sav", "slot?.sav"))
         XCTAssertFalse(EditorFile.fits("slot1xsav", "slot?.sav"))
         XCTAssertTrue(EditorFile.fits("a+b(1).dat", "a+b(*).dat"))
+        XCTAssertTrue(EditorFile.fits("save1.dat.dat", "*1*.dat"))
+        XCTAssertTrue(EditorFile.fits("slot", "slot*"))
+        XCTAssertFalse(EditorFile.fits("slot", "slot?"))
+        XCTAssertFalse(EditorFile.fits("slot.sav.bak", "slot*.sav"))
     }
 }
