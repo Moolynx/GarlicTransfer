@@ -166,7 +166,6 @@ struct BottomBar: View {
             cloudRow(job)
         } else if let display = work.display {
             row(share: display.current ?? display.overall, display.short, display.brief, tap: showWork) {
-                button("Pause") { model.pause() }
                 show(showWork)
                 stopWork
             }
@@ -174,9 +173,9 @@ struct BottomBar: View {
             cloudRow(job)
         } else if let rest = model.restingWork {
             let waits = model.waitingForPS5.contains(rest.operation)
-            row(share: 0, rest.paused ? "Paused" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), tap: showWork) {
+            row(share: 0, rest.interrupted ? "Interrupted" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), tap: showWork) {
                 button("Cancel") { model.stop(rest.operation) }
-                if !waits { button(rest.paused ? "Resume" : "Start") { model.start(rest.operation) }.disabled(!model.signedIn) }
+                if !waits { button(rest.interrupted ? "Resume" : "Start") { model.start(rest.operation) }.disabled(!model.signedIn) }
             }
         }
     }

@@ -34,7 +34,11 @@ Game covers come from the PlayStation Store. The app asks for them with the numb
 
 ## GitHub
 
-When you open Change Region, the app asks GitHub for the newest list of game versions. GitHub sees your IP address, and nothing about you or your games.
+When you open Change Region, the app asks GitHub for the newest list of game versions.
+
+When you open a game or a save, the app asks the [project on GitHub](https://github.com/Moolynx/GarlicTransfer/tree/main/Editors) which editors there are, and downloads the one for your game when it is new or has changed. An editor runs inside the app without access to the internet, and your saves stay on the iPad.
+
+GitHub sees your IP address and which editor is downloaded. It sees nothing about you or your saves.
 
 ## Privacy Mode
 

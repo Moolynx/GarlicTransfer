@@ -17,11 +17,11 @@ struct OpenDates {
     }
 }
 
-/// One game: its saves on the left, by the day they came here, and the files of one of them on the right.
-/// A small window shows the saves first and the files after a tap.
+/// One game: its saves by the day they came here. A tap on a save opens it, and its files have a page of their own.
 struct GamePage:View {
     @ObservedObject var model:Model
     @ObservedObject var library:SaveLibraryStore
+    @ObservedObject var editors:EditorStore
     let gameID:String
     let look:PadLook
     let style:LibraryStyle
@@ -29,86 +29,55 @@ struct GamePage:View {
     @State private var picking=false
     @State private var picks=GamePicks()
     /// The save whose files are shown.
-    @State private var chosen:UUID?
-    /// Without room for both, the files have the page for themselves.
-    @State private var atFiles=false
+    @State private var opened:UUID?
     @State private var search=""
     @FocusState private var searching:Bool
     @State private var room=CGSize(width:1000,height:700)
-    /// The save that was shown first. Its date is open, too.
-    @State private var first:UUID?
     private var padding:CGFloat {room.width<700 ? 20 : 40}
     private var narrow:Bool {room.width<560}
-    private var both:Bool {room.width>=700}
     /// The buttons of the game stand below its name.
-    private var below:Bool {room.width<760}
-    private var savesWidth:CGFloat {min(340,max(270,room.width*0.3))}
+    private var below:Bool {room.width<900}
     private var looking:Bool {!search.trimmingCharacters(in:.whitespaces).isEmpty}
 
-    // MARK: What is shown
+    // MARK: Getting ready
 
-    /// The saves of one day.
-    private struct Day:Identifiable {
-        let version:GameVersion
-        let entries:[SaveEntry]
-        var id:String {version.id}
+    private func version(of entry:SaveEntry,_ game:GameEntries)->GameVersion? {game.versions.first{$0.entries.contains{$0.id==entry.id}}}
+    private func isOpen(_ version:GameVersion,_ game:GameEntries)->Bool {
+        library.dates.isOpen(version.id,anyway:version.id==(game.current+game.earlier).first?.id || version.entries.contains{$0.id==library.chosen[gameID]})
     }
-    /// How many files of each save match the search.
-    private func matches(_ game:GameEntries)->[UUID:Int] {
-        guard looking else{return [:]}
-        var result:[UUID:Int]=[:]
-        for entry in game.entries {if let copy=entry.editable {result[entry.id]=library.found(search,in:copy.id).count}}
-        return result
-    }
-    private func days(_ game:GameEntries,_ matches:[UUID:Int])->[Day] {
-        (game.current+game.earlier).compactMap {version in
-            let entries=looking ? version.ordered.filter{matches[$0.id,default:0]>0} : version.ordered
-            return entries.isEmpty ? nil : Day(version:version,entries:entries)
+    /// Lists the files of the saves that can be seen, and finds out what the newest ones are about.
+    private func read() {
+        guard let game=model.gameEntries().first(where:{$0.id==gameID}) else{return}
+        let all=(game.current+game.earlier).filter{searching || looking || isOpen($0,game)}.flatMap(\.entries).filter{$0.editable != nil}
+        var wanted:[(file:SaveFile,entry:SaveEntry)]=[]
+        for entry in all {
+            guard let copy=entry.editable?.id else{continue}
+            if library.files[copy]==nil {model.listFiles(copy);continue}
+            let files=library.present(copy)
+            if searching || looking {wanted+=files.map{($0,entry)}} else if let file=editors.newest(files,of:entry) {wanted.append((file,entry))}
         }
-    }
-    private func choose(_ entry:SaveEntry) {
-        chosen=entry.id;library.chosen[gameID]=entry.id
-        if !both {atFiles=true;searching=false}
-    }
-    private func start(_ game:GameEntries?) {
-        guard chosen==nil,let game else{return}
-        let last=library.chosen[gameID].flatMap{id in game.entries.first{$0.id==id}}
-        // An earlier copy only opens when somebody picks it.
-        chosen=(last ?? unfinishedEntry(game.tops) ?? game.current.first?.ordered.first ?? game.entries.first)?.id
-        first=chosen
-    }
-    /// What has just been decrypted is shown, unless somebody looks at the files of another save.
-    private func finished(_ work:FinishedWork?,_ game:GameEntries?) {
-        guard let work,work.operation == .decrypt,let game else{return}
-        let ready=game.entries.filter{entry in entry.copies.contains{work.saves.contains($0.id)}}
-        guard let first=ready.first,!ready.contains(where:{$0.id==chosen}) else{return}
-        if game.entries.first(where:{$0.id==chosen})?.editable==nil {
-            chosen=first.id
-            if let day=game.versions.first(where:{$0.entries.contains{$0.id==first.id}}) {library.dates.turn(day.id,open:true)}
-        }
+        if !wanted.isEmpty {editors.look(wanted,model:model)}
     }
 
     // MARK: Top
 
     private var back:some View {
-        Button {if !both,atFiles {atFiles=false} else {actions.go(.games)}} label:{
+        Button {actions.go(.games)} label:{
             HStack(spacing:7) {
                 Image(systemName:"chevron.left").font(.system(size:15,weight:.medium))
-                Text(!both && atFiles ? "Saves" : "Games").font(.callout).lineLimit(1)
+                Text("Games").font(.callout).lineLimit(1)
             }.foregroundStyle(.secondary).padding(.trailing,12).frame(minHeight:44).contentShape(Rectangle())
         }.buttonStyle(.plain).hoverEffect(.highlight).keyboardShortcut("[",modifiers:.command).fixedSize()
     }
-    /// What the page with all games has at its top, so nobody has to go back for it.
+    /// The PS5, the activity and the settings, as on every page. The rest is about this game.
     private var top:some View {
         HStack(spacing:6) {
             back
             Spacer(minLength:0)
             ViewThatFits(in:.horizontal) {
-                TopButtons(model:model,look:look,actions:actions)
-                TopButtons(model:model,look:look,actions:actions,console:.icon)
-                TopButtons(model:model,look:look,actions:actions,console:.icon,short:true)
-                TopButtons(model:model,look:look,actions:actions,console:.icon,short:true,packed:true)
-                TopButtons(model:model,look:look,actions:actions,console:.none,short:true,packed:true)
+                TopButtons(model:model,look:look,actions:actions,own:true)
+                TopButtons(model:model,look:look,actions:actions,console:.icon,own:true)
+                TopButtons(model:model,look:look,actions:actions,console:.none,packed:true,own:true)
             }
         }
     }
@@ -121,11 +90,19 @@ struct GamePage:View {
         if !narrow && !saved.isEmpty {text+=", last saved "+saved}
         return Text(verbatim:text)
     }
+    /// What is not on the PS5 yet. Nil when nothing is left to do.
+    private func missing(_ game:GameEntries)->String? {
+        let waiting=game.waiting,files=waiting.filter{$0.step == .encrypt && !$0.new}.reduce(0){$0+max(1,$1.changes)}
+        guard !waiting.isEmpty else{return nil}
+        if files>0 {return files==1 ? "1 file changed, not on your PS5 yet" : "\(files) files changed, not on your PS5 yet"}
+        return waiting.count==1 ? "1 save is not on your PS5 yet" : "\(waiting.count) saves are not on your PS5 yet"
+    }
     private func names(_ game:GameEntries)->some View {
         VStack(alignment:.leading,spacing:5) {
             Text(verbatim:game.name).font(.system(narrow ? .title3 : .title2,weight:.semibold)).lineLimit(2).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
             Group {
-                if GameBadge.shows(game.id) {
+                if let missing=missing(game) {Text(verbatim:missing).foregroundStyle(look.accent)}
+                else if GameBadge.shows(game.id) {
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:0) {GameBadge(id:game.id);Text(verbatim:", ");facts(game)}
                         VStack(alignment:.leading,spacing:4) {GameBadge(id:game.id);facts(game)}
@@ -134,29 +111,27 @@ struct GamePage:View {
             }.font(.subheadline).foregroundStyle(.secondary)
         }
     }
-    /// Everything for the whole game, behind a word instead of dots.
-    private func manage(_ game:GameEntries,upload:Bool)->some View {
-        Menu {GameMenu(model:model,game:game,actions:actions,upload:upload)} label:{
-            HStack(spacing:8) {
-                Text("Manage").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
-                Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundStyle(Color.secondary)
-            }.padding(.horizontal,18).frame(minHeight:46).background(Capsule().fill(look.soft)).contentShape(Capsule())
-                .accessibilityElement(children:.ignore).accessibilityLabel(Text("Manage"))
-        }.hoverEffect(.highlight).fixedSize()
+    private func pill(_ title:LocalizedStringKey,_ open:Bool)->some View {
+        HStack(spacing:8) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+            Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundStyle(Color.secondary)
+        }.padding(.horizontal,18).frame(minHeight:ButtonHeight.normal).background(Capsule().fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Capsule())
+            .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
     }
     @ViewBuilder private func buttons(_ game:GameEntries)->some View {
-        let step = !game.waiting.isEmpty
         if picking {
             let all=Set(game.entries.map(\.id)),full=picks.saves.isSuperset(of:all)
             HStack(spacing:10) {
-                PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain,height:ButtonHeight.normal) {picks=GamePicks();if !full {picks.turn(all)}}.padding(.horizontal,6)
-                PillButton(title:"Done",look:look,height:ButtonHeight.normal) {picking=false;picks=GamePicks()}
+                if opened==nil {PillButton(title:full ? "Select None" : "Select All",look:look,style:.plain) {picks=GamePicks();if !full {picks.turn(all)}}.padding(.horizontal,6)}
+                PillButton(title:"Done",look:look) {stopPicking()}
             }
         } else {
+            let left=missing(game) != nil
             HStack(spacing:10) {
-                PillButton(title:"Select",look:look,style:.plain,height:ButtonHeight.normal) {picking=true;picks=GamePicks()}.padding(.horizontal,6)
-                manage(game,upload:!step)
-                if step {PillButton(title:"Upload to PS5",look:look,style:.filled,height:ButtonHeight.normal,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)}
+                PanelButton(look:look,lines:{getLines(model,actions)}) {pill("Get Saves",$0)}.fixedSize()
+                PanelButton(look:look,lines:{gameLines(model,game,actions,page:true) {opened=nil;picking=true;picks=GamePicks()}}) {pill("Manage",$0)}.fixedSize()
+                // Gold only when there is something the PS5 does not have.
+                PillButton(title:narrow ? "Upload" : "Upload to PS5",look:look,style:left ? .filled : .soft,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)
             }
         }
     }
@@ -172,12 +147,156 @@ struct GamePage:View {
         }
         .padding(14).padding(.trailing,narrow ? 0 : 6).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.raised))
     }
+    private func stopPicking() {picking=false;picks=GamePicks()}
 
-    // MARK: Saves
+    // MARK: The saves by date
 
     private func tick(_ ids:Set<UUID>,_ name:String,height:CGFloat=44)->some View {
         SaveTickButton(state:picks.state(ids),name:name,look:look,height:height) {picks.turn(ids)}
     }
+    private func dots(_ name:String,_ lines:@escaping ()->[PanelLine])->some View {
+        PanelButton(look:look,lines:lines) {open in
+            DotsLabel().background(Circle().fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Circle())
+        }.accessibilityLabel(Text(verbatim:"More for "+name))
+    }
+    private var line:some View {Rectangle().fill(look.line).frame(height:1)}
+    private func dayRow(_ version:GameVersion,_ game:GameEntries,open:Bool)->some View {
+        let name=model.moment(version.date),ids=Set(version.entries.map(\.id)),origin=model.origin(of:version,user:game.shared),count=version.entries.count,edited=version.edited
+        let words=[origin,count==1 ? "1 save" : "\(count) saves"].compactMap{$0}.joined(separator:", ")
+        let inside=Text(verbatim:words).foregroundStyle(.secondary)+Text(verbatim:edited>0 ? ", \(edited) edited" : "").foregroundStyle(look.accent)
+        func turn() {withAnimation(.snappy(duration:0.25)) {library.dates.turn(version.id,open:!open)};read()}
+        return HStack(spacing:14) {
+            HStack(spacing:14) {
+                Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0)).frame(width:14).accessibilityHidden(true)
+                if picking {tick(ids,name)}
+                if narrow {
+                    VStack(alignment:.leading,spacing:3) {Text(verbatim:name).font(.callout.weight(.semibold));inside.font(.footnote)}
+                } else {Text(verbatim:name).font(.callout.weight(.semibold)).layoutPriority(1);inside.font(.subheadline)}
+                Spacer(minLength:8)
+                if !narrow {Text(verbatim:model.size(version.bytes)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()}
+            }.lineLimit(1).frame(minHeight:60).contentShape(Rectangle()).onTapGesture(perform:turn)
+                .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits([.isHeader,.isButton]).accessibilityValue(Text(LocalizedStringKey(open ? "Open" : "Closed"))).accessibilityAction {turn()}
+            if !picking {dots(name) {dayLines(model,version,actions)}}
+        }.padding(.leading,22).padding(.trailing,16).overlay(alignment:.top) {line}
+    }
+    /// What the newest file is about, and what was done with the save.
+    private func about(_ entry:SaveEntry,_ work:EntryWork?)->Text {
+        guard let copy=entry.editable else{return Text(entry.step == .decrypt ? "This save is encrypted" : entry.step == .done ? "Uploaded to PS5" : "Encrypted, ready to upload")}
+        let summary=editors.newest(library.present(copy.id),of:entry).flatMap{editors.summary($0,of:entry)}
+        let words=summary.map{$0.detail.isEmpty ? $0.name : $0.name+", "+$0.detail} ?? "Decrypted, "+model.size(entry.bytes)
+        switch entry.step {
+        case .encrypt where entry.new:return Text(verbatim:words)+Text(verbatim:", not on your PS5 yet").foregroundStyle(look.accent)
+        case .encrypt:return Text(verbatim:words)+Text(verbatim:entry.changes==1 ? ", 1 file changed" : ", \(entry.changes) files changed").foregroundStyle(look.accent)
+        case .upload:return Text(verbatim:words)+Text(verbatim:", ready to upload").foregroundStyle(look.accent)
+        case .done:return Text(verbatim:words+", uploaded to PS5")
+        case .decrypt,.edit:return Text(verbatim:words)
+        }
+    }
+    /// The save has files that the editor of its game knows.
+    private func hasEditor(_ entry:SaveEntry)->Bool {
+        guard let info=editors.info(for:gameID),let copy=entry.editable?.id else{return false}
+        return library.files[copy]==nil || library.present(copy).contains{info.fits($0.name)}
+    }
+    private func showFiles(_ entry:SaveEntry) {
+        stopPicking();search="";searching=false;library.chosen[gameID]=entry.id
+        if let copy=entry.editable?.id {model.listFiles(copy)}
+        opened=entry.id
+    }
+    private func menu(_ entry:SaveEntry,_ version:GameVersion,_ work:EntryWork?,files:Bool=true)->[PanelLine] {
+        if let work {return workLines(model,entry,work,actions)}
+        return saveLines(model,entry,version,actions,editor:hasEditor(entry),files:files ? {showFiles(entry)} : nil)
+    }
+    private func saveRow(_ entry:SaveEntry,_ version:GameVersion,_ work:EntryWork?)->some View {
+        HStack(spacing:14) {
+            HStack(spacing:14) {
+                if picking {tick([entry.id],entry.title,height:66)} else {LockMark(open:entry.editable != nil)}
+                VStack(alignment:.leading,spacing:4) {
+                    HStack(spacing:10) {
+                        Text(verbatim:entry.title).font(.callout.weight(.medium)).truncationMode(.middle)
+                        if entry.isBackup {BackupTag(look:look)}
+                    }
+                    Group {
+                        if let work {EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work)} else {about(entry,work)}
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer(minLength:0)
+                if !picking,entry.editable != nil {Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)}
+            }.frame(minHeight:66).contentShape(Rectangle())
+                .onTapGesture {if picking {picks.turn([entry.id])} else {library.chosen[gameID]=entry.id;actions.open(entry,nil)}}
+                .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(.isButton)
+            if !picking {dots(entry.title) {menu(entry,version,work)}}
+        }
+        .padding(.trailing,16).overlay(alignment:.top) {line}.padding(.leading,narrow ? 30 : 50)
+        .onDrag {model.dragItem(entry.newest)}
+        .contextMenu {if !picking {PanelMenuLines(lines:menu(entry,version,work))}}
+    }
+    private func tree(_ game:GameEntries,_ work:[UUID:EntryWork])->some View {
+        List {
+            if game.versions.count>1 {
+                Text("Every time you get your saves, the app keeps the ones from before.").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal,22).frame(minHeight:54).plainRow(0)
+            }
+            ForEach(game.current+game.earlier) {version in
+                let open=isOpen(version,game)
+                dayRow(version,game,open:open).modifier(SwipedRow(swipes:picking ? nil : RowSwipes(version,model:model,actions:actions))).plainRow(0)
+                ForEach(open ? version.ordered : []) {entry in
+                    saveRow(entry,version,work[entry.id]).modifier(SwipedRow(swipes:picking || work[entry.id] != nil ? nil : RowSwipes(entry,model:model,actions:actions) {showFiles(entry)})).plainRow(0)
+                }
+            }
+        }
+        .modifier(PlainRows()).refreshable {await model.lookAgain()}
+        .modifier(PanelCard(look:look)).accessibilityElement(children:.contain).accessibilityLabel(Text("Saves by date"))
+    }
+
+    // MARK: Searching
+
+    private struct Found:Identifiable {
+        let file:SaveFile
+        let entry:SaveEntry
+        let date:Date
+        let summary:FileSummary?
+        var id:String {entry.id.uuidString+file.path}
+    }
+    /// Every file that matches, whatever date it came with. The same file in several copies of a save is there once.
+    private func found(_ game:GameEntries)->[Found] {
+        var known=Set<String>(),list:[Found]=[]
+        for version in game.current+game.earlier {
+            for entry in version.ordered {
+                guard let copy=entry.editable?.id else{continue}
+                for file in library.present(copy) {
+                    let summary=editors.summary(file,of:entry)
+                    guard WordSearch.finds(search,in:[file.name,summary?.name ?? "",summary?.detail ?? "",entry.title]) else{continue}
+                    if file.state == .same,let date=file.date,!known.insert([entry.slot,file.path,String(file.bytes),String(date.timeIntervalSince1970)].joined(separator:"|")).inserted {continue}
+                    list.append(Found(file:file,entry:entry,date:file.date ?? entry.saved,summary:summary))
+                }
+            }
+        }
+        return list.sorted{$0.date==$1.date ? $0.file.path.localizedStandardCompare($1.file.path) == .orderedDescending : $0.date>$1.date}
+    }
+    private func foundRow(_ one:Found)->some View {
+        Button {searching=false;actions.open(one.entry,one.file.path)} label:{
+            HStack(spacing:14) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(verbatim:one.summary?.name ?? one.file.name).font(.callout.weight(.medium)).foregroundStyle(Color.primary).truncationMode(.middle)
+                    Text(verbatim:([one.summary?.detail,one.entry.title,model.when(one.date)].compactMap{$0}.filter{!$0.isEmpty}).joined(separator:", ")).font(.subheadline).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer(minLength:0)
+                FileState(file:one.file,look:look).font(.subheadline.weight(.medium))
+                if !narrow,one.summary != nil {Text(verbatim:one.file.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth:160,alignment:.leading)}
+                Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            }.padding(.horizontal,22).frame(minHeight:64).contentShape(Rectangle())
+        }.buttonStyle(.plain).overlay(alignment:.top) {line}
+    }
+    private func results(_ game:GameEntries)->some View {
+        let list=found(game),waiting=game.entries.contains{$0.editable.map{library.files[$0.id]==nil && !library.missing.contains($0.id)} ?? false}
+        return List {
+            Text(verbatim:list.isEmpty ? waiting ? "Searching…" : "Nothing found" : list.count==1 ? "1 file" : "\(list.count) files").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal,22).frame(minHeight:54).plainRow(0)
+            ForEach(list.prefix(400)) {foundRow($0).plainRow(0)}
+            if game.entries.contains(where:{$0.editable==nil}) {ListHint(text:"Encrypted saves can’t be searched until you decrypt them.").plainRow(20)}
+        }.modifier(PlainRows()).scrollDismissesKeyboard(.immediately).modifier(PanelCard(look:look))
+    }
+
+    // MARK: Page
+
     /// The ticked files that are still there, by save.
     private func pickedFiles(_ game:GameEntries?)->[(entry:SaveEntry,files:[SaveFile])] {
         (game?.entries ?? []).compactMap {entry in
@@ -186,115 +305,27 @@ struct GamePage:View {
             return files.isEmpty ? nil : (entry,files)
         }
     }
-    /// What a closed date holds: "From Cloud, 3 saves, 1 edited".
-    private func inside(_ day:Day,_ origin:String?)->Text {
-        let count=day.entries.count,edited=day.version.edited
-        let words=Text(verbatim:[origin,count==1 ? "1 save" : "\(count) saves"].compactMap{$0}.joined(separator:", ")).foregroundStyle(.secondary)
-        return edited>0 ? words+Text(verbatim:", \(edited) edited").foregroundStyle(look.accent) : words
-    }
-    /// A tap opens or closes the date. With one date there is nothing to close.
-    private func dayRow(_ day:Day,_ game:GameEntries,open:Bool,alone:Bool)->some View {
-        let version=day.version,name=model.moment(version.date),ids=Set(day.entries.map(\.id)),origin=model.origin(of:version,user:game.shared),turns = !alone && !looking
-        func turn() {withAnimation(.snappy(duration:0.25)) {library.dates.turn(version.id,open:!open)}}
-        return HStack(spacing:8) {
-            if !alone {
-                Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(Color.primary.opacity(0.8)).rotationEffect(.degrees(open ? 90 : 0)).frame(width:16).accessibilityHidden(true)
-            }
-            if picking {tick(ids,name)}
-            VStack(alignment:.leading,spacing:2) {
-                Text(verbatim:name).fontWeight(.semibold).foregroundStyle(Color.primary.opacity(0.8))
-                if !open {inside(day,origin)} else if let origin {Text(verbatim:origin).foregroundStyle(.secondary)}
-            }
-            Spacer(minLength:8)
-            Text(verbatim:model.size(version.bytes)).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .font(.footnote).lineLimit(1).padding(.horizontal,12).padding(.top,6).frame(minHeight:!open ? 54 : origin==nil ? 40 : 50).contentShape(Rectangle())
-        .onTapGesture {if turns {turn()} else if picking {picks.turn(ids)}}
-        .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(turns ? [.isHeader,.isButton] : .isHeader)
-        .accessibilityValue(Text(LocalizedStringKey(alone ? "" : open ? "Open" : "Closed"))).accessibilityAction {if turns {turn()}}
-    }
-    private func saveRow(_ entry:SaveEntry,_ work:EntryWork?,on:Bool,found:Int,under:Bool)->some View {
-        let wide = !both || savesWidth>=320,part=picks.files[entry.id]?.count ?? 0
-        return HStack(spacing:11) {
-            if picking {tick([entry.id],entry.title,height:58)} else {LockMark(open:entry.editable != nil)}
-            VStack(alignment:.leading,spacing:4) {
-                Text(verbatim:entry.title).font(.subheadline.weight(.medium)).truncationMode(.middle)
-                Group {
-                    if looking {Text(verbatim:found==1 ? "1 file found" : "\(found) files found")}
-                    else if part>0,let copy=entry.editable {Text(verbatim:"\(part) of \(library.present(copy.id).count) files selected").foregroundStyle(look.accent)}
-                    else {EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work,brief:true).foregroundStyle(entry.step == .encrypt && work==nil ? look.accent : Color.secondary)}
-                }.font(.footnote).foregroundStyle(.secondary)
-                if !wide,entry.isBackup {BackupTag(look:look)}
-            }.lineLimit(1)
-            Spacer(minLength:0)
-            if wide,entry.isBackup {BackupTag(look:look)}
-            if !both {Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)}
-        }
-        // Below a date that opens and closes, the saves stand a little further in.
-        .padding(.leading,under ? 32 : 12).padding(.trailing,12).padding(.vertical,8).frame(minHeight:58)
-        .background(RoundedRectangle(cornerRadius:Corner.row).fill(on && both ? look.soft : Color.clear)).contentShape(Rectangle())
-        // While selecting, only the circle ticks it.
-        .onTapGesture {choose(entry)}
-        .onDrag {model.dragItem(entry.newest)}
-        .contextMenu {if !picking {SaveMenu(model:model,entry:entry,work:work,actions:actions)}}
-        .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(on && both ? [.isButton,.isSelected] : .isButton)
-    }
-    private func saves(_ game:GameEntries,_ days:[Day],_ shown:UUID?,_ work:[UUID:EntryWork],_ matches:[UUID:Int])->some View {
-        ScrollViewReader {scroll in List {
-            ForEach(days) {day in
-                let alone=game.versions.count==1,open=alone || looking || library.dates.isOpen(day.id,anyway:day.id==days.first?.id || day.entries.contains{$0.id==first})
-                dayRow(day,game,open:open,alone:alone).plainRow(8)
-                ForEach(open ? day.entries : []) {entry in
-                    saveRow(entry,work[entry.id],on:entry.id==shown,found:matches[entry.id,default:0],under:!alone)
-                        .modifier(SwipedRow(swipes:picking ? nil : RowSwipes(entry,model:model,actions:actions))).plainRow(8)
-                }
-            }
-            if looking,game.entries.contains(where:{$0.editable==nil}) {
-                Text("Encrypted saves can’t be searched until you decrypt them.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,14).plainRow(20)
-            }
-        }
-        .modifier(PlainRows()).contentMargins(.vertical,6,for:.scrollContent).refreshable {await model.lookAgain()}
-        // The chosen save is never outside of what can be seen.
-        .onChange(of:shown,initial:true) {_,row in if let row,both {Task {scroll.scrollTo(row)}}}}
-        .modifier(PanelCard(look:look)).accessibilityElement(children:.contain).accessibilityLabel(Text("Saves"))
-    }
-
-    // MARK: Page
-
-    @ViewBuilder private func panels(_ game:GameEntries)->some View {
-        let work=model.entryWork(),matches=matches(game),days=days(game,matches),all=days.flatMap(\.entries)
-        let entry=all.first{$0.id==chosen} ?? all.first
-        let waiting=looking && game.entries.contains{$0.editable.map{library.files[$0.id]==nil && !library.missing.contains($0.id)} ?? false}
-        // On its own page, a save keeps standing there when none of its files match.
-        let alone = !both && atFiles ? game.entries.first{$0.id==chosen} ?? entry : nil
-        Group {
-            if let alone {files(alone,work[alone.id])}
-            else if entry==nil,looking {
-                VStack(spacing:14) {
-                    if waiting {ProgressView()} else {Text("No file has that name.").foregroundStyle(.secondary)}
-                }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else {
-                HStack(spacing:12) {
-                    saves(game,days,entry?.id,work,matches).frame(width:both ? savesWidth : nil)
-                    if both,let entry {files(entry,work[entry.id])}
-                }
-            }
-        }
-        .onChange(of:entry?.editable?.id,initial:true) {_,copy in if let copy {model.listFiles(copy)}}
-        // A search looks into every decrypted save, also those that were never opened.
-        .onChange(of:searching || looking,initial:true) {_,on in if on {for entry in game.entries {if let copy=entry.editable {model.listFiles(copy.id)}}}}
-    }
-    private func files(_ entry:SaveEntry,_ work:EntryWork?)->some View {
-        FilesPanel(model:model,library:library,entry:entry,work:work,search:search,low:searching && room.height<640,look:look,actions:actions,picks:picking ? $picks : nil) {searching=false}
-    }
     private func content(_ game:GameEntries)->some View {
-        let alone = !both && atFiles
+        let entry=opened.flatMap{id in game.entries.first{$0.id==id && $0.editable != nil}},work=model.entryWork()
         return VStack(spacing:12) {
             // With the keyboard there is no room for everything.
-            if !alone,!(searching && room.height<640) {header(game)}
-            SearchField(text:$search,focus:$searching,look:look,hint:alone ? "Search the files of this save" : "Search all files of this game",height:44)
+            if !(searching && room.height<640) {header(game)}
+            HStack(spacing:12) {
+                if entry != nil {
+                    Button {opened=nil;search="";stopPicking()} label:{
+                        HStack(spacing:6) {
+                            Image(systemName:"chevron.left").font(.system(size:14,weight:.medium))
+                            Text("All Saves").font(.subheadline.weight(.medium)).lineLimit(1)
+                        }.foregroundStyle(Color.primary).padding(.leading,14).padding(.trailing,20).frame(minHeight:44).background(Capsule().fill(look.raised)).contentShape(Capsule())
+                    }.buttonStyle(.plain).hoverEffect(.highlight)
+                }
+                SearchField(text:$search,focus:$searching,look:look,hint:entry != nil ? "Search the files of this save" : "Search all saves of this game",height:44)
+            }
             if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions,here:game.id)}
-            panels(game)
+            if let entry,let version=version(of:entry,game) {
+                FilesPanel(model:model,library:library,entry:entry,date:model.moment(version.date),work:work[entry.id],search:search,look:look,actions:actions,picks:picking ? $picks : nil,
+                           menu:{menu(entry,version,work[entry.id],files:false)},select:{picking=true;picks=GamePicks()}) {searching=false}
+            } else if looking {results(game)} else {tree(game,work)}
         }.padding(.horizontal,padding).padding(.top,8).padding(.bottom,picking ? 12 : 16)
     }
     var body:some View {
@@ -309,19 +340,26 @@ struct GamePage:View {
                     }.frame(maxHeight:.infinity)
                 }
             }
-            if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picks.saves.contains($0.id)},files:pickedFiles(game),games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow) {picking=false;picks=GamePicks()}}
+            if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picks.saves.contains($0.id)},files:pickedFiles(game),games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow,done:stopPicking)}
         }
         // The size of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)
         .onGeometryChange(for:CGSize.self) {space in space.size} action:{value in room=value}
-        .onAppear {start(game);finished(model.finishedWork,game)}
-        .task {await model.forgetRemovedFolders();model.refreshLibrary()}
+        .task {
+            read()
+            await model.forgetRemovedFolders();model.refreshLibrary()
+            // Looks for an editor of this game, so the saves can say what they are about.
+            _=await editors.prepare(gameID)
+            read()
+        }
         .background {Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true).allowsHitTesting(false)}
         .onChange(of:model.busy) {_,busy in if busy {picks=GamePicks()}}
-        .onChange(of:model.finishedWork) {_,work in finished(work,model.gameEntries().first{$0.id==gameID})}
+        .onChange(of:searching || looking) {_,_ in read()}
+        .onReceive(library.$files.debounce(for:.milliseconds(250),scheduler:RunLoop.main)) {_ in read()}
+        .onChange(of:model.finishedWork) {_,_ in read()}
     }
 }
-/// Each side of the page is a card of its own.
+/// A part of a page with its own corners.
 struct PanelCard:ViewModifier {
     let look:PadLook
     func body(content:Content)->some View {
@@ -329,19 +367,21 @@ struct PanelCard:ViewModifier {
     }
 }
 
-/// One save with everything that can be done with it, and its files below.
+/// All files of one save.
 private struct FilesPanel:View {
     @ObservedObject var model:Model
     @ObservedObject var library:SaveLibraryStore
     let entry:SaveEntry
+    /// When it came here.
+    let date:String
     let work:EntryWork?
     let search:String
-    /// The keyboard leaves little room, so only the files stay.
-    let low:Bool
     let look:PadLook
     let actions:PadActions
     /// What is ticked while somebody selects.
     let picks:Binding<GamePicks>?
+    let menu:()->[PanelLine]
+    let select:()->Void
     /// Called before a file opens, so the keyboard does not come back afterwards.
     let leaving:()->Void
     @AppStorage("gamePageOrder") private var order=SaveOrder.saved
@@ -356,7 +396,7 @@ private struct FilesPanel:View {
 
     private var facts:String {
         let saved=model.when(entry.saved,inside:true),size=model.size(entry.bytes)
-        return ([saved.isEmpty ? size : "Last saved "+saved+", "+size]+[count].compactMap{$0}).joined(separator:", ")
+        return ([date,saved.isEmpty ? size : "last saved "+saved+", "+size]+[count].compactMap{$0}).joined(separator:", ")
     }
     /// How many files there are, were found or are selected. Nil while nobody can look inside.
     private var count:String? {
@@ -395,11 +435,14 @@ private struct FilesPanel:View {
                 if picks==nil,let copy=entry.editable {
                     Button {leaving();actions.newFiles(copy.id)} label:{pill("Add File")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy || model.shelving)
                 }
-                Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{pill("Export")}.hoverEffect(.highlight)
+                Button {leaving();actions.ask(model.exportQuestion(entry,actions))} label:{pill("Export")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy)
             }
-            Menu {SaveMenu(model:model,entry:entry,work:work,actions:actions,beside:true)} label:{
-                DotsLabel().background(Circle().fill(look.soft))
-            }.hoverEffect(.highlight).accessibilityLabel(Text("More"))
+            if picks==nil {
+                PanelButton(look:look,lines:{
+                    let all=menu(),end=all.lastIndex{$0.apart} ?? all.count
+                    return all[..<end]+[PanelLine("Select Files","To export or delete several","checkmark.circle") {select()}]+all[end...]
+                }) {open in DotsLabel().background(Circle().fill(open ? Color.primary.opacity(0.18) : look.soft))}.accessibilityLabel(Text("More"))
+            }
         }.fixedSize()
     }
     private var header:some View {
@@ -510,44 +553,14 @@ private struct FilesPanel:View {
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }
     }
-    /// What stands there as long as the files cannot be seen.
-    private var closed:some View {
-        VStack(spacing:12) {
-            Image(systemName:"lock").font(.system(size:38,weight:.light)).foregroundStyle(.secondary).accessibilityHidden(true)
-            if let work {
-                EntryStatus(model:model,progress:model.workProgress,entry:entry,work:work).font(.headline)
-                if work.running {EntryBar(progress:model.workProgress,job:work.job,look:look).padding(.top,4)}
-            } else {
-                let original=entry.step == .decrypt ? entry.original : nil
-                Text("This save is encrypted").font(.headline)
-                Text(original==nil ? "The app cannot read it. An upload signs it for your account if needed." : "Decrypt it to see and edit its files. The copy from your PS5 stays as it is.")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth:340)
-                if let original {
-                    PillButton(title:"Decrypt",look:look,style:.strong,height:ButtonHeight.normal) {model.decrypt([original.id])}.disabled(original.blocked != nil || !model.canDecrypt).padding(.top,8)
-                    if let blocked=original.blocked {Text(verbatim:blocked).font(.footnote).foregroundStyle(.secondary)}
-                }
-            }
-        }.padding(.horizontal,30).padding(.bottom,40).frame(maxWidth:.infinity,maxHeight:.infinity)
-    }
     var body:some View {
         VStack(spacing:0) {
             header
             // Another save begins at its top again.
-            if let copy=entry.editable {VStack(spacing:0) {files(copy.id)}.id(copy.id)} else {closed}
+            if let copy=entry.editable {VStack(spacing:0) {files(copy.id)}.id(copy.id)}
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         .modifier(PanelCard(look:look)).onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
         .accessibilityElement(children:.contain).accessibilityLabel(Text("Files"))
-    }
-}
-/// A thin line for the save being worked on.
-private struct EntryBar:View {
-    @ObservedObject var progress:WorkProgressStore
-    let job:UUID
-    let look:PadLook
-    var body:some View {
-        let done=progress.step(job).map{min(1,max(0,$0.jobShare))} ?? 0
-        return Capsule().fill(look.soft).frame(width:220,height:4)
-            .overlay(alignment:.leading) {Capsule().fill(Color.primary.opacity(0.7)).frame(width:220*done,height:4)}.accessibilityHidden(true)
     }
 }

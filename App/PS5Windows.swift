@@ -495,6 +495,14 @@ struct GetWindow: View {
             inside {
                 TransferTrouble(model: model, look: look).padding(.bottom, 14)
                 Text("Pick what to decrypt now. The whole game stays here as your backup.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                if games.count > 1 {
+                    let ids = Set(saves.map(\.id)), all = ids.isSubset(of: ticked)
+                    HStack(spacing: 12) {
+                        Text(verbatim: "\(games.count) games, \(saves.count) saves, " + model.size(saves.reduce(Int64(0)) { $0 + $1.bytes })).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 8)
+                        PillButton(title: all ? "Select None" : "Select All Games", look: look, style: .plain) { ticked = all ? ticked.subtracting(ids) : ticked.union(ids) }
+                    }
+                }
                 ForEach(games, id: \.key) { game in arrivedGame(game.key, game.value.sorted { (model.title(of: $0), $0.isBackup ? 1 : 0) < (model.title(of: $1), $1.isBackup ? 1 : 0) }) }
             }
             HStack(spacing: 12) {

@@ -70,6 +70,7 @@ One game, one file, one value:
 export const editor = {
   format: 1,
   name: "Example Quest",
+  version: "1.0",
   status: "beta",
   files: [
     { id: "slot", match: "slot*.sav",
@@ -95,6 +96,7 @@ export const editor = {
 |---|---|---|
 | `format` | Yes | Always `1` |
 | `name` | Yes | Name of the game |
+| `version` | Yes | A text such as `"1.0"`. It goes up with every change of the file, and the page of the editor shows it |
 | `status` | Yes | `tested` or `beta` |
 | `files` | Yes | The files in a save that this editor can change |
 | `groups` | Yes | The controls, in the order they are shown |
@@ -172,6 +174,7 @@ Some games keep the profile of the player in a file of its own beside the saves.
 export const editor = {
   format: 1,
   name: "Example Quest III",
+  version: "1.0",
   status: "beta",
   files: [
     { id: "save", match: "slot*.sav", name: "Save Slot",
@@ -284,7 +287,6 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 | `table` | List with **Add** and delete | Items, horses, companions |
 | `action` | Button | Several changes with one tap |
 | `info` | Text that cannot be changed | Values that help, such as the version of the save |
-| `page` | An own page | Only if nothing else fits, such as a map |
 
 **switch**
 
@@ -447,14 +449,6 @@ A column can be a table itself, as deep as needed. The row then shows how many e
   at: { offset: 8, type: "u32" } }
 ```
 
-**page**
-
-```js
-{ id: "map-page", name: "Map", kind: "page", html: "<!doctype html>…" }
-```
-
-The page runs without internet, and everything it needs is inside the text. It reads and changes values only through the other controls: `await garlic.read("gold")` and `await garlic.write("gold", 500)`. Undo, limits and checks therefore still work. Use it as little as possible: the test tool cannot try it, and it never looks quite like the rest.
-
 ## Lists
 
 ```js
@@ -491,7 +485,7 @@ filters: [
 ]
 ```
 
-- Every list entry and every row with this `tag` is only shown when the box is ticked. The box is above each list and table in which the tag occurs.
+- Every list entry and every row with this `tag` is only shown when the box is ticked. The boxes are behind **Filters**, above each list and table in which the tag occurs.
 - If it depends on the save which entries have the tag, add `script: true` to the filter, such as `{ tag: "too-heavy", name: "Show Items That Need More Strength", script: true }`. The script then returns their values in `tagged`, and the app asks again after every change.
 - `on` is how the box starts, `true` if it is left out. The app remembers the choice of the player for this editor. It is not a change of the save.
 - What is in the save is never hidden because of its list entry: a DLC item that the character already has stays in the table, and a DLC perk that is on stays in the list. Only the `tag` of the row itself hides a row.
@@ -626,9 +620,10 @@ Rules for scripts:
 
 **Finding an editor**
 
-1. The app looks into the folder `Editors` at most once a day, or when the player pulls down.
-2. It loads the file whose name begins with an ID of the game, in any region. It only loads editors for games the player has.
-3. The file stays on the iPad and works without internet. A changed file replaces it the next time the page is opened, never while it is open.
+1. When the player opens a save, the app looks into the folder `Editors` for a file whose name begins with an ID of the game, in any region.
+2. If the file is new or has changed, the app loads it before the save is shown.
+3. The file stays on the iPad. Without internet, or if GitHub does not answer within a few seconds, the app uses the copy it has.
+4. The page shows the version, such as **Editor 1.0, beta**. While a save is open, its editor does not change.
 
 **From a save to its editor**
 
@@ -677,7 +672,7 @@ This order works best:
 10. **Hand it over as `beta`** with the report. Say exactly what was tested and what was not, and which part of the game did not fit the format. Suggest one small change as the first try in the game, and keep the original.
 11. **After the game has loaded it,** set `tested`, for single controls or for all.
 
-When you change an existing editor, read it completely first, keep every `id` and test the old controls as well.
+When you change an existing editor, read it completely first, keep every `id`, raise `version` and test the old controls as well.
 
 ### Texts
 
@@ -695,6 +690,7 @@ A made-up game with a header, a checksum and a table. The file is called `PPSA00
 export const editor = {
   format: 1,
   name: "Example Quest",
+  version: "1.0",
   status: "beta",
   files: [
     {
@@ -814,6 +810,7 @@ Another made-up game. Its save is packed in a way of its own: a header of 8 byte
 export const editor = {
   format: 1,
   name: "Example Quest II",
+  version: "1.0",
   status: "beta",
   files: [
     { id: "world", match: "world*.dat", script: true, check: [{ offset: 0, is: "57 52 4C 44" }] },
@@ -947,7 +944,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
-- [ ] No `id` has changed since the last version
+- [ ] No `id` has changed since the last version, and `version` has gone up
 - [ ] Code of others is named in a comment, with its licence
 - [ ] **What Did Not Fit the Format** in the report is filled in
 - [ ] `status` says `tested` only if the game has loaded the changed save
@@ -984,7 +981,7 @@ import fs from "node:fs"; import path from "node:path"; import zlib from "node:z
 const SIZE = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4, f32: 4, u64: 8, i64: 8, f64: 8 };
 const CALL = { u8: "Uint8", i8: "Int8", u16: "Uint16", i16: "Int16", u32: "Uint32", i32: "Int32", f32: "Float32", u64: "BigUint64", i64: "BigInt64", f64: "Float64" };
 const RANGE = { u8: [0, 255], i8: [-128, 127], u16: [0, 65535], i16: [-32768, 32767], u32: [0, 4294967295], i32: [-2147483648, 2147483647] };
-const KINDS = ["switch", "number", "choice", "flags", "text", "time", "table", "action", "info", "page"];
+const KINDS = ["switch", "number", "choice", "flags", "text", "time", "table", "action", "info"];
 const PLACES = ["offset", "find", "path", "script"];
 const num = (x) => (typeof x === "string" ? Number(x) : x);
 const hex = (s) => s.trim().split(/\s+/).map((b) => (b === "??" ? null : parseInt(b, 16)));
@@ -1041,6 +1038,10 @@ function find(b, pattern, nth) {
   return nth ? hits[nth - 1] : hits.length === 1 ? hits[0] : undefined;
 }
 
+// Not a mistake of the player: the file is simply not one for this editor.
+const unfit = (text) => Object.assign(new Error(text), { unfit: true });
+const words = (v) => (typeof v === "bigint" ? `${v}n` : JSON.stringify(v));
+
 class Save {
   static async open(module, file, raw) { const s = await Save.unpacked(module, file, raw); await s.start(); return s; }
   static async unpacked(module, file, raw) {
@@ -1062,10 +1063,10 @@ class Save {
     const s = this, file = s.file;
     for (const [name, list] of Object.entries(s.editor.lists || {})) s.lists[name] = list === "script" ? await s.script.list(name, s.app) : list;
     if (s.json) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(s.b));
-    for (const c of file.check) if (!s.passes(c)) throw new Error("check not passed: " + JSON.stringify(c));
-    if (file.versions) { s.version = Object.keys(file.versions).find((k) => file.versions[k].every((c) => s.passes(c))); if (!s.version) { if (!file.otherwise) throw new Error("unknown version of the save"); s.version = file.otherwise; s.warning = "unknown version, opened as " + file.otherwise; } }
+    for (const c of file.check) if (!s.passes(c)) throw unfit("check not passed: " + JSON.stringify(c));
+    if (file.versions) { s.version = Object.keys(file.versions).find((k) => file.versions[k].every((c) => s.passes(c))); if (!s.version) { if (!file.otherwise) throw unfit("unknown version of the save"); s.version = file.otherwise; s.warning = "unknown version, opened as " + file.otherwise; } }
     if (file.known && !file.known.every((c) => s.passes(c))) s.warning = "unknown version";
-    for (const c of file.checksums || []) if (!same(s.stored(c), s.sum(c))) throw new Error(`the ${c.kind} checksum is not correct`);
+    for (const c of file.checksums || []) if (!same(s.stored(c), s.sum(c))) throw unfit(`the ${c.kind} checksum is not correct`);
     if (file.script) {
       s.model = await s.script.open(s.b, s.app);
       const fine = s.script.check ? await s.script.check(s.model) : true;
@@ -1116,9 +1117,9 @@ class Save {
       if (a.type === "bit") { const n = (a.bit || 0) + (extra || 0), i = o + (n >> 3); this.b[i] = value ? this.b[i] | 1 << (n & 7) : this.b[i] & ~(1 << (n & 7)); continue; }
       if (a.type === "text") {
         const s = a.encoding === "utf16" ? Uint8Array.from([...value].flatMap((ch) => [...ch].flatMap((_, i) => [ch.charCodeAt(i) & 255, ch.charCodeAt(i) >> 8]))) : new TextEncoder().encode(value);
-        if (s.length > a.bytes) throw new Error("the text is too long"); this.b.fill(0, o, o + a.bytes); this.b.set(s, o); continue;
+        if (s.length > a.bytes) throw new Error("This text is too long."); this.b.fill(0, o, o + a.bytes); this.b.set(s, o); continue;
       }
-      if (RANGE[a.type] && (value < RANGE[a.type][0] || value > RANGE[a.type][1])) throw new Error(`${value} does not fit in ${a.type}`);
+      if (RANGE[a.type] && (value < RANGE[a.type][0] || value > RANGE[a.type][1])) throw new Error(`${value} does not fit in ${a.type}.`);
       view(this.b)["set" + CALL[a.type]](o + (extra || 0), a.type.endsWith("64") && a.type[0] !== "f" ? BigInt(Math.round(value)) : value, !(a.big ?? this.file.big));
     }
   }
@@ -1131,7 +1132,7 @@ class Save {
   }
   async set(c, value, row) {
     if (c.kind === "switch") value = c.at.script || this.json && typeof (await this.get(c, row)) === "boolean" ? !!value : value ? c.on ?? 1 : c.off ?? 0;
-    if (c.kind === "number" || c.kind === "time") { const { min = 0, max } = await this.limits(c, row); if (value < min || value > max) throw new Error(`${value} is outside ${min} to ${max}`); if (c.store) { value = value * (c.store.times || 1) + (c.store.plus || 0); if (!this.places(c.at)[0].type?.startsWith("f")) value = Math.round(value); } }
+    if (c.kind === "number" || c.kind === "time") { const { min = 0, max } = await this.limits(c, row); if (value < min || value > max) throw new Error(`${value} is outside ${min} to ${max}.`); if (c.store) { value = value * (c.store.times || 1) + (c.store.plus || 0); if (!this.places(c.at)[0].type?.startsWith("f")) value = Math.round(value); } }
     await this.put(c, value, row);
   }
   async limits(c, row) { return c.limits === "script" ? this.script.limits(this.model, c.at.script, row) : c; }
@@ -1149,7 +1150,7 @@ class Save {
   async rows(c, parent) { return (await this.list(c, parent)).map((x) => x.id); }
   async add(c, value, parent) {
     const r = c.rows; if (r.script) return this.script.add(this.model, r.script, value, parent);
-    const list = await this.rows(c, parent); if (r.most && list.length >= r.most) throw new Error("the table is full");
+    const list = await this.rows(c, parent); if (r.most && list.length >= r.most) throw new Error("No more entries fit.");
     let row;
     if (this.json) { const p = (parent === undefined ? "" : parent + ".") + r.path, text = new TextDecoder().decode(this.b), n = locate(text, p), at = n.parts.at(-1)?.to ?? n.from + 1; this.b = new TextEncoder().encode(text.slice(0, at) + (n.parts.length ? "," : "") + JSON.stringify(c.add.new) + text.slice(at)); row = `${p}[${n.parts.length}]`; }
     else {
@@ -1254,7 +1255,8 @@ function structure(m, name, source) {
   if (/^\s*import\b|\bimport\s*\(/m.test(source)) bad("The file must not import anything.");
   if (!/^PPSA\d{5} .+\.js$/.test(name)) bad(`The file name has to be like "PPSA00001 Example Quest.js".`);
   if (e.format !== 1) bad("format has to be 1.");
-  for (const k of ["name", "status", "files", "groups"]) if (!e[k]) bad(`${k} is missing.`);
+  for (const k of ["name", "version", "status", "files", "groups"]) if (!e[k]) bad(`${k} is missing.`);
+  if (e.version && !/^\d+(\.\d+)*$/.test(e.version)) bad("version has to be a text like \"1.0\".");
   if (!["tested", "beta"].includes(e.status)) bad("status has to be tested or beta.");
   const files = new Set((e.files || []).map((f) => f.id)), seen = new Set(), whens = [];
   for (const f of e.files || []) { if (!f.match) bad(`File ${f.id}: match is missing.`); if (!f.check?.length) bad(`File ${f.id}: check is missing.`); if (f.script && !(m.script?.open && m.script?.close)) bad(`File ${f.id}: the script needs open and close.`); }
@@ -1263,14 +1265,13 @@ function structure(m, name, source) {
     need(/^[a-z0-9-]+$/.test(c.id || ""), "id has to be small letters, digits and -."); need(c.name, "name is missing."); need(KINDS.includes(c.kind), `unknown kind ${c.kind}.`);
     if (!column) { need(!seen.has(c.id), "this id exists twice."); seen.add(c.id); }
     if (c.detail) need(!/[.!]$/.test(c.detail), "detail ends without a full stop.");
-    if (!["table", "action", "page"].includes(c.kind)) need(c.at, "at is missing.");
+    if (!["table", "action"].includes(c.kind)) need(c.at, "at is missing.");
     if (c.kind === "number") need(c.limits === "script" || c.min < c.max, "min and max are needed, min below max.");
     if (c.kind === "number") { const e = range(c); if (e) need(false, e); }
     if (c.kind === "time") need(c.max && ["milliseconds", "seconds", "minutes", "frames"].includes(c.unit), "unit and max are needed.");
     if (c.kind === "choice") need(c.options || e.lists?.[c.list], "options or an existing list is needed.");
     if (c.kind === "flags") need(e.lists?.[c.list], "an existing list is needed.");
     if (c.kind === "action" && !column) need(c.do?.length, "do is missing.");
-    if (c.kind === "page") need(c.html, "html is missing.");
     if (c.when) { need(c.why || column, "when needs why."); whens.push([at, c.when, column]); }
     if (column && c.kind === "action") need(c.run && m.script?.run, "run is missing.");
     if (c.at) { const a = Array.isArray(c.at) ? c.at : isPlace(c.at) ? [c.at] : Object.values(c.at); for (const p of a) { need(!!p.script === !!scripted, scripted ? "this file is opened by the script, so at needs script." : "at can only use script if the file has script: true."); if (!p.script && !p.path) need(p.type, "at needs a type."); } }
@@ -1290,7 +1291,7 @@ function structure(m, name, source) {
   for (const w of ["fetch(", "XMLHttpRequest", "WebSocket", "localStorage", "Math.random", "Date.now", "new Date", "require(", "document.", "window."]) if (source.includes(w)) notes.push(`The file contains \`${w}\`. It must never be used while the app runs it.`);
 }
 const fits = (f, name) => new RegExp("^" + f.match.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i").test(name);
-const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => words(a[k]) !== words(b[k]));
 
 async function trial(m, file, raw, label, change) {
   const s = await Save.open(m, file, raw), before = await s.values(true);
@@ -1314,7 +1315,7 @@ async function run() {
   try { m = await import(url.pathToFileURL(copy).href); structure(m, path.basename(editorPath), source); }
   catch (e) { const told = child.spawnSync(proc.execPath, ["--check", copy], { encoding: "utf8" }).stderr || String(e?.stack || e); bad(`The file cannot be read. ${told.split("\n").filter((l) => l.trim() && !l.includes("node:") && !l.startsWith("Node.js")).slice(0, 4).map((l) => l.trim()).join(" | ").replaceAll(url.pathToFileURL(copy).href, "line").replaceAll(copy, "line")}`); }
   fs.rmSync(path.dirname(copy), { recursive: true });
-  report.push(`- Size: ${Math.ceil(source.length / 1024)} KB`, `- Status: ${m.editor?.status}`, `- Saves tried: ${saves.length}`);
+  report.push(`- Version: ${m.editor?.version}`, `- Size: ${Math.ceil(source.length / 1024)} KB`, `- Status: ${m.editor?.status}`, `- Saves tried: ${saves.length}`);
   if (problems.length === 0) for (const p of saves) {
     const own = path.basename(p), name = `Save ${saves.indexOf(p) + 1}`, raw = new Uint8Array(fs.readFileSync(p)), file = m.editor.files.find((f) => fits(f, own)) || (m.editor.files.length === 1 ? m.editor.files[0] : null);
     report.push("", `## ${name}`, ""); if (!file) { bad(`${name}: no entry in files fits.`); continue; }
@@ -1385,7 +1386,7 @@ async function run() {
       const now = values[c.id]; usable.add(c.id);
       if (c.kind === "table") { await table(c, undefined, c.id); continue; }
       if (c.kind === "action") { if (!tried.has(c.id)) tried.set(c.id, false); let able = c.do.some((d) => d.set); for (const d of c.do) if (d.run && await s.can(d.run) === true) able = true; if (able) await go(c.id, c.id, (x) => x.act(c)); continue; }
-      if (["info", "page"].includes(c.kind) || c.kind !== "flags" && (now === undefined || now === null)) continue;
+      if (["info"].includes(c.kind) || c.kind !== "flags" && (now === undefined || now === null)) continue;
       if (c.kind === "flags") { const l = choices(s.lists[c.list]); for (const e of new Set([l[0], l.at(-1)])) await go(c.id, `${c.id} > ${e.name}`, async (x) => x.flag(c, e.value, !(await x.get(c, undefined, e.value)))); if (c.all !== false) await go(c.id, `${c.id}, all on`, async (x) => { for (const e of l) await x.flag(c, e.value, true); }); }
       else if (c.kind === "switch") await go(c.id, c.id, (x) => put(x, c, !now), true);
       else if (c.kind === "text") await go(c.id, c.id, (x) => put(x, c, now === "A" ? "B" : "A"), true);
@@ -1398,13 +1399,13 @@ async function run() {
   }
   if (!sets.length) {
     const never = [...tried].filter(([, done]) => !done).map(([id]) => id);
-    if (saves.length && !problems.length) for (const c of m.editor.groups.flatMap((g) => g.controls)) if (!usable.has(c.id) && !["info", "page"].includes(c.kind)) never.push(`${c.id}, could not be used in any save`);
+    if (saves.length && !problems.length) for (const c of m.editor.groups.flatMap((g) => g.controls)) if (!usable.has(c.id) && !["info"].includes(c.kind)) never.push(`${c.id}, could not be used in any save`);
     if (new Set(orders).size !== orders.length) notes.push("Two saves have the same order in the summary. That is only right if it is the same save.");
     if (sides.size) report.push("", "## Also Changed", "", "Each line has to be intended.", "", ...[...sides].map(([t, n]) => `- ${t}, in ${n.size === saves.length ? "every save" : `save ${[...n].join(", ")}`}`));
     if (never.length) report.push("", "## Not Proven", "", "These did nothing in any of the saves. Try them with a save in which there is something to do, or say in the report how they were proven.", "", ...never.map((id) => `- ${id}`));
     for (const [id, all] of blank) notes.push(`${id}: ${all.size} ${all.size === 1 ? "value has" : "values have"} no name in the list. Add them with choose: false.`);
   }
-  if (saves.length && !problems.length && !sets.length) { const never = m.editor.groups.flatMap((g) => g.controls).filter((c) => !["action", "page"].includes(c.kind) && !found.has(c.id) && (usable.has(c.id) || c.kind === "info")).map((c) => c.id); if (never.length) notes.push(`Not found in any save, so not tried: ${never.join(", ")}`); }
+  if (saves.length && !problems.length && !sets.length) { const never = m.editor.groups.flatMap((g) => g.controls).filter((c) => !["action"].includes(c.kind) && !found.has(c.id) && (usable.has(c.id) || c.kind === "info")).map((c) => c.id); if (never.length) notes.push(`Not found in any save, so not tried: ${never.join(", ")}`); }
   report.splice(2, 0, problems.length ? `**${problems.length} ${problems.length === 1 ? "problem" : "problems"}**` : saves.length > 1 ? "**No problems found**" : "**No problems found, but try at least two saves**", "");
   if (problems.length) report.push("", "## Problems", "", ...problems.map((t) => "- " + t));
   if (notes.length) report.push("", "## Notes", "", ...[...new Set(notes)].map((t) => "- " + t));

@@ -50,11 +50,17 @@ struct RowSwipes {
         let question=question()
         left=[Choice(id:"Delete",kind:.delete) {actions.ask(question)}]
     }
-    /// A save, the same in both lists. A locked one has nothing to show in Files.
-    init(_ entry:SaveEntry,model:Model,actions:PadActions) {
+    /// A save. An encrypted one has no files to look at.
+    init(_ entry:SaveEntry,model:Model,actions:PadActions,files:@escaping ()->Void) {
         self.init(delete:[entry],model.question(deleting:entry),model:model,actions:actions)
-        if let copy=entry.editable {right.append(Choice(id:"Show in Files",kind:.first) {model.showInFiles([copy.id])})}
-        if !model.busy {right.append(Choice(id:"Export",kind:.second) {model.export(entry,entry.editable != nil ? .decrypted : entry.original != nil ? .original : .encrypted)})}
+        if entry.editable != nil {right.append(Choice(id:"Files",kind:.first,action:files))}
+        if !model.busy {right.append(Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(entry,actions))})}
+    }
+    /// All saves of one date.
+    init(_ version:GameVersion,model:Model,actions:PadActions) {
+        self.init(delete:version.entries,model.question(deleting:version),model:model,actions:actions)
+        let originals=Set(version.entries.compactMap{$0.original?.id})
+        if !originals.isEmpty {right=[Choice(id:"Export",kind:.second) {model.exportOriginals(originals,name:GameTitles.name(version.game))}]}
     }
     /// One file inside a decrypted save.
     init(_ file:SaveFile,of copy:UUID,model:Model,actions:PadActions) {

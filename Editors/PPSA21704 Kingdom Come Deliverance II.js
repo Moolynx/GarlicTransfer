@@ -35,6 +35,7 @@
 export const editor = {
   format: 1,
   name: "Kingdom Come: Deliverance II",
+  version: "1.0",
   status: "beta",
   files: [
     {

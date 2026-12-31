@@ -2,22 +2,27 @@ import SwiftUI
 import UniformTypeIdentifiers
 import GarlicCore
 
-/// How big the posters are, from many small ones to a few big ones.
-enum PosterSize:Int {
+/// How big the covers are. They always fill the page, so their size is a number of columns.
+enum CoverSize:Int {
     case small,medium,large,huge
-    var bigger:PosterSize? {PosterSize(rawValue:rawValue+1)}
-    var smaller:PosterSize? {PosterSize(rawValue:rawValue-1)}
-    static let key="posterSize"
-    /// The size right now. A key on a keyboard would go by the one the page began with.
-    static var kept:PosterSize {(UserDefaults.standard.object(forKey:key) as? Int).flatMap{PosterSize(rawValue:$0)} ?? .large}
-    /// How wide a poster is at least, and the room beside it.
-    func grid(_ width:CGFloat,narrow:Bool)->(least:CGFloat,gap:CGFloat) {
-        switch self {
-        case .small:return (narrow ? 78 : 112,narrow ? 14 : 18)
-        case .medium:return (narrow ? 96 : 156,narrow ? 16 : 22)
-        case .large:return (narrow ? max(100,min(140,(width-60)/2)) : 210,narrow ? 18 : 24)
-        case .huge:return (narrow ? min(260,width-40) : 300,narrow ? 20 : 28)
-        }
+    static let key="coverWidth"
+    /// About as wide as somebody wants them, on every page. Before, there were four sizes.
+    static var usual:Double {[120,165,255,350][min(3,max(0,UserDefaults.standard.object(forKey:"posterSize") as? Int ?? 2))]}
+    /// What goes with a cover this wide: its words and corners.
+    init(_ width:CGFloat,narrow:Bool) {self=width<(narrow ? 92 : 145) ? .small : width<(narrow ? 130 : 210) ? .medium : width<300 ? .large : .huge}
+}
+/// The columns a page has room for.
+struct CoverColumns {
+    let page:CGFloat
+    let narrow:Bool
+    static func gap(_ narrow:Bool)->CGFloat {narrow ? 16 : 24}
+    private var gap:CGFloat {Self.gap(narrow)}
+    var fewest:Int {max(1,Int((page/420).rounded(.up)))}
+    var most:Int {max(fewest,Int((page+gap)/((narrow ? 78 : 112)+gap)))}
+    func width(_ count:Int)->CGFloat {max(1,(page-CGFloat(count-1)*gap)/CGFloat(count))}
+    /// The number of columns whose covers come closest to this width.
+    func count(for width:CGFloat)->Int {
+        (fewest...most).min {abs(log(self.width($0)/max(1,width)))<abs(log(self.width($1)/max(1,width)))} ?? fewest
     }
 }
 
@@ -32,9 +37,10 @@ struct GamesPage:View {
     @AppStorage("gamesSort") private var sort:GameSort = .saved
     @AppStorage("gamesSortTurned") private var turned=false
     @State private var search=""
-    @AppStorage(PosterSize.key) private var size:PosterSize = .large
-    /// How far two fingers were apart when the posters last changed their size.
-    @State private var pinched:CGFloat=1
+    @AppStorage(CoverSize.key) private var wanted=CoverSize.usual
+    /// How far two fingers have moved apart, and around which point. Nil when nobody pinches.
+    @State private var pinch:CGFloat?
+    @State private var middle=UnitPoint.center
     @StateObject private var pull=PullStore()
     @State private var picking=false
     @State private var picked:Set<UUID>=[]
@@ -75,7 +81,13 @@ struct GamesPage:View {
         HStack(spacing:0) {half("Covers","square.grid.2x2",false);half("List","list.bullet",true)}
             .padding(3).background(Capsule().fill(look.raised)).fixedSize()
     }
-    private func resize(_ next:PosterSize?) {if let next {withAnimation(.snappy) {size=next}}}
+    private var layout:CoverColumns {CoverColumns(page:max(100,width-2*padding),narrow:narrow)}
+    /// One column more or less.
+    private func resize(_ step:Int) {
+        let layout=layout,next=min(layout.most,max(layout.fewest,layout.count(for:wanted)+step))
+        withAnimation(.snappy) {wanted=layout.width(next)}
+    }
+    private func canResize(_ step:Int)->Bool {let next=layout.count(for:wanted)+step;return next>=layout.fewest && next<=layout.most}
     private func choose(_ value:GameSort) {
         // The same one again turns the order around.
         if sort==value {turned.toggle()} else {sort=value;turned=false}
@@ -91,8 +103,8 @@ struct GamesPage:View {
         }
         if !asList {
             Section {
-                Button {resize(size.smaller)} label:{Label("Smaller Posters",systemImage:"minus.magnifyingglass")}.disabled(size.smaller==nil)
-                Button {resize(size.bigger)} label:{Label("Bigger Posters",systemImage:"plus.magnifyingglass")}.disabled(size.bigger==nil)
+                Button {resize(1)} label:{Label("Smaller Covers",systemImage:"minus.magnifyingglass")}.disabled(!canResize(1))
+                Button {resize(-1)} label:{Label("Bigger Covers",systemImage:"plus.magnifyingglass")}.disabled(!canResize(-1))
             }
         }
     }
@@ -184,9 +196,7 @@ struct GamesPage:View {
     }
 
     // MARK: Covers
-    private var grid:(least:CGFloat,gap:CGFloat) {size.grid(width,narrow:narrow)}
-    private var columns:[GridItem] {[GridItem(.adaptive(minimum:grid.least,maximum:.infinity),spacing:grid.gap,alignment:.top)]}
-    private func tile(_ game:GameEntries,_ work:[UUID:EntryWork])->some View {
+    private func tile(_ game:GameEntries,_ work:[UUID:EntryWork],_ size:CoverSize)->some View {
         let ids=Set(game.tops.map(\.id))
         return GameTile(model:model,game:game,working:game.entries.contains{work[$0.id]?.running == true},size:size,narrow:narrow,look:look,actions:actions,picture:library.pictures[game.id],
                         ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil) {
@@ -194,29 +204,42 @@ struct GamesPage:View {
             else {library.place = .scrolled(pull.offset);actions.go(.game(game.id))}
         }
     }
-    /// Two fingers make the posters bigger or smaller, one step at a time.
-    private var pinch:some Gesture {
-        MagnifyGesture(minimumScaleDelta:0.05).onChanged {value in
-            let change=value.magnification/pinched
-            if change>1.28,size.bigger != nil {pinched=value.magnification;resize(size.bigger)}
-            else if change<0.78,size.smaller != nil {pinched=value.magnification;resize(size.smaller)}
-        }.onEnded {_ in pinched=1}
+    /// The covers follow two fingers and change the number of columns on the way.
+    private var pinching:some Gesture {
+        MagnifyGesture(minimumScaleDelta:0.02).onChanged {value in
+            if pinch==nil {middle=value.startAnchor}
+            pinch=value.magnification
+        }.onEnded {value in
+            let layout=layout
+            withAnimation(.snappy) {wanted=layout.width(layout.count(for:reach(value.magnification)));pinch=nil}
+        }
+    }
+    /// How wide a cover is under the fingers. At the ends it only gives a little.
+    private func reach(_ change:CGFloat)->CGFloat {
+        let layout=layout,now=layout.width(layout.count(for:wanted))*change,least=layout.width(layout.most),most=layout.width(layout.fewest)
+        if now<least {return least*pow(now/least,0.3)}
+        return now>most ? most*pow(now/most,0.3) : now
     }
     private func covers(_ games:[GameEntries],_ work:[UUID:EntryWork])->some View {
-        ScrollView {
+        let layout=layout,held=pinch.map(reach) ?? layout.width(layout.count(for:wanted)),count=layout.count(for:held),cover=layout.width(count),size=CoverSize(cover,narrow:narrow),gap=CoverColumns.gap(narrow)
+        return ScrollView {
             VStack(spacing:0) {
                 PullRoom(store:pull)
                 VStack(alignment:.leading,spacing:narrow ? 18 : 26) {
                     if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
-                    LazyVGrid(columns:columns,alignment:.leading,spacing:grid.gap+(size == .small ? 0 : 4)) {
-                        ForEach(games) {game in tile(game,work)}
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:gap,alignment:.top),count:count),alignment:.leading,spacing:gap+(size == .small ? 0 : 4)) {
+                        ForEach(games) {game in tile(game,work,size)}
                     }
                     if games.isEmpty {ContentUnavailableView.search(text:search)}
                 }.padding(.horizontal,padding).padding(.top,14).padding(.bottom,28)
             }
         }
         .overlay(alignment:.top) {PullWords(store:pull,look:look)}
-        .simultaneousGesture(pinch).sensoryFeedback(.selection,trigger:size)
+        // Between two numbers of columns the page itself is a little larger or smaller.
+        .scaleEffect(pinch==nil ? 1 : held/cover,anchor:middle).animation(.snappy(duration:0.25),value:count)
+        // The fingers are measured on something that does not change its size with them.
+        .frame(maxWidth:.infinity,maxHeight:.infinity).clipped().contentShape(Rectangle())
+        .simultaneousGesture(pinching).sensoryFeedback(.selection,trigger:count)
         .onAppear {
             if case .scrolled(let offset)?=library.place {pull.back=offset}
             library.place=nil
@@ -242,9 +265,9 @@ struct GamesPage:View {
             Button("List") {show(list:true)}.keyboardShortcut("2",modifiers:.command)
             Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command)
             Button("Settings") {actions.go(.settings)}.keyboardShortcut(",",modifiers:.command)
-            Button("Smaller Posters") {resize(PosterSize.kept.smaller)}.keyboardShortcut("-",modifiers:.command)
-            Button("Bigger Posters") {resize(PosterSize.kept.bigger)}.keyboardShortcut("+",modifiers:.command)
-            Button("Bigger Posters") {resize(PosterSize.kept.bigger)}.keyboardShortcut("=",modifiers:.command)
+            Button("Smaller Covers") {resize(1)}.keyboardShortcut("-",modifiers:.command)
+            Button("Bigger Covers") {resize(-1)}.keyboardShortcut("+",modifiers:.command)
+            Button("Bigger Covers") {resize(-1)}.keyboardShortcut("=",modifiers:.command)
         }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
     }
     @ViewBuilder private func content(_ all:[GameEntries])->some View {
@@ -285,7 +308,7 @@ private struct GameTile:View {
     @ObservedObject var model:Model
     let game:GameEntries
     let working:Bool
-    let size:PosterSize
+    let size:CoverSize
     let narrow:Bool
     let look:PadLook
     let actions:PadActions
@@ -337,7 +360,7 @@ private struct GameTile:View {
     var body:some View {
         Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
             .buttonStyle(.plain).hoverEffect(.lift)
-            .contextMenu {if ticked==nil {GameMenu(model:model,game:game,actions:actions)}}
+            .contextMenu {if ticked==nil {PanelMenuLines(lines:gameLines(model,game,actions,page:false))}}
             .accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:spoken))
             .accessibilityAddTraits(isOn ? [.isButton,.isSelected] : .isButton).accessibilityValue(ticked.map{Text(TickMark.words($0))} ?? Text(verbatim:""))
     }

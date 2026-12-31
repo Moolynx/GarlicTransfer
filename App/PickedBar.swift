@@ -90,7 +90,7 @@ struct PickedBar:View {
     }
     private func detail(_ picks:[Pick],_ locked:Set<UUID>)->String {
         if fileCount>0 {return "Upload and Decrypt take whole saves only"}
-        guard !entries.isEmpty else{return here ? "Tap a circle to select, tap a save to see its files" : "Tick the games you want."}
+        guard !entries.isEmpty else{return here ? "Tap what you want to select." : "Tick the games you want."}
         if let obstacle=uploads(locked) ? uploadObstacle(picks) : decryptObstacle {return obstacle}
         if uploads(locked),let company=company(picks) {return company}
         let size=model.size(entries.reduce(Int64(0)){$0+$1.bytes}),edited=entries.filter{$0.step == .encrypt}.count

@@ -159,7 +159,7 @@ extension Model: WorkHost {
             refreshLibrary()
             goOnLater(operation, error)
             if error is CancellationError || timeRanOut {
-                if timeRanOut { notify("Your saves are paused", "Open GarlicTransfer to continue.") }
+                if timeRanOut { notify("Your saves are not finished", "Open GarlicTransfer to continue.") }
                 throw CancellationError()
             }
             problem = PlainProblem.explain(error)
@@ -236,7 +236,7 @@ extension Model: WorkHost {
         }
     }
 
-    /// Goes on with what was interrupted. Never with what somebody paused, and never past
+    /// Goes on with what was interrupted. Never with what somebody stopped, and never past
     /// a save nobody knows the fate of.
     func carryOn() {
         guard switches.carryOn, foreground, !busy, !consoleBusy, signedIn, let operation = interrupted else { return }

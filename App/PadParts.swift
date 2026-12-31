@@ -41,6 +41,8 @@ struct PadActions {
     let send:(SendChoice)->Void
     /// The encrypted file of a save, for somewhere else. It is made first when there is none, or an old one.
     let exportEncrypted:(SaveEntry)->Void
+    /// Opens a save in the editor. Without a path it is the newest file. An encrypted one is decrypted first.
+    let open:(SaveEntry,String?)->Void
     let edit:(UUID,SaveFile)->Void
     let replace:(UUID,SaveFile)->Void
     /// Pick a file that is added to this decrypted save.
@@ -233,12 +235,14 @@ struct PadNotices:View {
     }
     @ViewBuilder private func next(_ work:FinishedWork)->some View {
         if work.operation == .decrypt {
-            PillButton(title:"Show in Files",look:look,style:.plain) {model.showInFiles(work.saves)}
+            if work.saves.count==1,let entry=model.gameEntries().flatMap(\.entries).first(where:{$0.editable.map{work.saves.contains($0.id)} ?? false}) {
+                PillButton(title:"Open",look:look,style:.plain) {actions.open(entry,nil)}
+            } else {PillButton(title:"Show in Files",look:look,style:.plain) {model.showInFiles(work.saves)}}
         } else if let version=model.version(with:work.saves) {
             PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.send(SendChoice(version))}.disabled(!model.canDownload)
         }
         if let game=model.librarySaves().first(where:{work.saves.contains($0.id)})?.gameID,game != here {
-            PillButton(title:"Open",look:look,style:.plain) {actions.go(.game(game))}
+            PillButton(title:"Show Game",look:look,style:.plain) {actions.go(.game(game))}
         }
     }
     private func done(_ work:FinishedWork)->some View {

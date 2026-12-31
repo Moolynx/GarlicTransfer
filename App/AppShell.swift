@@ -68,6 +68,7 @@ private enum AppWindow: Identifiable {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
     @StateObject private var community = CommunityStore()
+    @StateObject private var editors = EditorStore()
     @State private var page = PadPage.games
     @State private var settingsPage = SettingsPage.appearance
     @State private var settingsPath: [SettingsPage] = []
@@ -262,9 +263,38 @@ private enum AppWindow: Identifiable {
     private func resign() {
         if model.librarySaves().contains(where: { $0.kind != .decrypted }) { open(.account(HandoffDraft(operation: .resign))) } else { open(.resignFiles) }
     }
+    // MARK: Opening a save
+
+    /// Opens as soon as it is decrypted, if somebody still waits for it.
+    @State private var openAfter: UUID?
     private func edit(_ copy: UUID, _ file: SaveFile) {
-        let title = model.librarySaves().first { $0.id == copy }.map { model.title(of: $0) } ?? file.name
-        editing = EditorRequest(copy: copy, path: file.path, title: title)
+        guard let game = model.librarySaves().first(where: { $0.id == copy })?.gameID else { return }
+        editing = EditorRequest(game: game, copy: copy, path: file.path)
+    }
+    private func openSave(_ entry: SaveEntry, _ path: String?) {
+        if let copy = entry.editable { editing = EditorRequest(game: entry.gameID, copy: copy.id, path: path); return }
+        if model.entryWork()[entry.id] != nil { open(.work); return }
+        guard entry.step == .decrypt, let original = entry.original else {
+            question = .notice("This Save Is Encrypted", "The app cannot open it. An upload signs it for your account if needed.")
+            return
+        }
+        if let obstacle = model.decryptObstacle(entry) {
+            question = .notice("This Save Is Encrypted", "It has to be decrypted before it can be opened. " + obstacle + ".")
+            return
+        }
+        question = AppQuestion(title: "This Save Is Encrypted", message: "Decrypt \(entry.title) now? It opens as soon as it is ready. The original from your PS5 stays as it is.", answers: [
+            .init(title: "Decrypt and Open") { openAfter = entry.id; model.decrypt([original.id], start: true) }])
+    }
+    /// Only opens by itself when nobody went somewhere else. Otherwise the page offers it.
+    private func opened(_ work: FinishedWork) {
+        guard let wanted = openAfter, let entry = model.gameEntries().flatMap(\.entries).first(where: { $0.id == wanted }), let copy = entry.editable, work.saves.contains(copy.id) else { return }
+        openAfter = nil
+        guard page == .game(entry.gameID), !covered || window?.id == AppWindow.work.id else { return }
+        model.dismissFinishedWork()
+        if window == nil { openSave(entry, nil) } else {
+            window = nil
+            Task { try? await Task.sleep(nanoseconds: 700_000_000); if !covered { openSave(entry, nil) } }
+        }
     }
     private var saveActions: LibraryActions {
         LibraryActions(download: { model.dismissTransfer(); open(.get) },
@@ -282,12 +312,12 @@ private enum AppWindow: Identifiable {
                    }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
-                   edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
+                   open: { openSave($0, $1) }, edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
         switch page {
         case .games: GamesPage(model: model, library: library, look: look, style: style, actions: actions)
-        case .game(let id): GamePage(model: model, library: library, gameID: id, look: look, style: style, actions: actions).id(id)
+        case .game(let id): GamePage(model: model, library: library, editors: editors, gameID: id, look: look, style: style, actions: actions).id(id)
         case .community: CommunityPage(model: model, library: library, store: community, look: look, style: style, actions: actions)
         case .log: LogPage(model: model, look: look) { self.page = .games }
         case .settings, .console, .storage: settings
@@ -360,7 +390,7 @@ private enum AppWindow: Identifiable {
                 ShareWindow(file: request.file) { done in model.finishExport(request, done: done) }.presentationDetents([.medium, .large]).ignoresSafeArea()
             }
             .asks(importQuestion, look)
-            .fullScreenCover(item: $editing, onDismiss: closed) { request in SaveEditorPage(model: model, request: request, look: look) { editing = nil } }
+            .fullScreenCover(item: $editing, onDismiss: closed) { request in EditorPage(model: model, library: library, store: editors, request: request, look: look) { editing = nil } }
             .asks(Binding(get: { model.fileNotice.map { .notice($0.title, $0.message, id: $0.id) } }, set: { if $0 == nil { model.fileNotice = nil } }), look)
     }
     var body: some View {
@@ -369,6 +399,7 @@ private enum AppWindow: Identifiable {
             .background { Color.clear.sheet(item: $window, onDismiss: { shown = false; closed() }) { window in view(of: window).tint(look.accent).modifier(AskRoom(look: look)).onAppear { shown = true } } }
             .tint(look.accent)
             .onChange(of: model.finishedWork) { _, work in
+                if let work, work.operation == .decrypt { opened(work) }
                 guard let work, work.operation == .encrypt else { return }
                 if uploadAfter { uploadReady.formUnion(work.saves) }
                 if exportAfter, let ready = work.saves.first { exportAfter = false; model.exportResult(ready) }
@@ -383,6 +414,7 @@ private enum AppWindow: Identifiable {
             // The upload window does not come back by itself any more, so the PS5 has nobody to look for.
             .onChange(of: comeBack) { _, back in if !back, window?.id != AppWindow.send.id { model.wantsPorch = false } }
             .onChange(of: page) { _, page in
+                openAfter = nil
                 switch page {
                 case .settings, .console, .storage: Task { await model.checkAccount() }
                 default: break

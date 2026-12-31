@@ -136,8 +136,7 @@ extension Model {
     /// Asked before the app's own work ends, wherever the button is.
     func stopQuestion(_ operation: GarlicCore.Operation) -> AppQuestion {
         let doing = operation == .encrypt ? "Encrypting" : operation == .resign ? "Re-signing" : "Decrypting"
-        var answers = [AppQuestion.Answer(title: "Stop \(doing)", detail: "Removes the unfinished saves from the queue", final: true) { [weak self] in self?.stop(operation) }]
-        if busy { answers.append(.init(title: "Pause", detail: "You can resume it later") { [weak self] in self?.pause() }) }
+        let answers = [AppQuestion.Answer(title: "Stop", detail: "The unfinished ones leave the queue.", final: true) { [weak self] in self?.stop(operation) }]
         return AppQuestion(title: "Stop \(doing)?", message: "Finished saves stay. The others stay on this \(Here.device) as they were.", answers: answers)
     }
 }

@@ -66,7 +66,7 @@ extension Model {
         return AppQuestion(title:"Delete \(title)?",message:words,answers:[
             .init(title:"Delete",detail:entries.isEmpty ? kept : "The untouched copies of whole saves are deleted permanently, too"+self.words(lost),final:true) {[weak self] in self?.deleteFiles(paths,and:ids,lost)}])
     }
-    /// The job a save is waiting for, to pause it or take it out of the line.
+    /// The job a save is waiting for, to take it out of the line.
     func waitingJob(of entry:SaveEntry)->WorkItem? {items.first{!$0.isDone && family(of:$0)==entry.id}}
     func export(_ entry:SaveEntry,_ kind:LibrarySave.Kind) {
         switch kind {
@@ -87,65 +87,6 @@ extension Model {
     }
 }
 
-/// The files a save can be exported as.
-struct ExportLines:View {
-    @ObservedObject var model:Model
-    let entry:SaveEntry
-    let actions:PadActions
-    var body:some View {
-        if entry.original != nil {Button("Original from PS5") {model.export(entry,.original)}}
-        if entry.editable != nil {Button("Decrypted Files") {model.export(entry,.decrypted)}.disabled(model.busy || model.shelving)}
-        if entry.result != nil || entry.editable != nil {Button("Encrypted Save") {actions.exportEncrypted(entry)}.disabled(model.busy)}
-    }
-}
-/// Everything that can be done with one save. Sending is not here: the PS5 takes
-/// the saves of a game together, so that is done with the game or a whole copy of it.
-struct SaveMenu:View {
-    @ObservedObject var model:Model
-    let entry:SaveEntry
-    let work:EntryWork?
-    let actions:PadActions
-    /// Beside the buttons that do the rest.
-    var beside=false
-    @ViewBuilder private func working(_ work:EntryWork)->some View {
-        let waits=model.waitingForPS5.contains(work.operation)
-        if work.running {MenuLine("Show Progress",symbol:"list.bullet.rectangle",action:actions.showWork)}
-        else {
-            MenuLine(model.restingWork?.paused == true ? "Resume" : "Start",waits ? Text("Starts when your PS5 is done") : nil,symbol:"play") {model.start(work.operation)}
-                .disabled(waits || model.busy || !model.signedIn)
-        }
-        if let job=model.waitingJob(of:entry) {
-            MenuLine("Cancel",Text(LocalizedStringKey(work.operation == .decrypt ? "The save stays here, still encrypted" : "Your edits stay here")),symbol:"xmark") {
-                Task {await model.takeOut([job.id])}
-            }.disabled(!model.canTakeOut(job))
-        }
-    }
-    @ViewBuilder private var first:some View {
-        if let copy=entry.editable {MenuLine("Show in Files",symbol:"folder") {model.showInFiles([copy.id])}}
-        else if !beside,entry.step == .decrypt {
-            MenuLine("Decrypt",symbol:"lock.open") {if let id=entry.original?.id {model.decrypt([id])}}.disabled(entry.original?.blocked != nil || !model.canDecrypt)
-        }
-    }
-    var body:some View {
-        if let work {working(work)}
-        else {
-            Section {first}
-            Section {
-                if !beside {
-                    if entry.copies.count==1,entry.editable==nil {MenuLine("Export",symbol:"square.and.arrow.up") {model.export(entry,entry.newest.kind)}.disabled(model.busy)}
-                    else {Menu {ExportLines(model:model,entry:entry,actions:actions)} label:{Label("Export",systemImage:"square.and.arrow.up")}.tint(.primary)}
-                }
-                if let source=entry.result ?? entry.original {
-                    MenuLine("Re-sign",symbol:"person") {actions.library.resign([source.id])}.disabled(model.busy)
-                }
-                MenuLine("Details",Text("Name, account and more"),symbol:"info.circle") {actions.details(entry)}
-            }
-            Section {
-                MenuLine("Delete",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:entry))}.disabled(!model.canDelete([entry]))
-            }
-        }
-    }
-}
 /// What can be done with one file inside a decrypted save. Tapping it opens the editor.
 struct FileMenu:View {
     @ObservedObject var model:Model
@@ -168,44 +109,6 @@ struct FileMenu:View {
             Section {
                 MenuLine("Delete",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:file,of:copy))}.disabled(blocked)
             }
-        }
-    }
-}
-/// What can be done with all saves of a game at once.
-struct GameMenu:View {
-    @ObservedObject var model:Model
-    let game:GameEntries
-    let actions:PadActions
-    /// Not where the button for it is right beside the menu.
-    var upload=true
-    /// The copies that backups need, and their room.
-    private func stays(_ needed:[GameVersion])->String {
-        let size=model.size(model.room(of:needed))
-        return needed.count==1 ? "1 earlier copy stays, because your backups need it (\(size))." : "\(needed.count) earlier copies stay, because your backups need them (\(size))."
-    }
-    var body:some View {
-        let count=game.entries.count,older=model.earlierCopies(game),current=game.tops.count
-        let locked=Set(game.tops.filter{$0.step == .decrypt}.compactMap(\.original).filter{$0.blocked==nil}.map(\.id))
-        // The folders in the Files app, those of earlier copies too.
-        let folders=Set(game.entries.flatMap(\.copies).filter{$0.kind == .decrypted}.map(\.id)),originals=Set(game.tops.compactMap{$0.original?.id})
-        Section {
-            if upload {MenuLine("Upload to PS5",game.versions.count>1 ? Text("You choose which version") : count==1 ? nil : Text("All \(count) saves go together"),symbol:"arrow.up.to.line") {actions.send(SendChoice(game.id))}.disabled(model.working)}
-            if !locked.isEmpty {MenuLine("Decrypt All",locked.count==1 ? Text("1 save") : Text("\(locked.count) saves"),symbol:"lock.open") {model.decrypt(locked)}.disabled(!model.canDecrypt)}
-        }
-        Section {
-            if !folders.isEmpty || model.cloud.allowed {MenuLine("Backup / Restore",symbol:"clock.arrow.circlepath") {actions.backups(game.id)}}
-            if !folders.isEmpty {MenuLine("Show in Files",symbol:"folder") {model.showInFiles(folders)}}
-            MenuLine("Export All",symbol:"square.and.arrow.up") {model.exportOriginals(originals,name:game.name)}.disabled(originals.isEmpty)
-        }
-        Section {
-            if !older.free.isEmpty {
-                MenuLine("Delete Earlier Copies",current==1 ? Text("Your current save stays") : Text("Your \(current) current saves stay"),symbol:"trash",role:.destructive) {
-                    actions.ask(model.question(deleting:older.free,named:"Earlier Copies",note:older.needed.isEmpty ? "" : " "+stays(older.needed)))
-                }.disabled(!model.canDelete(older.free))
-            } else if !older.needed.isEmpty {
-                MenuLine("Delete Earlier Copies",Text(verbatim:"Your backups need them (\(model.size(model.room(of:older.needed))))"),symbol:"trash",role:.destructive) {}.disabled(true)
-            }
-            MenuLine("Delete Game",symbol:"trash",role:.destructive) {actions.ask(model.question(deleting:game.entries,named:game.name))}.disabled(!model.canDelete(game.entries))
         }
     }
 }

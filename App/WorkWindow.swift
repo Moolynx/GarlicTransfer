@@ -8,18 +8,18 @@ struct WorkRun: Equatable {
 }
 
 extension Model {
-    /// Work that stands still and can go on: paused, interrupted or never started.
+    /// Work that stands still and can go on: interrupted or never started.
     struct RestingWork: Equatable {
         let operation: GarlicCore.Operation
         let count: Int
         /// It ran before, so it goes on instead of starting.
-        let paused: Bool
+        let interrupted: Bool
     }
     var restingWork: RestingWork? {
         guard !busy else { return nil }
         for operation in [GarlicCore.Operation.decrypt, .encrypt, .resign] {
             let left = line.pending(operation).filter { $0.isOpen }
-            if !left.isEmpty { return RestingWork(operation: operation, count: left.count, paused: workRun?.operation == operation || left.contains { $0.state == .accepted }) }
+            if !left.isEmpty { return RestingWork(operation: operation, count: left.count, interrupted: workRun?.operation == operation || left.contains { $0.state == .accepted }) }
         }
         return nil
     }
@@ -93,7 +93,7 @@ struct WorkPage: View {
 
     @ViewBuilder private func mark(_ state: Stage) -> some View {
         switch state {
-        case .waiting: Text(LocalizedStringKey(model.busy ? "Waiting" : "Paused")).font(.subheadline).foregroundStyle(.secondary)
+        case .waiting: Text(LocalizedStringKey(model.busy ? "Waiting" : "Interrupted")).font(.subheadline).foregroundStyle(.secondary)
         case .running(let step): Text(verbatim: "\(Int((min(1, max(0, step.jobShare)) * 100).rounded(.down)))%").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
         case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tone.green).accessibilityLabel(Text("Done"))
         case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .medium)).foregroundStyle(Tone.orange).accessibilityLabel(Text("Failed"))

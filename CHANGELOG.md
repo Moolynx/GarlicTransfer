@@ -2,6 +2,32 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.5.0
+
+31 December 2026, based on GarlicTransfer 0.4.37
+
+**Editors**
+- A game can have an editor with switches, numbers, drop-downs and lists. The first one is for Kingdom Come: Deliverance II, and it is still beta.
+- The page of a save has two tabs, **Editor** and **Advanced**. Advanced is the hex editor. Without an editor for the game, there is only the hex editor.
+- The box at the top changes to another file of the save, the newest first, or to another save of the same date.
+- The app looks for a newer editor when a game or a save is opened. New games and changes need no new version of the app.
+- After each change, the file is opened again and compared before it is kept. The original from the PS5 stays as it is.
+- With unsaved changes, the app asks before it changes the file or the tab, or closes the page.
+
+**The page of a game**
+- All saves are in one list by date. A save shows what its newest file is about, such as the quest and the play time.
+- A tap opens a save in the editor. An encrypted save can be decrypted and opened in one step.
+- Three dots and swiping offer the rest, for a save and for a whole date.
+- **Files** shows all files of a save on a page of its own.
+- **Select Saves** is in **Manage**. The search covers all dates.
+- The line below the name says what is not on the PS5 yet.
+
+**Buttons and menus**
+- Get Saves, Region / Re-sign and Manage open below their button, and every line says what it does. A line that cannot be used says why.
+- Pause is gone. **Stop** ends a job, and what was interrupted can be resumed.
+- The covers follow two fingers and settle on whole columns.
+- After an import with several games, one button selects all of them for decrypting.
+
 ## 1.3.0
 
 31 December 2026, based on GarlicTransfer 0.4.37

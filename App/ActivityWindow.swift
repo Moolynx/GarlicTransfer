@@ -116,10 +116,7 @@ import GarlicCore
                     arrow
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).hoverEffect(.highlight)
-            HStack(spacing: 10) {
-                PillButton(title: "Pause", look: look, wide: true) { model.pause() }
-                RedButton(title: "Stop", wide: true) { close(); actions.ask(model.stopQuestion(item.operation)) }
-            }
+            RedButton(title: "Stop", wide: true) { close(); actions.ask(model.stopQuestion(item.operation)) }
         }.padding(.vertical, 10).overlay(alignment: .bottom) { line }
     }
     private func waitingRow(_ item: WorkItem) -> some View {
@@ -199,7 +196,7 @@ import GarlicCore
                     ForEach(runs) { runningRow($0) }
                     ForEach(waits) { waitingRow($0) }
                     if let going, !model.busy, model.restingWork != nil {
-                        PillButton(title: model.restingWork?.paused == true ? "Resume" : "Start", look: look, wide: true) { model.start(going) }.disabled(!model.signedIn || model.consoleBusy).padding(.vertical, 5)
+                        PillButton(title: model.restingWork?.interrupted == true ? "Resume" : "Start", look: look, wide: true) { model.start(going) }.disabled(!model.signedIn || model.consoleBusy).padding(.vertical, 5)
                     }
                     if open.isEmpty, !moving, !cloud.isBusy {
                         Text(LocalizedStringKey(model.busy ? model.status : "Nothing is running.")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight: rowHeight)

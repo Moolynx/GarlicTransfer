@@ -2,14 +2,6 @@ import SwiftUI
 import UIKit
 import GarlicCore
 
-/// A file of a decrypted save, to look into and change.
-struct EditorRequest:Identifiable {
-    let id=UUID()
-    let copy:UUID
-    let path:String
-    /// The save's own name, for the way back.
-    let title:String
-}
 @MainActor final class EditorModel:ObservableObject {
     enum Look:CaseIterable {case number,text,hex}
     enum Panel {case value,search}
@@ -38,7 +30,7 @@ struct EditorRequest:Identifiable {
     private var task:Task<Void,Never>?
     let point:Character=(Locale.current.decimalSeparator ?? ".").first ?? "."
 
-    init(_ request:EditorRequest) {copy=request.copy;path=request.path;title=request.title}
+    init(copy:UUID,path:String="",title:String="") {self.copy=copy;self.path=path;self.title=title}
     var name:String {path.split(separator:"/").last.map(String.init) ?? path}
     var count:Int {bytes?.count ?? 0}
     var length:Int {marked ?? kind.size}
@@ -339,62 +331,23 @@ private struct TwoWay:View {
     }
 }
 
-/// Look for a value, change it, save. The rest stays out of the way.
-struct SaveEditorPage:View {
+/// Every byte of a file: look for a value and change it. The page around it saves.
+struct HexEditor:View {
     @ObservedObject var model:Model
+    @ObservedObject var editor:EditorModel
     let look:PadLook
-    let close:()->Void
-    @StateObject private var editor:EditorModel
+    /// In a narrow window the two sides come one at a time.
+    @Binding var panel:EditorModel.Panel?
+    let ask:(AppQuestion)->Void
     @State private var width:CGFloat=1194
-    @State private var panel:EditorModel.Panel?
     @State private var place=""
     @State private var wrongPlace=false
-    @State private var question:AppQuestion?
     @State private var narrowing=false
     @FocusState private var finding:Bool
-    init(model:Model,request:EditorRequest,look:PadLook,close:@escaping ()->Void) {
-        self.model=model;self.look=look;self.close=close
-        _editor=StateObject(wrappedValue:EditorModel(request))
-    }
-    private var wide:Bool {width>=1000}
+    /// From this width on, both sides are always there.
+    static let room:CGFloat=1000
+    private var wide:Bool {width>=Self.room}
     private var changed:Bool {editor.bytes?.unsaved == true}
-    private func leave() {
-        guard changed else{close();return}
-        question=AppQuestion(title:"Save Your Changes?",message:"\(editor.title) has changes that are not saved.",answers:[
-            .init(title:"Save",detail:"You can still undo them later.") {if saveAll() {close()}},
-            .init(title:"Don't Save",detail:"The changes are lost.",final:true,action:close)])
-    }
-    private func saveAll()->Bool {
-        guard editor.save() else{return false}
-        model.refreshLibrary()
-        return true
-    }
-    private func load(_ copy:UUID,_ path:String,_ title:String)async {
-        do {
-            let folder=try await model.shelves.folder(of: copy)
-            editor.open(try SaveFiles.url(path,in:folder),copy:copy,path:path,title:title)
-        } catch {editor.fail(error.localizedDescription)}
-    }
-    private var top:some View {
-        HStack(spacing:16) {
-            Button(action:leave) {
-                HStack(spacing:7) {
-                    Image(systemName:"chevron.left").font(.system(size:15,weight:.medium))
-                    Text(verbatim:editor.title).font(.callout).lineLimit(1)
-                }.foregroundStyle(.secondary).frame(minHeight:44).contentShape(Rectangle())
-            }.buttonStyle(.plain).hoverEffect(.highlight).keyboardShortcut("[",modifiers:.command)
-            Text(verbatim:editor.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-            Text(verbatim:model.size(Int64(editor.count))).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength:8)
-            if !wide {
-                IconButton(symbol:"number",name:"Value") {panel=panel == .value ? nil : .value}
-                IconButton(symbol:"magnifyingglass",name:"Search") {panel=panel == .search ? nil : .search}
-            }
-            PillButton(title:"Undo",look:look,style:.plain) {editor.undo()}.keyboardShortcut("z",modifiers:.command).disabled(editor.bytes?.canUndo != true)
-            PillButton(title:"Redo",look:look,style:.plain) {editor.redo()}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(editor.bytes?.canRedo != true)
-            PillButton(title:"Save",look:look,style:changed ? .filled : .plain,height:ButtonHeight.normal) {_=saveAll()}.keyboardShortcut("s",modifiers:.command).disabled(!changed || model.busy)
-        }.padding(.horizontal,26).frame(minHeight:64)
-    }
     private func name(_ kind:ValueKind)->LocalizedStringKey {
         switch kind {
         case .byte:return "8-bit"
@@ -488,35 +441,31 @@ struct SaveEditorPage:View {
             }
         }
     }
-    private func side<Content:View>(_ content:Content,_ size:CGFloat)->some View {content.frame(width:size).frame(maxHeight:.infinity).background(look.raised.ignoresSafeArea())}
+    private func side<Content:View>(_ content:Content,_ size:CGFloat)->some View {content.frame(width:size).frame(maxHeight:.infinity).background(look.raised).clipShape(RoundedRectangle(cornerRadius:Corner.card))}
     var body:some View {
         VStack(spacing:0) {
-            top
             if let problem=editor.problem {
                 ContentUnavailableView {Label("This file cannot be opened",systemImage:"doc")} description:{Text(verbatim:problem)}.frame(maxHeight:.infinity)
             } else {
-                HStack(spacing:0) {
-                    if wide {side(value,250)}
-                    bytes
-                    if wide {side(search,280)}
+                HStack(spacing:14) {
+                    if wide {side(value,236)}
+                    bytes.padding(.vertical,6).background(look.raised).clipShape(RoundedRectangle(cornerRadius:Corner.card))
+                    if wide {side(search,264)}
                 }
                 .overlay(alignment:panel == .value ? .leading : .trailing) {
                     if !wide,let panel {
                         ZStack(alignment:panel == .value ? .leading : .trailing) {
-                            Color.black.opacity(0.4).ignoresSafeArea().onTapGesture {self.panel=nil}.accessibilityHidden(true)
+                            Color.black.opacity(0.4).clipShape(RoundedRectangle(cornerRadius:Corner.card)).onTapGesture {self.panel=nil}.accessibilityHidden(true)
                             if panel == .value {side(value,min(300,width*0.85))} else {side(search,min(320,width*0.85))}
                         }.transition(.opacity)
                     }
                 }.animation(.easeOut(duration:0.18),value:panel)
             }
         }
-        .background(look.ground.ignoresSafeArea()).tint(look.accent)
         .background {Button("Search") {if !wide {panel = .search};finding=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true)}
         .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
-        .task {await load(editor.copy,editor.path,editor.title)}
         .onChange(of:editor.big) {_,_ in if editor.mode == .number,!editor.searched.isEmpty {editor.search()}}
-        .onChange(of:editor.notice) {_,notice in if let notice {question = .notice("Editor",notice);editor.notice=nil}}
-        .asks($question,look)
+        .onChange(of:editor.notice) {_,notice in if let notice {ask(.notice("Editor",notice));editor.notice=nil}}
         .sheet(isPresented:$narrowing) {
             NarrowWindow(model:model,editor:editor,look:look,unsaved:changed) {narrowing=false}
         }
