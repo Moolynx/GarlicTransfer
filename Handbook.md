@@ -6,7 +6,9 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Nothing is planned yet. New ideas go here.
+Collected so far, not built yet.
+
+- [ ] **A save opens without waiting for GitHub.** Until now, the app first asks whether there is a newer editor. It could open right away with the one on the iPad and ask in the background. If there is a newer one, the page changes to it, unless something was changed already.
 
 ### Later
 

@@ -186,7 +186,7 @@ struct EditorValueControl: View {
                 Slider(value: Binding(get: { min(max(drag ?? value?.double ?? slider.lowerBound, slider.lowerBound), slider.upperBound) }, set: { drag = $0 }), in: slider, step: min(range.step, slider.upperBound - slider.lowerBound)) { moving in
                     guard !moving, let to = drag else { return }
                     kit.careful(control.warning, key, control.name) { Task { await session.change("set", path, row: row, value: range.value(to)); drag = nil } }
-                }.tint(look.button).frame(minWidth: 120).accessibilityLabel(Text(verbatim: control.name))
+                }.tint(look.button).frame(minWidth: 90).accessibilityLabel(Text(verbatim: control.name))
             }
             EditorNumberField(typing: kit.place.typing, name: control.name, value: drag.map(range.value) ?? value, unit: control.unit, range: range, changed: changed || drag != nil, width: small ? kit.number : 164, look: look, begin: begin) { await session.change("set", path, row: row, value: $0) }
         }
