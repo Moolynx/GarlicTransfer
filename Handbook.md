@@ -10,7 +10,12 @@ Collected so far, not built yet.
 
 - [ ] **A larger window for Re-sign.** It is as small as a question now, although it lists saves. It gets the size of Upload to PS5.
 - [ ] **Re-sign from a game only shows this game.** Opened from Manage on the page of a game, the window lists the saves of all games. The button on the page with all games keeps the whole list.
-- [ ] **Coloured notes in editors.** A line below the description in green, orange or red, such as **May be unstable**. The editor says what it means, and the app picks the colour. The field is already in the [Editor Guide](Editors/Editor%20Guide.md#coloured-notes), and version 1.5.0 leaves it out.
+- [ ] **Coloured notes in editors.** A line below the description in green, orange or red, such as **May be unstable**. The editor says what it means, and the app picks the colour. The fields for this and for the next four points are already in the [Editor Guide](Editors/Editor%20Guide.md#dividing-a-page), and version 1.5.0 leaves them out.
+- [ ] **Sections on a page of an editor.** A small heading with a gap above it, such as **Attributes**, for controls that belong together.
+- [ ] **Headings and symbols in the list of groups.** Many groups become a few blocks. The app has a fixed set of symbols, and the editor picks one by name.
+- [ ] **An explanation behind an ⓘ.** For a group, a section or a control. The text opens below the name.
+- [ ] **Max All.** One tap sets all numbers of a section, or of a column in all rows that are shown, to the limit of the game. Only where the editor asks for it, because higher is not always better. It counts as one change.
+- [ ] **Short lists open right away.** Up to about eight rows, a list stands on the page of its group and not on a page of its own. This is automatic.
 - [ ] **Minus and plus inside every number box of the editor.** A box only shows its number. One tap opens the keyboard with the number selected, and minus and plus appear at the two ends of the box, without anything moving. A tap on them changes the number by one step. Holding runs to the lowest or highest value within about two seconds and stops there, or wherever the finger lets go. The end is the limit of the game, and more than that has to be typed. The keyboard stays until somebody taps somewhere else, and the box is never behind it. The editors do not need a change for this.
 - [ ] **A slider only when the editor asks for it.** Until now, small ranges get one automatically. Then only `look: "slider"` does, beside the box with minus and plus. The Editor Guide changes together with the app.
 - [ ] **Change Region from a game starts with this game.** It has the same problem as Re-sign.

@@ -210,6 +210,56 @@ If both need a script, `app.file` says which one is open.
 
 Put the most used changes first, in a group called **Quick Changes**.
 
+### Dividing a Page
+
+The app draws the lines between the controls, chooses all sizes and adapts the page to narrow windows. An editor only says what belongs together:
+
+```js
+groups: [
+  { name: "Stats", area: "Hero", icon: "person",
+    help: "Values the game shows under Player. Food and potions still change them for a while.",
+    sections: {
+      "Attributes": { all: true, help: "The game adds 10 to every level during the prologue. These are the levels without it." },
+    },
+    controls: [
+      { id: "gold", name: "Gold", kind: "number", section: "Money", … },
+      { id: "strength", name: "Strength", kind: "number", section: "Attributes", game: [1, 30], … },
+      { id: "speech", name: "Speech", kind: "number", section: "Attributes", game: [1, 30], … },
+    ] },
+  { name: "Map", area: "World", icon: "map", controls: [ … ] },
+]
+```
+
+| Field | Where | Meaning |
+|---|---|---|
+| `area` | Group | Heading in the list of groups, such as **Hero** or **World**. It stands above this group and the next ones with the same `area` |
+| `icon` | Group | A symbol from the list below |
+| `section` | Control | Heading on the page, above this control and the next ones with the same `section`. Not for columns |
+| `sections` | Group | More about its sections, by name: `help`, `note` and `all`. Only for sections that need it |
+| `help` | Group, section, control | An explanation behind a small button. It can have several sentences, up to 400 characters |
+
+- **Areas** help from about seven groups on. **Sections** help from about six controls on. A page with three controls needs none.
+- The controls of a section, and the groups of an area, stand together. The same heading twice looks like a mistake.
+- `detail` says in a few words what a control is. What takes longer goes into `help`, so that the page stays short.
+- A table or `flags` has its own name as a heading and does not need a section.
+- There are no fields for places, spacing, fonts, colours or pictures. They would only fit the screen of the person who made the editor.
+
+Symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`, `flag`, `flask`, `food`, `gem`, `heart`, `home`, `horse`, `key`, `leaf`, `lock`, `magic`, `map`, `music`, `paw`, `people`, `person`, `save`, `settings`, `shield`, `ship`, `shirt`, `star`, `target`, `tools`, `trophy`, `world`.
+
+### Max All
+
+`all: true` adds a **Max All** button that sets several numbers to their highest value with one tap. It can be on:
+
+- a section, in `sections`: all numbers in it
+- a number that is a column of a table: this column in all rows that are shown
+
+- **It is never there automatically,** because higher is not always better. Weight, hunger, a wanted level or the number of a save must not go to their highest value.
+- It goes to the limit of the game and never past it. So every number it changes needs `game`, `tried` or `limits: "script"`.
+- It counts as one change, and what is grey or hidden by a filter stays as it is.
+- To mix numbers with switches and lists, use an [action](#kinds) instead.
+
+Version 1.5.0 of the app leaves out everything from these two chapters. A later version shows it, and nothing in the editor has to be changed for that.
+
 ## Finding a Value
 
 `at` says where a value is. It has exactly one of `offset`, `find`, `path` or `script`.
@@ -266,6 +316,7 @@ The player sees 250, and the save gets 2499.
 | `status` | No | `beta`, when the editor is `tested` but this control is not |
 | `warning` | No | One sentence. The app shows it before the change is made |
 | `note` | No | A short line in colour, such as **May be unstable**. See [Coloured Notes](#coloured-notes) |
+| `section`, `help` | No | A heading above the control, and a longer explanation. See [Dividing a Page](#dividing-a-page) |
 | `when` | No | The control can only be used if this is true |
 | `why` | With `when` | Shown when it is not true, such as **Only with the expansion** |
 
@@ -968,6 +1019,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] A save of another game and a shortened file are refused, an unknown version gets a warning
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
+- [ ] Many groups have an `area`, and long pages have sections
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
 - [ ] No `id` has changed since the last version, and `version` has gone up
@@ -1282,6 +1334,28 @@ function noted(where, note) {
   if (!TONES.includes(note.tone)) bad(`${where}: the tone of a note has to be ${TONES.join(", ")}.`);
   if (note.text.length > 80) bad(`${where}: a note has to be one short line, 80 characters at most.`);
 }
+const ICONS = "bag bolt book car chart clock coin fight fire flag flask food gem heart home horse key leaf lock magic map music paw people person save settings shield ship shirt star target tools trophy world".split(" ");
+function helped(where, help) { if (help !== undefined && (typeof help !== "string" || !help.trim() || help.length > 400)) bad(`${where}: help has to be a text of up to 400 characters.`); }
+/** Headings, symbols, explanations and Max All. */
+function divided(e) {
+  const apart = (names) => names.filter((n, i) => n !== undefined && n !== names[i - 1] && names.indexOf(n) < i);
+  for (const a of new Set(apart((e.groups || []).map((g) => g.area)))) bad(`The groups of the area ${a} have to stand together.`);
+  for (const g of e.groups || []) {
+    const at = `Group ${g.name}`, controls = g.controls || [], used = new Set(controls.map((c) => c.section));
+    helped(at, g.help); if (g.icon !== undefined && !ICONS.includes(g.icon)) bad(`${at}: there is no symbol ${g.icon}.`);
+    for (const s of new Set(apart(controls.map((c) => c.section)))) bad(`${at}: the controls of the section ${s} have to stand together.`);
+    for (const [name, s] of Object.entries(g.sections || {})) {
+      if (!used.has(name)) bad(`${at}: no control is in the section ${name}.`);
+      helped(`${at}, ${name}`, s.help); noted(`${at}, ${name}`, s.note);
+      const numbers = controls.filter((c) => c.section === name && c.kind === "number");
+      if (s.all && !numbers.length) bad(`${at}, ${name}: Max All needs numbers.`);
+      if (s.all) for (const c of numbers) limited(`${at}, ${c.id}`, c);
+    }
+    const inside = (c, where) => { helped(where, c.help); for (const k of c.columns || []) { if (k.section !== undefined) bad(`${where}, ${k.id}: a column has no section.`); if (k.kind === "number" && k.all) limited(`${where}, ${k.id}`, k); inside(k, `${where}, ${k.id}`); } };
+    for (const c of controls) { if (c.kind === "number" && c.all) bad(`${at}, ${c.id}: Max All is for a section or a column.`); inside(c, `${at}, ${c.id}`); }
+  }
+}
+function limited(where, c) { if (!c.game && !c.tried && c.limits !== "script") bad(`${where}: Max All needs the limit of the game, so game, tried or limits: "script".`); }
 function tagged(e, where, tag) { if (tag !== undefined && !e.filters?.some((f) => f.tag === tag)) bad(`${where}: the tag ${tag} has no filter.`); }
 function structure(m, name, source) {
   const e = m.editor; if (!e) return bad("There is no `export const editor`.");
@@ -1311,6 +1385,7 @@ function structure(m, name, source) {
     if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
   };
   for (const g of e.groups || []) { noted(`Group ${g.name}`, g.note); if (g.file && !files.has(g.file)) bad(`Group ${g.name}: file ${g.file} does not exist.`); if (g.when) whens.push([g.name, g.when]); const f = e.files?.find((x) => x.id === (g.file || e.files[0].id)); for (const c of g.controls || []) one(c, g.name, f?.script); }
+  divided(e);
   for (const f of e.filters || []) if (!f.tag || !f.name) bad("filters: tag and name are needed.");
   for (const f of e.filters || []) if (f.script && !m.script?.tagged) bad(`filters, ${f.tag}: the script needs tagged.`);
   for (const f of e.files || []) if (f.summary === "script") { if (!m.script?.summary) bad(`File ${f.id}: the script needs summary.`); }
