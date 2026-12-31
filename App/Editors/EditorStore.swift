@@ -195,9 +195,10 @@ struct FileSummary: Codable, Equatable {
     }
     /// The newest first. The order of the game counts more than the dates, when all of them are known.
     func ordered(_ files: [SaveFile], of entry: SaveEntry) -> [SaveFile] {
-        let list = SaveOrder.saved.sorted(files), places = list.map { summary($0, of: entry)?.order }
-        guard !places.contains(nil) else { return list }
-        return zip(list, places).sorted { ($0.1 ?? 0) > ($1.1 ?? 0) }.map(\.0)
+        let list = SaveOrder.saved.sorted(files), known = list.map { summary($0, of: entry) }
+        if !known.contains(where: { $0?.order == nil }) { return zip(list, known).sorted { ($0.1?.order ?? 0) > ($1.1?.order ?? 0) }.map(\.0) }
+        if !known.contains(where: { $0?.saved == nil }) { return zip(list, known).sorted { ($0.1?.saved ?? "") > ($1.1?.saved ?? "") }.map(\.0) }
+        return list
     }
     /// Reads what these files are about, one after the other. What is asked for last comes first.
     func look(_ files: [(file: SaveFile, entry: SaveEntry)], model: Model) {

@@ -1,7 +1,7 @@
 import SwiftUI
 import GarlicCore
 
-/// The dates somebody opened or closed. Without that, the newest one is open.
+/// The dates somebody opened or closed. Without that, the current saves are open and earlier copies are closed.
 struct OpenDates {
     private static let key="openDates"
     /// By version, whether it is open. The ones that were touched last are at the end.
@@ -43,7 +43,7 @@ struct GamePage:View {
 
     private func version(of entry:SaveEntry,_ game:GameEntries)->GameVersion? {game.versions.first{$0.entries.contains{$0.id==entry.id}}}
     private func isOpen(_ version:GameVersion,_ game:GameEntries)->Bool {
-        library.dates.isOpen(version.id,anyway:version.id==(game.current+game.earlier).first?.id || version.entries.contains{$0.id==library.chosen[gameID]})
+        library.dates.isOpen(version.id,anyway:version.latest || version.entries.contains{$0.id==library.chosen[gameID]})
     }
     /// Lists the files of the saves that can be seen, and finds out what the newest ones are about.
     private func read() {
