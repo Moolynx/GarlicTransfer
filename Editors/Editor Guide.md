@@ -78,7 +78,7 @@ export const editor = {
   ],
   groups: [
     {
-      name: "Money",
+      name: "Money", icon: "coin",
       controls: [
         { id: "gold", name: "Gold", kind: "number", min: 0, max: 999999,
           at: { offset: "0x10", type: "u32" } },
@@ -184,11 +184,11 @@ export const editor = {
       check: [{ offset: 0, is: "50 52 4F 46" }, { size: [32, 32] }] },
   ],
   groups: [
-    { name: "Hero", file: "save", controls: [
+    { name: "Hero", icon: "person", file: "save", controls: [
       { id: "gold", name: "Gold", kind: "number", min: 0, max: 999999,
         at: { offset: 8, type: "u32" } },
     ] },
-    { name: "Rewards", file: "profile", controls: [
+    { name: "Rewards", icon: "trophy", file: "profile", controls: [
       { id: "points", name: "Reward Points", kind: "number", min: 0, max: 500,
         at: { offset: 8, type: "u16" } },
     ] },
@@ -233,7 +233,7 @@ groups: [
 | Field | Where | Meaning |
 |---|---|---|
 | `area` | Group | Heading in the list of groups, such as **Hero** or **World**. It stands above this group and the next ones with the same `area` |
-| `icon` | Group | A symbol from the list below |
+| `icon` | Group | The symbol in front of its name. **Every group should have one.** See [Symbols](#symbols) |
 | `section` | Control | Heading on the page, above this control and the next ones with the same `section`. Not for columns |
 | `sections` | Group | More about its sections, by name: `help`, `note` and `all`. Only for sections that need it |
 | `help` | Group, section, control | An explanation behind a small button. It can have several sentences, up to 400 characters |
@@ -244,7 +244,35 @@ groups: [
 - A table or `flags` has its own name as a heading and does not need a section.
 - There are no fields for places, spacing, fonts, colours or pictures. They would only fit the screen of the person who made the editor.
 
-Symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`, `flag`, `flask`, `food`, `gem`, `heart`, `home`, `horse`, `key`, `leaf`, `lock`, `magic`, `map`, `music`, `paw`, `people`, `person`, `save`, `settings`, `shield`, `ship`, `shirt`, `star`, `target`, `tools`, `trophy`, `world`.
+### Symbols
+
+Give every group an `icon`. With symbols, players find a group faster, and all editors look alike.
+
+| Group | Symbol |
+|---|---|
+| Quick Changes | `bolt` |
+| Stats, the hero | `person` |
+| Skills, perks | `star` |
+| Items | `bag` |
+| Weapons | `fight` |
+| Armour, clothes | `shield`, `shirt` |
+| Money, resources | `coin` |
+| Runes, gems | `gem` |
+| Recipes, potions | `flask` |
+| Horse, pets | `horse`, `paw` |
+| Map | `map` |
+| Quests, New Game+ | `flag` |
+| Reputation, people | `people` |
+| Statistics | `chart` |
+| Codex, story items | `book` |
+| This Save | `save` |
+
+- **Never only some of them.** A group without a symbol has an empty space in front of its name.
+- Use the symbols of the table for the same things, so that players know them from other games.
+- Two groups only share a symbol if they hold the same kind of thing, such as the items of two characters.
+- If nothing fits, take the closest one, and name the missing symbol in the report under **What Did Not Fit the Format**. An emoji in the name does not replace it.
+
+All symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`, `flag`, `flask`, `food`, `gem`, `heart`, `home`, `horse`, `key`, `leaf`, `lock`, `magic`, `map`, `music`, `paw`, `people`, `person`, `save`, `settings`, `shield`, `ship`, `shirt`, `star`, `target`, `tools`, `trophy`, `world`.
 
 ### Max All
 
@@ -267,7 +295,7 @@ Symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `fire`
 - The name is short and in Title Case, up to 20 characters, and names only what really changes.
 - `all` stays `true`. The app does not show `allName` yet. Until then, the button says **Max All**, so say in the `detail` of the list what it raises.
 
-Version 1.5.0 of the app leaves out everything from these two chapters. A later version shows it, and nothing in the editor has to be changed for that.
+Version 1.5.0 of the app leaves out everything from these three chapters. A later version shows it, and nothing in the editor has to be changed for that.
 
 ## Finding a Value
 
@@ -782,7 +810,7 @@ export const editor = {
     {
       id: "slot",
       match: "slot*.sav",
-      name: "Save Slot",
+      name: "Save Slot", icon: "save",
       check: [
         { offset: 0, is: "45 58 51 53" },
         { size: [416, 416] }
@@ -807,7 +835,7 @@ export const editor = {
   },
   groups: [
     {
-      name: "Quick Changes",
+      name: "Quick Changes", icon: "bolt",
       controls: [
         {
           id: "ready", name: "Ready for Anything", kind: "action",
@@ -825,7 +853,7 @@ export const editor = {
       ]
     },
     {
-      name: "Hero",
+      name: "Hero", icon: "person",
       controls: [
         {
           id: "hero", name: "Name", kind: "text",
@@ -860,7 +888,7 @@ export const editor = {
       ]
     },
     {
-      name: "Items",
+      name: "Items", icon: "bag",
       controls: [
         {
           id: "items", name: "Items", kind: "table",
@@ -904,13 +932,13 @@ export const editor = {
   lists: { names: "script" },
   groups: [
     {
-      name: "Hero",
+      name: "Hero", icon: "person",
       controls: [
         { id: "gold", name: "Gold", kind: "number", min: 0, max: 99999, at: { script: "gold" } },
       ],
     },
     {
-      name: "Items",
+      name: "Items", icon: "bag",
       controls: [
         { id: "items-count", name: "Number of Items", kind: "info", at: { script: "items-count" } },
         {
@@ -1028,7 +1056,7 @@ Before an editor goes into the folder `Editors`:
 - [ ] A save of another game and a shortened file are refused, an unknown version gets a warning
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
-- [ ] Many groups have an `area`, and long pages have sections
+- [ ] Every group has an `icon` that fits, many groups have an `area`, and long pages have sections
 - [ ] Every **Max All** says what it raises, with `allName` and until then in the `detail` of the list
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
@@ -1349,6 +1377,7 @@ function helped(where, help) { if (help !== undefined && (typeof help !== "strin
 /** Headings, symbols, explanations and Max All. */
 function divided(e) {
   const apart = (names) => names.filter((n, i) => n !== undefined && n !== names[i - 1] && names.indexOf(n) < i);
+  const bare = (e.groups || []).filter((g) => g.icon === undefined).map((g) => g.name); if (bare.length) notes.push(`No symbol: ${bare.join(", ")}. Every group should have an icon.`);
   for (const a of new Set(apart((e.groups || []).map((g) => g.area)))) bad(`The groups of the area ${a} have to stand together.`);
   for (const g of e.groups || []) {
     const at = `Group ${g.name}`, controls = g.controls || [], used = new Set(controls.map((c) => c.section));
