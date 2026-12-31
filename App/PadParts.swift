@@ -16,8 +16,9 @@ struct PadLook {
 struct PadActions {
     let library:LibraryActions
     let go:(PadPage)->Void
-    let resign:()->Void
-    let region:()->Void
+    /// Gets the game whose page it is, or nil for all games.
+    let resign:(String?)->Void
+    let region:(String?)->Void
     /// Take a shared save into the app: to edit it here, or straight on to the upload.
     let bring:(SharedImport,_ edit:Bool)->Void
     let signIn:()->Void

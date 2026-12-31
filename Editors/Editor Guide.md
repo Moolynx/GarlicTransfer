@@ -235,8 +235,9 @@ groups: [
 | `area` | Group | Heading in the list of groups, such as **Hero** or **World**. It stands above this group and the next ones with the same `area` |
 | `icon` | Group | The symbol in front of its name. Recommended for every group. See [Symbols](#symbols) |
 | `section` | Control | Heading on the page, above this control and the next ones with the same `section`. Not for columns |
-| `sections` | Group | More about its sections, by name: `help`, `note` and `all`. Only for sections that need it |
+| `sections` | Group | More about its sections, by name: `help`, `note`, `untested`, `all` and `allName`. Only for sections that need it |
 | `help` | Group, section, control | An explanation behind a small button. It can have several sentences, up to 400 characters |
+| `untested` | Group, section, control | `true` for something nobody has tried in the game yet. See [Not Tested](#not-tested) |
 
 - **Areas** help from about seven groups on. **Sections** help from about six controls on. A page with three controls needs none.
 - The controls of a section, and the groups of an area, stand together. The same heading twice looks like a mistake.
@@ -288,9 +289,9 @@ All symbols: `bag`, `bolt`, `book`, `car`, `chart`, `clock`, `coin`, `fight`, `f
 
 - A column always gets an `allName`. A section only needs one if its heading does not say it already, such as **Attributes**.
 - The name is short and in Title Case, up to 20 characters, and names only what really changes.
-- `all` stays `true`. The app does not show `allName` yet. Until then, the button says **Max All**, so say in the `detail` of the list what it raises.
+- `all` stays `true`. The button is beside the heading of a short list, and beside the search of a long one.
 
-Version 1.5.0 of the app leaves out everything from these three chapters. A later version shows it, and nothing in the editor has to be changed for that.
+All of this needs version 1.6.0 of the app. Older versions leave it out and show everything else.
 
 ## Finding a Value
 
@@ -348,6 +349,7 @@ The player sees 250, and the save gets 2499.
 | `status` | No | `beta`, when the editor is `tested` but this control is not |
 | `warning` | No | One sentence. The app shows it before the change is made |
 | `note` | No | A short line in colour, such as **May be unstable**. See [Coloured Notes](#coloured-notes) |
+| `untested` | No | `true` for something nobody has tried in the game yet. See [Not Tested](#not-tested) |
 | `section`, `help` | No | A heading above the control, and a longer explanation. See [Dividing a Page](#dividing-a-page) |
 | `when` | No | The control can only be used if this is true |
 | `why` | With `when` | Shown when it is not true, such as **Only with the expansion** |
@@ -380,14 +382,27 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 - An editor names the meaning, not the colour. The app has several themes and a light mode, and a fixed colour could not be read in all of them.
 - Use it rarely. If every line has a colour, nobody notices any of them.
 - `note` is always there to read. `warning` asks before the change. Something with `danger` should have both.
-- Version 1.5.0 of the app leaves notes out. A later version shows them, and nothing in the editor has to be changed for that.
+- Notes need version 1.6.0 of the app. Older versions leave them out.
+
+### Not Tested
+
+`untested: true` puts an orange label, **Not Tested**, beside the name of a control, a column, a section or a whole group:
+
+```js
+{ id: "fast-travel", name: "Unlock Fast Travel", kind: "action", untested: true, … }
+```
+
+- It means that nobody has loaded a save with this change in the game. When somebody has, take it out.
+- It is for the risky changes only. The version of the editor says **beta** already, and a label on everything says nothing.
+- A number past its `tried` range gets the same label by itself.
+- Say what can go wrong in `warning` or `help`. The label does not replace that.
 
 ### Kinds
 
 | Kind | Shown as | For |
 |---|---|---|
 | `switch` | Switch | Something that is on or off |
-| `number` | Slider or number field | Money, levels, stats |
+| `number` | Small box. A tap opens the keyboard, with a minus and a plus beside the box. A slider if the editor asks for one | Money, levels, stats |
 | `choice` | Drop-down | One of several, such as the difficulty |
 | `flags` | List of switches with a search field | Many things that are on or off, such as perks, places or recipes |
 | `text` | Text field | Names |
@@ -413,10 +428,11 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 ```
 
 - `min` and `max` are required: the lowest and highest value that can be entered. They have to fit in the save. For `u16`, for example, this is 65535, and with `store`, it is the number after the calculation that counts.
-- `game` is what the game itself allows, such as `game: [1, 30]`. The slider covers this range, and the field also takes values outside of it. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
-- `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows **Never tried in the game** instead. Use one of both.
+- `game` is what the game itself allows, such as `game: [1, 30]`. Minus, plus and the slider stay in this range, and any other value can still be typed. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
+- `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows the label **Not Tested** instead. Use one of both.
 - If the limits depend on the save, use `limits: "script"` instead of all of them.
-- `look` is `slider` or `field`. Without it, a range of up to 1,000 steps, counted in `game` if there is one, gets a slider with a number beside it, and a larger one gets a field.
+- A tap on the box opens the keyboard, and a minus and a plus appear at its ends. A tap on them changes the number by one `step`. Holding one runs to the limit of the game.
+- `look: "slider"` adds a slider beside the box. It suits values that are felt more than counted, such as a volume or a walking speed. Without it, there is only the box.
 - `step` defaults to 1. For decimals, use for example `0.1`.
 - `unit` is shown after the number, such as `kg`.
 - `store` is explained in [When the Game Counts Differently](#when-the-game-counts-differently).
@@ -434,7 +450,7 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
   ] }
 ```
 
-Use `list: "weapons"` instead of `options` for more than about ten. The drop-down then gets a search field. If the choices depend on the row or the save, such as the qualities of an item, use `options: "script"`. A value that is not in the list is shown as **Unknown** with its number, and stays as it is until another one is chosen.
+Use `list: "weapons"` instead of `options` for more than about ten. The drop-down then gets a search field. If the choices depend on the row or the save, such as the qualities of an item, use `options: "script"`. From 13 choices on, they get the same as a `list`: a search field, headings, **Sort By** and filters. A filter with `script: true` only works with a `list`, so here the script gives an entry its `tag` itself. A value that is not in the list is shown as **Unknown** with its number, and stays as it is until another one is chosen.
 
 **flags**
 
@@ -484,7 +500,9 @@ The app limits the length automatically. `pattern` can allow only certain charac
 - `rows` says where the first row is, how many bytes a row has and how many rows fit (`most`).
 - With `count`, the rows have no gaps. A deleted row is closed up, and the app corrects the number.
 - Without `count`, every place exists already. `empty: { offset: 0, type: "u32", is: 0 }` says how to recognise a free one. Adding uses the first free place, and deleting clears the row.
-- `columns` are normal controls. Their places count from the start of the row. Two or three fit beside each other, and the rest is shown when the row is opened.
+- `columns` are normal controls. Their places count from the start of the row. Two that can be changed stand beside the name, and the rest is shown when the row is opened.
+- The line below the name shows up to five of the other columns, in their order, such as **Dane Axe, Attack 152, Speed 31**. In a narrow window there are three.
+- `line: true` is for an `info` that only stands at the end of this line, such as **2 Runes**. It is always there, also after five others, and not on the page of the row. Use it for one short text that sums something up.
 - A column that does not apply to a row, such as the damage of a potion, is empty there. A script returns `null` for it, and `when` does the same without a script.
 - `info` is a column that can only be read. `action` is a button for this row: `{ id: "repair", name: "Repair", kind: "action", run: "repair" }`. With `can`, a script says in which rows it exists. `flags` cannot be a column.
 - The first column is the name of the row. If it is a `choice`, **Add** opens its list with a search field.
@@ -499,7 +517,7 @@ For a script, a row is just its ID, or an object that says more:
 | Field | Meaning |
 |---|---|
 | `id` | Required. A number or a text, unique in this table |
-| `group` | Heading above this row and the next ones with the same `group` |
+| `group` | Heading above this row and the next ones with the same `group`. See [Headings in a List](#headings-in-a-list) |
 | `level` | `0`, `1`, `2` … A higher level is indented below the row before it, and can be folded. For trees, such as regions, towns and their people |
 | `tag` | See [Filters](#filters) |
 | `delete` | `false` for a row that must stay, such as something the character is wearing. A text is shown as a warning before the row is deleted, such as **This belongs to a quest that may not finish** |
@@ -510,6 +528,16 @@ rows: (model, name) => [
   { id: "town-1-guards", level: 1, delete: false },
 ]
 ```
+
+#### Headings in a List
+
+Rows of a table and entries of `flags` with a `group` stand below a heading:
+
+- **From three headings on, they open and close.** Each one says how much is below it. In a list with more than 60 entries, they start closed. The editor does not have to do anything for that.
+- A search opens everything it finds. Sorting takes the headings away, because the rows are then in another order.
+- What the heading says is not repeated in the line below a name. A column with the kind, such as **Tattoos**, can stay: it is there again when the list is sorted.
+- **Max All**, **All On** and **All Off** also change what is below a closed heading.
+- Older versions than 1.6.0 show the headings, but they stay open.
 
 #### Tables Inside Rows
 
@@ -716,7 +744,7 @@ export const script = {
 Rules for scripts:
 
 1. **It runs in a browser engine without a page.** Standard JavaScript works, and besides it only `TextEncoder`, `TextDecoder`, `WebAssembly`, `structuredClone`, `atob` and `btoa`. There is no `document`, no `window`, no `console`, no `setTimeout`, nothing of Node and no internet. The test tool has only the same.
-2. **Same in, same out.** No clock, no random numbers. For **Undo**, the app opens the original again and repeats the other changes. The same steps have to give the same bytes and the same IDs of rows.
+2. **Same in, same out.** No clock, no random numbers. For **Undo**, after a restart, and when the player changes the same thing a second time, the app opens the original again and repeats the changes. The same steps have to give the same bytes and the same IDs of rows.
 3. `open` followed by `close` without a change gives the same content.
 4. If something is unexpected, `throw new Error("…")` with a sentence that a player understands. Never carry on.
 5. Whoever changes the length of a record corrects every size above it.
@@ -741,16 +769,19 @@ Rules for scripts:
 - A game without an editor only has the hex editor, without tabs.
 - A file that no entry in `files` fits, or that does not pass its `check`, opens in **Advanced**. **Editor** is grey and says why.
 - A save with a warning, such as an unknown version, opens normally with a line at the top. The app asks once before the first change is saved.
-- With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page.
+- A table or `flags` with up to 8 entries stands on the page of its group. A longer one has a page of its own, unless it is the only one in the group.
+- With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page. If the app is closed by iPadOS, it offers to restore them when the same file is opened again.
 - **Advanced** shows the file as it is stored. If it is compressed, the values of the controls cannot be found there.
 
 **Changing a save**
 
 1. The app works on a copy. **Original from PS5** always stays.
-2. Nothing is written until the player saves. The button shows the number of changes, and each one can be undone.
-3. When saving, the app corrects sizes and checksums, and opens the result again.
-4. Every control has to show the same as before saving. If one does not, nothing is saved, and the app names it.
-5. The save is then marked as edited. It is encrypted as part of **Upload to PS5**.
+2. Nothing is written until the player saves. The button shows the number of changes. **Undo** and **Redo** go one change back and forward. All three are only there when there is something to save, undo or redo. Holding a minus or plus, **Max All** and an action are one change each.
+3. Taking a change back is no change. If a player swaps a sword for an axe and picks the sword again, it is the same sword with its level. A script does not have to remember anything for that, because the app opens the original again. Version 1.5.0 did not do this yet.
+4. If the first column of a row is a `choice` and the player picks another item, the changes made to the last one go with it.
+5. When saving, the app corrects sizes and checksums, and opens the result again.
+6. Every control has to show the same as before saving. If one does not, nothing is saved, and the app names it.
+7. The save is then marked as edited. It is encrypted as part of **Upload to PS5**.
 
 **When an editor has a mistake**
 
@@ -1052,7 +1083,8 @@ Before an editor goes into the folder `Editors`:
 - [ ] Every control was proven with at least two saves
 - [ ] `min` and `max` fit in the save, and `game` holds the limits of the game if they are known
 - [ ] Groups have an `icon` (recommended), many groups have an `area`, and long pages have sections
-- [ ] Every **Max All** says what it raises, with `allName` and until then in the `detail` of the list
+- [ ] Every **Max All** says what it raises, with `allName`
+- [ ] What is risky and was never tried in the game has `untested`
 - [ ] No save, account ID, user name or personal key is in the file
 - [ ] Names in lists are the names from the game
 - [ ] No `id` has changed since the last version, and `version` has gone up
@@ -1375,19 +1407,26 @@ function divided(e) {
   const bare = (e.groups || []).filter((g) => g.icon === undefined).map((g) => g.name); if (bare.length) notes.push(`No symbol: ${bare.join(", ")}. An icon is recommended.`);
   for (const a of new Set(apart((e.groups || []).map((g) => g.area)))) bad(`The groups of the area ${a} have to stand together.`);
   for (const g of e.groups || []) {
-    const at = `Group ${g.name}`, controls = g.controls || [], used = new Set(controls.map((c) => c.section));
+    named(`Group ${g.name}`, g); const at = `Group ${g.name}`, controls = g.controls || [], used = new Set(controls.map((c) => c.section));
     helped(at, g.help); if (g.icon !== undefined && !ICONS.includes(g.icon)) bad(`${at}: there is no symbol ${g.icon}.`);
     for (const s of new Set(apart(controls.map((c) => c.section)))) bad(`${at}: the controls of the section ${s} have to stand together.`);
     for (const [name, s] of Object.entries(g.sections || {})) {
       if (!used.has(name)) bad(`${at}: no control is in the section ${name}.`);
-      helped(`${at}, ${name}`, s.help); noted(`${at}, ${name}`, s.note);
+      helped(`${at}, ${name}`, s.help); noted(`${at}, ${name}`, s.note); named(`${at}, ${name}`, s);
       const numbers = controls.filter((c) => c.section === name && c.kind === "number");
       if (s.all && !numbers.length) bad(`${at}, ${name}: Max All needs numbers.`);
       if (s.all) for (const c of numbers) limited(`${at}, ${c.id}`, c);
     }
-    const inside = (c, where) => { helped(where, c.help); for (const k of c.columns || []) { if (k.section !== undefined) bad(`${where}, ${k.id}: a column has no section.`); if (k.kind === "number" && k.all) limited(`${where}, ${k.id}`, k); inside(k, `${where}, ${k.id}`); } };
-    for (const c of controls) { if (c.kind === "number" && c.all) bad(`${at}, ${c.id}: Max All is for a section or a column.`); inside(c, `${at}, ${c.id}`); }
+    const inside = (c, where) => { helped(where, c.help); for (const k of c.columns || []) { if (k.section !== undefined) bad(`${where}, ${k.id}: a column has no section.`); named(`${where}, ${k.id}`, k, true); if (k.line !== undefined && k.kind !== "info") bad(`${where}, ${k.id}: only an info can have line.`); if (k.kind === "number" && k.all) limited(`${where}, ${k.id}`, k); inside(k, `${where}, ${k.id}`); } };
+    for (const c of controls) { if (c.kind !== "flags") named(`${at}, ${c.id}`, c); if (c.kind === "number" && c.all) bad(`${at}, ${c.id}: Max All is for a section or a column.`); inside(c, `${at}, ${c.id}`); }
   }
+}
+/** What the button for Max All says, and the label Not Tested. */
+function named(where, x, column) {
+  if (x.allName !== undefined && (typeof x.allName !== "string" || !x.allName.trim() || x.allName.length > 20)) bad(`${where}: allName has to be a text of up to 20 characters.`);
+  if (x.allName !== undefined && x.all !== true) bad(`${where}: allName needs all: true beside it.`);
+  if (column && x.all === true && !x.allName) notes.push(`${where}: Max All does not say what it raises. Give it an allName, such as "Max ${x.name}".`);
+  if (x.untested !== undefined && typeof x.untested !== "boolean") bad(`${where}: untested has to be true or false.`);
 }
 function limited(where, c) { if (!c.game && !c.tried && c.limits !== "script") bad(`${where}: Max All needs the limit of the game, so game, tried or limits: "script".`); }
 function tagged(e, where, tag) { if (tag !== undefined && !e.filters?.some((f) => f.tag === tag)) bad(`${where}: the tag ${tag} has no filter.`); }

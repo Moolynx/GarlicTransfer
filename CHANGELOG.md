@@ -2,6 +2,28 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.6.0
+
+1 January 2027, based on GarlicTransfer 0.4.37
+
+**Editors**
+- **Numbers** are in small boxes. A tap opens the keyboard, and a minus and a plus appear beside the box. Holding one runs to the limit of the game. A slider is only there when the editor asks for one.
+- **Drop-downs** have no box any more, so there is more room for names.
+- **Undo and Redo** go one change back and forward. They replace Undo All. Together with Save, they are only there when something was changed.
+- **Max All** raises a whole section or a column to the limit of the game, where the editor offers it. It can say what it raises, such as **Max Level**.
+- **Not Tested** marks what nobody has tried in the game yet.
+- Pages can have sections, explanations behind an ⓘ, and notes in green, orange or red. The list of groups can have headings and symbols.
+- Short lists stand on the page of their group, with their buttons beside the heading.
+- **Long lists with several headings** open and close, and every heading says how much is below it.
+- A line in a list can end with a short summary, such as the number of runes in a weapon.
+- Swapping an item and taking the swap back leaves the item as it was. Before, it could lose its level without a word.
+- Changes that are not saved yet survive when iPadOS closes the app. It offers to restore them when the same file is opened again.
+- The newest file of a save opens right after an editor was loaded for the first time.
+
+**Re-sign and Change Region**
+- Both windows are larger.
+- From the page of a game, Re-sign only shows this game, and Change Region starts with it.
+
 ## 1.5.0
 
 31 December 2026, based on GarlicTransfer 0.4.37

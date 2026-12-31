@@ -8,19 +8,11 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 Collected so far, not built yet.
 
-- [ ] **A larger window for Re-sign.** It is as small as a question now, although it lists saves. It gets the size of Upload to PS5.
-- [ ] **Re-sign from a game only shows this game.** Opened from Manage on the page of a game, the window lists the saves of all games. The button on the page with all games keeps the whole list.
-- [ ] **Coloured notes in editors.** A line below the description in green, orange or red, such as **May be unstable**. The editor says what it means, and the app picks the colour. The fields for this and for the next four points are already in the [Editor Guide](Editors/Editor%20Guide.md#dividing-a-page), and version 1.5.0 leaves them out.
-- [ ] **Sections on a page of an editor.** A small heading with a gap above it, such as **Attributes**, for controls that belong together.
-- [ ] **Headings and symbols in the list of groups.** Many groups become a few blocks. The app has a fixed set of symbols, and the editor picks one by name.
-- [ ] **An explanation behind an ⓘ.** For a group, a section or a control. The text opens below the name.
-- [ ] **Max All.** One tap sets all numbers of a section, or of a column in all rows that are shown, to the limit of the game. Only where the editor asks for it, because higher is not always better. It counts as one change.
-- [ ] **Short lists open right away.** Up to about eight rows, a list stands on the page of its group and not on a page of its own. This is automatic.
-- [ ] **Minus and plus inside every number box of the editor.** A box only shows its number. One tap opens the keyboard with the number selected, and minus and plus appear at the two ends of the box, without anything moving. A tap on them changes the number by one step. Holding runs to the lowest or highest value within about two seconds and stops there, or wherever the finger lets go. The end is the limit of the game, and more than that has to be typed. The keyboard stays until somebody taps somewhere else, and the box is never behind it. The editors do not need a change for this.
-- [ ] **Undo and Redo in the editor, too.** One change at a time, the same two buttons as in Advanced. Until now, the tab Editor only has Undo All. One hold on minus or plus and one Max All are one step each. Undo All goes, because leaving without saving does the same.
-- [ ] **A slider only when the editor asks for it.** Until now, small ranges get one automatically. Then only `look: "slider"` does, beside the box with minus and plus. The Editor Guide changes together with the app.
-- [ ] **Change Region from a game starts with this game.** It has the same problem as Re-sign.
-- [ ] **Unsaved changes survive in the background.** When iPadOS ends the engine of an editor to free memory, changes that were not saved are lost. The app could remember the steps and repeat them.
+- [ ] **Bug: the covers slide when two fingers zoom them.** The page is stretched around the place where the fingers start, and the scroll position is not kept when the number of columns changes. The top left corner should stay where it is, with the same cover in it, as in the Photos app.
+- [ ] **Bug: Last Copied in Pick Your Games is not always right.** The date comes from the imported saves that are still on the iPad, so an older one can come back. It should be remembered by itself.
+- [ ] **One Add All for a list.** A table can say that each thing exists only once. The app then does not offer what is already there, and **Add All** adds what the list shows, with its search and filters. It replaces a button for every kind, such as the six in the collection of Assassin's Creed Valhalla.
+- [ ] **Two small things for editors.** The date of a save can also be a number in UTC, and `tried` can be a single value.
+- [ ] **A save opens without waiting for GitHub.** Until now, the app first asks whether there is a newer editor. It could open right away with the one on the iPad and ask in the background. If there is a newer one, the page changes to it, unless something was changed already.
 
 ### Later
 
@@ -31,7 +23,7 @@ Collected so far, not built yet.
 
 These parts passed their tests on a simulated iPad with a pretend PS5 and a pretend GarlicSaves. They still have to prove themselves on real ones.
 
-- **The editor for Kingdom Come: Deliverance II.** Whether every change loads in the game.
+- **The editors for Kingdom Come: Deliverance II and Assassin's Creed Valhalla.** Whether every change loads in the game.
 - **Smooth pinch** on a real iPad: how it feels, and whether a longer pause or a larger step is needed.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
@@ -85,6 +77,8 @@ Not tested at all yet:
 - Every editor has a version, which is shown on its page, such as **Editor 1.0, beta**.
 - An editor runs in a web view without a page and without access to the internet. The app draws the page, so every game looks the same.
 - An editor may offer any value the save can hold. The app warns, and the player decides.
+- What the groups are called, their order and their symbols are up to the editor. The guide only recommends.
+- What is shown, what is counted and what is saved are always the same. When a change is taken back or made again, the app opens the original and repeats the other changes, because a script can change more than one value.
 - Nothing is written before **Save**. The app opens the result again and compares every value first.
 - Files up to 64 MB open in the editor. Larger ones only open in **Advanced**.
 
@@ -293,8 +287,9 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 | Advanced, as a tab beside Editor | Expert |
 | Hex Editor, where the game has no editor | |
 | Open in Editor | Edit |
-| Undo All | Reset |
-| Outside the limits of the game, Never tried in the game | Invalid |
+| Max All, or what it raises, such as Max Level | Maximum, Best Values |
+| Outside the limits of the game | Invalid |
+| Not Tested | Never tried, Beta. Beta is for a whole editor |
 
 ### Covers
 
@@ -386,7 +381,7 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 | Window | Size |
 |---|---|
 | All windows | 580 × 600 |
-| Pick Your Games, Backup / Restore, Upload to PS5 | 860 × 760 |
+| Pick Your Games, Backup / Restore, Upload to PS5, Re-sign, Change Region | 860 × 760 |
 
 - The title is at the top left and the X at the top right.
 - Closing a window never stops a job. The bar at the bottom brings it back.
@@ -441,13 +436,22 @@ Every window that lists steps uses the same signs:
 
 ### The Editor
 
-- The tabs **Editor** and **Advanced** are at the top, with Undo All and Save beside them. Save shows the number of changes.
+- The tabs **Editor** and **Advanced** are at the top. Undo, Redo and Save are beside them, but only when there is something to undo, redo or save. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
 - The box below them changes the file: the five newest, then the older ones by what they are about, with a search. The other saves of the same date are below.
-- The groups of the editor are on the left, with the number of changes in each. In a narrow window, they are a menu.
-- One long list stands on the page of its group. Several get a page of their own.
+- The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a menu.
+- A list with up to eight entries stands on the page of its group, and so does a longer one if it is the only list there. Other long ones get a page of their own.
+- A long list with three or more headings opens and closes them, as a tree does. With more than 60 entries, they start closed. A search opens what it finds.
+- **A number is a small box that only shows its value.** A tap opens the keyboard with the number selected, and a minus and a plus appear beside the box: on both sides in a list, and to the left on a page, where the box ends at the edge. Their place is always free, so nothing moves for that. All boxes of a column or a page are the same width. A tap on them is one step, and holding runs to the limit of the game in about two seconds. More than that has to be typed. The keyboard stays until a tap somewhere else.
+- **A drop-down has no box,** only its value and an arrow. The grey text of a value that cannot be changed has no arrow.
+- A slider is only there when the editor asks for it. It stands beside the box.
+- A section has a small heading with a gap above it. **Max All** is at its right end. A short list has its buttons beside its heading, a long one beside its search.
+- Explanations are behind an ⓘ and open below the name. They are not in a window, so the control stays in sight.
+- Notes of the editor are green, orange or red. The app has the colours, and the words say everything without them.
 - A row shows two values that can be changed at once. The arrow opens everything else in it.
-- What was changed is gold. A value the game itself does not allow says so in orange, and the app asks once before saving it.
+- What was changed is gold: the value, the number of changes beside its group, and Save. No old values and no other marks, because that gets too busy.
+- A value the game itself does not allow says so in orange. What nobody has tried in the game has the label **Not Tested**, an orange outline without a filling, so that it does not look like a button. The app asks once before it saves either of them.
 - With unsaved changes, the app asks before the file or the tab changes, or the page closes.
+- iPadOS can end the web view of an editor, or the whole app. The app remembers every step and repeats it. After a restart of the app, it asks once whether to restore the changes. If the file itself has changed since then, they are gone.
 
 ### Activity and Log
 
