@@ -151,23 +151,21 @@ struct PanelMenuLines: View {
 // MARK: Why something cannot be used
 
 @MainActor extension Model {
-    /// The app works on something else.
-    var busyWords: String? { busy || shelving ? "Wait until the other work is done" : nil }
-    /// Why nothing can be imported from the PS5 right now.
+    /// Somebody has to wait for the jobs of these saves. Other saves do not matter.
+    func lockedWords(_ entries: [SaveEntry]) -> String? { isLocked(entries) ? "Wait until its job is done" : nil }
+    /// Why nothing can be imported from the PS5 right now. While it does something else, the import can wait in the queue.
     var importObstacle: String? {
+        if transferring { return transferKind == .pair ? "Wait until your PS5 is paired" : nil }
         if canDownload { return nil }
-        if working { return String(workingWords.dropLast()) }
         if !signedIn { return "Sign in to GarlicSaves first" }
         if searching { return "Searching for your PS5" }
         guard let console = selectedConsole else { return "Your PS5 was not found" }
         return console.isPaired ? "Your PS5 is not ready" : "Pair your PS5 in Settings first"
     }
-    /// Why nothing can be uploaded right now.
-    var uploadObstacle: String? { working ? String(workingWords.dropLast()) : nil }
     func decryptObstacle(_ entry: SaveEntry?) -> String? {
         if let blocked = entry?.original?.blocked { return blocked.hasSuffix(".") ? String(blocked.dropLast()) : blocked }
         if !signedIn { return "Sign in to GarlicSaves first" }
-        return canDecrypt ? nil : "Wait until the other work is done"
+        return canDecrypt ? entry.flatMap { lockedWords([$0]) } : "The list of your saves could not be read"
     }
 }
 
@@ -175,7 +173,7 @@ struct PanelMenuLines: View {
 
 @MainActor func getLines(_ model: Model, _ actions: PadActions) -> [PanelLine] {
     var lines = [PanelLine("Import from PS5", "", "gamecontroller", off: model.importObstacle) { actions.download() },
-                 PanelLine("Import from Files", "", "folder", off: model.busy ? model.busyWords : nil) { actions.pickFiles() }]
+                 PanelLine("Import from Files", "", "folder") { actions.pickFiles() }]
     if model.cloud.allowed { lines.append(PanelLine("Import from Cloud", "", "cloud") { actions.showCloud() }) }
     lines.append(PanelLine("Import from Community", "", "person.2") { actions.go(.community) })
     return lines
@@ -185,31 +183,28 @@ struct PanelMenuLines: View {
 @MainActor func gameLines(_ model: Model, _ game: GameEntries, _ actions: PadActions, select: (() -> Void)? = nil) -> [PanelLine] {
     var lines: [PanelLine] = []
     if let select { lines.append(PanelLine("Select Saves", "", "checkmark.circle") { select() }) }
-    else { lines.append(PanelLine("Upload to PS5", "", "arrow.up.to.line", off: model.uploadObstacle) { actions.send(SendChoice(game.id)) }) }
+    else { lines.append(PanelLine("Upload to PS5", "", "arrow.up.to.line") { actions.send(SendChoice(game.id)) }) }
     if model.canBackUp(game) { lines.append(PanelLine("Backup / Restore", "", "clock.arrow.circlepath") { actions.backups(game.id, nil) }) }
     lines.append(PanelLine("Region / Re-sign", "", "arrow.left.arrow.right") { actions.region(game.id) })
-    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete(game.entries) ? nil : "Wait until the other work is done", final: true, apart: true) { actions.ask(model.question(deletingAllOf: game)) })
+    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete(game.entries) ? nil : "Wait until its job is done", final: true, apart: true) { actions.ask(model.question(deletingAllOf: game)) })
     return lines
 }
 /// What can be done with the saves of one date.
 @MainActor func dayLines(_ model: Model, _ version: GameVersion, _ actions: PadActions) -> [PanelLine] {
     let locked = Set(version.entries.filter { $0.step == .decrypt }.compactMap(\.original).filter { $0.blocked == nil }.map(\.id))
-    var lines = [PanelLine("Upload to PS5", "", "arrow.up.to.line", off: model.uploadObstacle) { actions.send(SendChoice(version)) }]
+    var lines = [PanelLine("Upload to PS5", "", "arrow.up.to.line") { actions.send(SendChoice(version)) }]
     if !locked.isEmpty { lines.append(PanelLine("Decrypt All", "", "lock.open", off: model.decryptObstacle(nil)) { model.decrypt(locked) }) }
-    lines.append(PanelLine("Export", "", "square.and.arrow.up", off: model.busyWords) { actions.ask(model.exportQuestion(version, actions)) })
-    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete(version.entries) ? nil : "Wait until the other work is done", final: true, apart: true) { actions.ask(model.question(deleting: version)) })
+    lines.append(PanelLine("Export", "", "square.and.arrow.up") { actions.ask(model.exportQuestion(version, actions)) })
+    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete(version.entries) ? nil : "Wait until its job is done", final: true, apart: true) { actions.ask(model.question(deleting: version)) })
     return lines
 }
 /// What can be done with a save while something is done with it, or while it waits for that.
 @MainActor func workLines(_ model: Model, _ entry: SaveEntry, _ work: EntryWork, _ actions: PadActions) -> [PanelLine] {
     var lines: [PanelLine] = []
-    let waits = model.waitingForPS5.contains(work.operation)
     if work.running { lines.append(PanelLine("Show Progress", "", "list.bullet.rectangle") { actions.showWork() }) } else {
-        lines.append(PanelLine(model.restingWork?.interrupted == true ? "Resume" : "Start", "", "play", off: waits ? "Starts when your PS5 is done" : model.busyWords ?? (model.signedIn ? nil : "Sign in to GarlicSaves first")) { model.start(work.operation) })
+        lines.append(PanelLine(model.restingWork?.interrupted == true ? "Resume" : "Start", "", "play", off: model.signedIn ? nil : "Sign in to GarlicSaves first") { model.resume() })
     }
-    if let job = model.waitingJob(of: entry) {
-        lines.append(PanelLine("Cancel", "", "xmark", off: model.canTakeOut(job) ? nil : "Wait until the other work is done") { Task { await model.takeOut([job.id]) } })
-    }
+    if let job = model.waitingJob(of: entry) { lines.append(PanelLine("Cancel", "", "xmark", off: model.canTakeOut(job) ? nil : "Something else was made from it") { model.drop(job.id) }) }
     return lines
 }
 /// What can be done with one save. A tap on it opens the editor, so that is not in here.
@@ -221,12 +216,12 @@ struct PanelMenuLines: View {
     } else if entry.step == .decrypt {
         lines.append(PanelLine("Decrypt", "", "lock.open", off: model.decryptObstacle(entry)) { if let id = entry.original?.id { model.decrypt([id]) } })
     }
-    if let version { lines.append(PanelLine("Upload to PS5", "", "arrow.up.to.line", off: model.uploadObstacle) { actions.send(model.sending(entry, version)) }) }
+    if let version { lines.append(PanelLine("Upload to PS5", "", "arrow.up.to.line") { actions.send(model.sending(entry, version)) }) }
     if entry.editable != nil { lines.append(PanelLine("Restore", "", "clock.arrow.circlepath", off: model.canRestore(entry) ? nil : "No edits and no backups") { actions.backups(entry.gameID, entry.id) }) }
     // Above its files there is a button for that.
-    if files != nil || entry.editable == nil { lines.append(PanelLine("Export", "", "square.and.arrow.up", off: model.busy ? model.busyWords : nil) { actions.ask(model.exportQuestion(entry, actions)) }) }
+    if files != nil || entry.editable == nil { lines.append(PanelLine("Export", "", "square.and.arrow.up") { actions.ask(model.exportQuestion(entry, actions)) }) }
     if files == nil || entry.editable == nil { lines.append(PanelLine("Details", "", "info.circle") { actions.details(entry) }) }
-    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete([entry]) ? nil : "Wait until the other work is done", final: true, apart: true) { actions.ask(model.question(deleting: entry)) })
+    lines.append(PanelLine("Delete", "", "trash", off: model.canDelete([entry]) ? nil : "Wait until its job is done", final: true, apart: true) { actions.ask(model.question(deleting: entry)) })
     return lines
 }
 @MainActor extension Model {

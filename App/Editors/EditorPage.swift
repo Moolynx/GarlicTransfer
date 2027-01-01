@@ -183,12 +183,12 @@ struct EditorPage: View {
     private var exportLines: [PanelLine] {
         var lines = [PanelLine("Export This File", "", "doc") { leave { model.exportFile(path, of: copy) } }]
         // The save has the name its page has. It can have many files.
-        if let entry = entry(copy) { lines.append(PanelLine("Export \(entry.title)", "", "folder", off: model.busyWords) { leave { question = model.exportQuestion(entry) { encrypt($0) } } }) }
+        if let entry = entry(copy) { lines.append(PanelLine("Export \(entry.title)", "", "folder") { leave { question = model.exportQuestion(entry) { encrypt($0) } } }) }
         return lines
     }
     private func offerExport() {
-        guard share == nil, question == nil, let made = model.readyExport else { return }
-        model.readyExport = nil
+        guard share == nil, question == nil, !model.readyExports.isEmpty else { return }
+        let made = model.readyExports.removeFirst()
         model.sharedFolder = made.folder
         share = made
     }
@@ -212,6 +212,8 @@ struct EditorPage: View {
         }.buttonStyle(.plain).disabled(off || !ready).accessibilityAddTraits(tab == value ? .isSelected : [])
     }
     private var tabs: some View { HStack(spacing: 0) { half("Editor", .editor); half("Advanced", .advanced) }.padding(3).background(Capsule().fill(look.raised)).animation(Motion.come, value: tab) }
+    /// GarlicSaves works on this save, so it stays as it is.
+    private var locked: Bool { model.isLocked(copy) }
     private var saveWords: LocalizedStringKey {
         guard tab == .editor, session.changes > 0, width >= 700 else { return "Save" }
         return session.changes == 1 ? "Save 1 Change" : "Save \(session.changes) Changes"
@@ -240,13 +242,13 @@ struct EditorPage: View {
                     }.padding(.trailing, 6)
                 }
             }
-            if dirty { PillButton(title: saveWords, look: look, style: .filled) { save() }.keyboardShortcut("s", modifiers: .command).disabled(model.busy || session.working) }
-            else if let unsent { PillButton(title: "Upload to PS5", look: look, style: .filled) { upload(model.sending(unsent.entry, unsent.version)) }.disabled(model.uploadObstacle != nil) }
+            if dirty { PillButton(title: saveWords, look: look, style: .filled) { save() }.keyboardShortcut("s", modifiers: .command).disabled(locked || session.working) }
+            else if let unsent { PillButton(title: "Upload to PS5", look: look, style: .filled) { upload(model.sending(unsent.entry, unsent.version)) } }
             PanelButton(look: look, lines: { exportLines }) { open in
                 ZStack {
-                    if model.exporting || model.offering > 0 { ProgressView() } else { Image(systemName: "square.and.arrow.up").font(.system(size: 17)).foregroundStyle(.secondary) }
+                    if model.offering > 0 { ProgressView() } else { Image(systemName: "square.and.arrow.up").font(.system(size: 17)).foregroundStyle(.secondary) }
                 }.frame(width: 44, height: 44).background(Circle().fill(open ? look.soft : .clear)).contentShape(Circle()).accessibilityLabel(Text("Export"))
-            }.disabled(!ready || problem != nil || model.sharing || model.offering > 0).padding(.trailing, -8)
+            }.disabled(!ready || problem != nil || model.offering > 0).padding(.trailing, -8)
         }.comes(dirty).comes(unsent == nil)
     }
     private var top: some View {
@@ -355,6 +357,7 @@ struct EditorPage: View {
             top
             if !tight { box }
             if ready, tab == .editor, !session.warning.isEmpty { line(session.warning, orange: true) }
+            if ready, dirty, locked { line("This save is still being worked on. You can save your changes when its job is done.", orange: true) }
             if ready, tab == .advanced, let refused { line(refused, orange: false) }
             // Editor and Advanced fade into each other.
             ZStack {
@@ -379,7 +382,7 @@ struct EditorPage: View {
         .onChange(of: session.notice) { _, notice in if let notice { question = .notice("Editor", notice); session.notice = nil } }
         .onChange(of: session.draft != nil) { _, there in if there, let draft = session.draft { offer(draft) } }
         .asks($question, look)
-        .onChange(of: model.readyExport?.id, initial: true) { _, id in if id != nil { offerExport() } }
+        .onChange(of: model.readyExports.count, initial: true) { _, count in if count > 0 { offerExport() } }
         .onChange(of: question == nil) { _, free in if free { offerExport() } }
         // The pages of the app lie below the editor and cannot show a window now.
         .sheet(item: $share, onDismiss: { model.cleanUp() }) { request in

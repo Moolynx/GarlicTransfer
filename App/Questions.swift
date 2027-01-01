@@ -186,11 +186,20 @@ extension Model {
         }
         return AppQuestion(title: title, answers: [.init(title: "Stop", detail: detail, final: true) { [weak self] in self?.stopTransfer() }])
     }
-    /// Asked before the app's own work ends, wherever the button is.
-    func stopQuestion(_ operation: GarlicCore.Operation) -> AppQuestion {
-        let doing = operation == .encrypt ? "Encrypting" : operation == .resign ? "Re-signing" : "Decrypting"
-        let answers = [AppQuestion.Answer(title: "Stop", detail: "The unfinished ones leave the queue.", final: true) { [weak self] in self?.stop(operation) }]
-        return AppQuestion(title: "Stop \(doing)?", message: "Finished saves stay. The others stay on this \(Here.device) as they were.", answers: answers)
+    private func verb(_ operation: GarlicCore.Operation?) -> String { operation == .encrypt ? "Encrypting" : operation == .resign ? "Re-signing" : operation == .decrypt ? "Decrypting" : "All Jobs" }
+    /// Asked before all the jobs for GarlicSaves end, wherever the button is.
+    var stopQuestion: AppQuestion {
+        let answers = [AppQuestion.Answer(title: "Stop", detail: "The unfinished ones leave the queue.", final: true) { [weak self] in
+            guard let self else { return }
+            if busy { stop() } else { Task { await self.takeOut(Set(self.resting.map(\.id))) } }
+        }]
+        return AppQuestion(title: "Stop \(verb(operation(of: shownWork)))?", message: "Finished saves stay. The others stay on this \(Here.device) as they were.", answers: answers)
+    }
+    /// Only one of them. The others go on.
+    func stopQuestion(_ item: WorkItem) -> AppQuestion {
+        let others = line.companions(of: item).count - 1
+        return AppQuestion(title: "Stop \(verb(item.operation))?", message: (others > 0 ? "\(others == 1 ? "1 other save is" : "\(others) other saves are") in the same job. " : "") + "The save stays on this \(Here.device) as it was. Other jobs go on.", answers: [
+            .init(title: "Stop", detail: "It leaves the queue.", final: true) { [weak self] in self?.drop(item.id) }])
     }
 }
 

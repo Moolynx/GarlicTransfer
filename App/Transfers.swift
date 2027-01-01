@@ -6,6 +6,17 @@ import GarlicCore
 /// rest of the app goes on: browsing, editing and exporting never have to wait.
 enum TransferKind { case pair, get, send }
 
+/// Something for the PS5 that was asked for while it did something else. Somebody has to do a few steps
+/// at the PS5 for it, so the app asks before it starts.
+struct NextTransfer: Identifiable {
+    enum Kind { case get, send(SendChoice) }
+    let id = UUID()
+    let kind: Kind
+    /// For its cover.
+    let game: String?
+    let title: String
+}
+
 /// Where getting saves is.
 enum GetPhase { case start, connecting, choosing, copying, closing, arrived, ended }
 
@@ -94,8 +105,8 @@ struct SendSubject {
 
     private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary) }
     /// "1.2 of 2 GB, 7.7 MB/s, about 2 minutes left"
-    static func words(_ now: Now) -> String {
-        TransferWords.line(now.done, now.total, speed: now.speed, left: now.left, size)
+    static func words(_ now: Now, short: Bool = false) -> String {
+        TransferWords.line(now.done, now.total, speed: now.speed, left: now.left, short: short, size)
     }
 }
 
@@ -117,11 +128,20 @@ struct TransferBarText {
     /// The PS5 needs the network, or keys from GarlicSaves, so the app's own jobs wait.
     var consoleBusy: Bool { transferring && !consoleWaits }
     var uploading: Bool { transferKind == .send }
-    /// Why an upload has to wait.
-    var workingWords: String { consoleWaits && !busy ? "Disconnect from PS5 first." : "Wait until the other work is done." }
     var canTransfer: Bool {
         guard let console = selectedConsole else { return false }
-        return !working && !searching && signedIn && console.isPaired
+        return !transferring && !searching && signedIn && console.isPaired
+    }
+    /// The PS5 does one thing at a time, so this one comes after it.
+    func queue(_ next: NextTransfer.Kind) {
+        switch next {
+        case .get:
+            guard !nextTransfers.contains(where: { if case .get = $0.kind { return true } else { return false } }) else { return }
+            nextTransfers.append(NextTransfer(kind: next, game: nil, title: "Import from PS5"))
+        case .send(let choice):
+            let game = choice.games.count == 1 ? choice.games.first : nil
+            nextTransfers.append(NextTransfer(kind: next, game: game, title: choice.games.count > 1 ? "Upload \(choice.games.count) Games to PS5" : "Upload to PS5"))
+        }
     }
     /// The name pages ask for when they offer "Get Saves".
     var canDownload: Bool { canTransfer }
@@ -178,7 +198,7 @@ struct TransferBarText {
     // MARK: One at a time
 
     private func transfer(_ kind: TransferKind, _ work: @escaping @MainActor () async throws -> Void) {
-        guard !working else { return }
+        guard !transferring else { return }
         // Pairing needs the same ports, and a PS5 that hands out saves looks for nobody.
         if kind != .send { closePorch() }
         transferring = true
@@ -205,6 +225,11 @@ struct TransferBarText {
             guard let self else { return }
             var worked = false
             do {
+                // What GarlicSaves has already comes back first. Nothing new begins.
+                if worker != nil {
+                    tell("Waiting for the job that is running")
+                    while worker != nil { try await Task.sleep(nanoseconds: 200_000_000) }
+                }
                 try await work()
                 try Task.checkCancellation()
                 worked = true
@@ -230,7 +255,9 @@ struct TransferBarText {
                 notify("The PS5 transfer stopped", "Open GarlicTransfer to see what happened.")
                 callWindow()
             }
-            startWaiting()
+            self.work()
+            tendTime()
+            if transferProblem == nil, !nextTransfers.isEmpty { notify("Your PS5 is free", "Open GarlicTransfer to go on with the next transfer.") }
         }
     }
 
@@ -253,31 +280,14 @@ struct TransferBarText {
         var words: [String] = [], number = 0
         for item in run.items.compactMap({ line[$0] }) {
             number += 1
-            words.append("\nSave \(number), \(gameID(of: item.id) ?? "no game"), \(run.operation.rawValue), \(size(workBytes(item)))" + (item.leader.map { $0 == item.id ? "" : ", uploaded together with another one" } ?? ""))
+            words.append("\nSave \(number), \(gameID(of: item.id) ?? "no game"), \(item.operation.rawValue), \(size(workBytes(item)))" + (item.leader.map { $0 == item.id ? "" : ", uploaded together with another one" } ?? ""))
             guard let trace = workProgress.traces[item.leader ?? item.id], item.leader == nil || item.leader == item.id else { continue }
             for step in trace.steps {
                 let running = !trace.isOver && step.ended == nil
-                words.append(([step.began.formatted(date: .omitted, time: .standard), step.title(run.operation, running: running) + ", " + WorkClock.text(step.seconds(Date()))] + step.facts(running: running, size: size)).joined(separator: "  "))
+                words.append(([step.began.formatted(date: .omitted, time: .standard), step.title(item.operation, running: running) + ", " + WorkClock.text(step.seconds(Date()))] + step.facts(running: running, size: size)).joined(separator: "  "))
             }
         }
         return report([hidingPeople(words.joined(separator: "\n")), ""], workLines)
-    }
-
-    // MARK: Decrypting waits for the PS5
-
-    /// Called by a job that wants GarlicSaves while the PS5 needs it too.
-    func waitForPS5(_ operation: GarlicCore.Operation) {
-        if !waitingForPS5.contains(operation) { waitingForPS5.append(operation) }
-        status = "Starts when your PS5 is done."
-    }
-
-    func startWaiting() {
-        guard !busy, !consoleBusy, !waitingForPS5.isEmpty else { return }
-        let operations = waitingForPS5
-        waitingForPS5 = []
-        launch { [self] in
-            for next in operations { try await run(next) }
-        }
     }
 
     // MARK: Pairing
@@ -357,7 +367,9 @@ struct TransferBarText {
         getStep = 3
         getPhase = .choosing
         if !getGames.isEmpty { notify("Import finished", "Your PS5 is still connected. Pick more games, or disconnect it to play.") }
-        startWaiting()
+        // Until somebody picked something, the jobs go on.
+        work()
+        tendTime()
         // The PS5 does not wait for ever. Say so once, half way.
         var called = false
         let started = Date()
@@ -519,8 +531,10 @@ struct TransferBarText {
         let service = Task { try await checkGarlicSaves { message in self.tell("[GarlicSaves] " + message) } }
         defer { service.cancel() }
         // The edits are still in their folders, so a missing backup is no reason to stop.
-        for set in sets { do { try await keepBackup(set.version, .upload) } catch is CancellationError { throw CancellationError() } catch { log("Backup", "No backup was made. " + error.localizedDescription) } }
-        let package = try await prepareUpload(sets)
+        let package = try await lane.run { [self] in
+            for set in sets { do { try await keepBackup(set.version, .upload) } catch is CancellationError { throw CancellationError() } catch { log("Backup", "No backup was made. " + error.localizedDescription) } }
+            return try await prepareUpload(sets)
+        }
         uploadFolder = package.folder
         try Task.checkCancellation()
         let games = package.upload.games

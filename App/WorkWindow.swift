@@ -3,30 +3,39 @@ import GarlicCore
 
 /// What the app decrypts, encrypts or re-signs at the moment, or did last.
 struct WorkRun: Equatable {
-    let operation: GarlicCore.Operation
     let items: [UUID]
 }
 
 extension Model {
     /// Work that stands still and can go on: interrupted or never started.
     struct RestingWork: Equatable {
-        let operation: GarlicCore.Operation
+        /// Nil for several kinds.
+        let operation: GarlicCore.Operation?
         let count: Int
         /// It ran before, so it goes on instead of starting.
         let interrupted: Bool
     }
     var restingWork: RestingWork? {
-        guard !busy else { return nil }
-        for operation in [GarlicCore.Operation.decrypt, .encrypt, .resign] {
-            let left = line.pending(operation).filter { $0.isOpen }
-            if !left.isEmpty { return RestingWork(operation: operation, count: left.count, interrupted: workRun?.operation == operation || left.contains { $0.state == .accepted }) }
-        }
-        return nil
+        let left = resting, kinds = Set(left.map(\.operation)), ran = Set(interrupted).union(busy ? [] : workRun?.items ?? [])
+        return left.isEmpty ? nil : RestingWork(operation: kinds.count == 1 ? kinds.first : nil, count: left.count, interrupted: left.contains { $0.state != .waiting || ran.contains($0.id) })
     }
     /// What the window shows: the work that runs or ran last, or else what is waiting.
     var shownWork: WorkRun? {
-        workRun ?? restingWork.map { rest in WorkRun(operation: rest.operation, items: line.pending(rest.operation).map(\.id)) }
+        guard !busy, case let left = resting.map(\.id), !left.isEmpty, Set(workRun?.items ?? []).isDisjoint(with: left) else { return workRun }
+        return WorkRun(items: left)
     }
+    /// What all of it is. Nil for several kinds.
+    func operation(of run: WorkRun?) -> GarlicCore.Operation? {
+        let all = Set(run?.items ?? []), kinds = Set(items.filter { all.contains($0.id) }.map(\.operation))
+        return kinds.count == 1 ? kinds.first : nil
+    }
+    /// The jobs of the upload that is being made ready, in their order.
+    var readyingWork: [UUID] {
+        let jobs = errands.filter(\.upload).reduce(into: Set<UUID>()) { $0.formUnion($1.jobs) }
+        return items.map(\.id).filter(jobs.contains)
+    }
+    /// It went wrong, or nobody knows what became of it, so somebody has to decide.
+    func isTroubled(_ item: WorkItem) -> Bool { [.failed, .lost].contains(item.state) || (item.state == .sending && !isLocked(item.id)) }
     /// The save a job is about, by the name it has on the pages.
     func workTitle(_ item: WorkItem) -> String {
         let root = rootSave(item.id), file = item.slot
@@ -72,6 +81,8 @@ struct WorkPage: View {
     @ObservedObject var work: WorkProgressStore
     let look: PadLook
     let hide: () -> Void
+    /// Only these, because the window is about nothing else.
+    var only: [UUID]?
     /// Something the window around it wants to say first.
     var note: Text?
     @Environment(\.ask) private var ask
@@ -79,13 +90,13 @@ struct WorkPage: View {
 
     private enum Stage { case waiting, running(WorkStep), done, failed(String) }
     private var items: [WorkItem] {
-        let ids = model.shownWork?.items ?? [], known = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ids = only ?? model.shownWork?.items ?? [], known = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return ids.compactMap { known[$0] }
     }
     private func state(_ item: WorkItem) -> Stage {
         if item.isDone { return .done }
-        if [.failed, .lost].contains(item.state) || (item.state == .sending && !model.busy) { return .failed(model.shown(item.trouble ?? model.words(for: item), privacy: privacyMode)) }
-        if model.busy, let step = work.step(item.leader ?? item.id) { return .running(step) }
+        if model.isTroubled(item) { return .failed(model.shown(item.trouble ?? model.words(for: item), privacy: privacyMode)) }
+        if let step = work.step(item.leader ?? item.id) { return .running(step) }
         return .waiting
     }
 
@@ -93,7 +104,7 @@ struct WorkPage: View {
 
     @ViewBuilder private func mark(_ state: Stage) -> some View {
         switch state {
-        case .waiting: Text(LocalizedStringKey(model.busy ? "Waiting" : "Interrupted")).font(.subheadline).foregroundStyle(.secondary)
+        case .waiting: Text(LocalizedStringKey(model.busy ? "Waiting" : model.restingWork?.interrupted == true ? "Interrupted" : "Not started")).font(.subheadline).foregroundStyle(.secondary)
         case .running(let step): Text(verbatim: "\(Int((min(1, max(0, step.jobShare)) * 100).rounded(.down)))%").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
         case .done: Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tone.green).accessibilityLabel(Text("Done"))
         case .failed: Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .medium)).foregroundStyle(Tone.orange).accessibilityLabel(Text("Failed"))
@@ -118,12 +129,12 @@ struct WorkPage: View {
 
     // MARK: Changing the region and re-signing
 
-    /// A copy is made for somewhere else, and the original stays.
-    private var makesCopy: Bool { !forUpload && (model.shownWork?.operation == .resign || items.contains { model.regionWords($0) != nil }) }
-    private var forUpload: Bool { model.isForUpload(model.shownWork) }
-    /// "Re-signing for Moo"
+    /// Copies are made for somewhere else, and the originals stay.
+    private var makesCopy: Bool { !forUpload && !items.isEmpty && items.allSatisfy { $0.operation == .resign || $0.passing == true || model.regionWords($0) != nil } }
+    private var forUpload: Bool { only != nil }
+    /// "Re-signing for Moo". Only where it is not clear from the title.
     private func purpose(_ item: WorkItem) -> String? {
-        guard forUpload else { return nil }
+        guard forUpload || Set(items.map(\.operation)).count > 1 else { return nil }
         if item.operation == .decrypt { return item.isDone ? "Decrypted" : "Decrypting" }
         let name = model.personName(item.account.lowercased()), done = item.isDone
         return (item.operation == .resign ? (done ? "Re-signed" : "Re-signing") : (done ? "Encrypted" : "Encrypting")) + (name.isEmpty ? "" : " for " + name)
@@ -173,7 +184,7 @@ struct WorkPage: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Your PS5 is still connected").font(.subheadline.weight(.medium))
-                Text(verbatim: "\(verb) carries on without it").font(.footnote).foregroundStyle(.secondary)
+                Text("The jobs carry on without it").font(.footnote).foregroundStyle(.secondary)
             }.lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
             RedButton(title: "Disconnect", sides: 20) { ask(model.disconnectQuestion) }.fixedSize()
@@ -182,31 +193,22 @@ struct WorkPage: View {
         .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 26) }
         .overlay(alignment: .bottom) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 26) }
     }
-    private var verb: String {
-        switch model.shownWork?.operation {
-        case .encrypt: return "Encrypting"
-        case .resign: return "Re-signing"
-        case .decrypt, nil: return "Decrypting"
-        }
-    }
-
     // MARK: Buttons
 
     /// Nothing is left that could go on.
-    private var over: Bool { !model.busy && !items.contains(where: \.isOpen) }
+    private func stopAll() { if model.busy { model.stop() } else { Task { await model.takeOut(Set(model.resting.map(\.id))) } } }
+    private var over: Bool { !forUpload && !model.busy && !items.contains(where: \.isOpen) }
     @ViewBuilder private var buttons: some View {
         if over {
             PillButton(title: "Done", look: look, style: .filled, height: ButtonHeight.main, wide: true, action: hide)
         } else {
             HStack(spacing: 12) {
                 RedButton(title: "Stop", height: ButtonHeight.main, wide: true) {
-                    guard let run = model.shownWork else { return model.pause() }
                     // The note above the button says what stays.
-                    if makesCopy { model.stop(run.operation); hide() } else { ask(model.stopQuestion(run.operation)) }
+                    if forUpload { model.stopReadying() } else if makesCopy { stopAll(); hide() } else { ask(model.stopQuestion) }
                 }
-                if model.busy { PillButton(title: "Hide", look: look, style: .soft, height: ButtonHeight.main, wide: true, action: hide) } else {
-                    PillButton(title: "Resume", look: look, style: .filled, height: ButtonHeight.main, wide: true) { if let run = model.shownWork { model.start(run.operation) } }
-                        .disabled(!model.signedIn || model.consoleBusy)
+                if model.busy || forUpload { PillButton(title: "Hide", look: look, style: .soft, height: ButtonHeight.main, wide: true, action: hide) } else {
+                    PillButton(title: model.restingWork?.interrupted == false ? "Start" : "Resume", look: look, style: .filled, height: ButtonHeight.main, wide: true) { model.resume() }.disabled(!model.signedIn)
                 }
             }
         }
@@ -216,14 +218,15 @@ struct WorkPage: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let note { note.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 2).padding(.bottom, 16) }
                     if let display = work.display {
                         VStack(alignment: .leading, spacing: 10) {
                             ProgressView(value: min(1, max(0, display.overall))).tint(look.accent)
                             Text(verbatim: display.figures).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
                         }.padding(.top, 4).padding(.bottom, 16)
                     }
-                    if let problem = model.problem, !model.busy { WindowNote(text: Text(verbatim: problem.title + ". " + problem.advice), look: look).padding(.bottom, 16) }
+                    if let note { note.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 2).padding(.bottom, 16) }
+                    if model.busy, model.consoleBusy, work.display == nil { WindowNote(text: Text("This starts when your PS5 is done."), look: look).padding(.bottom, 16) }
+                    if let problem = model.problem { WindowNote(text: Text(verbatim: problem.title + ". " + problem.advice), look: look).padding(.bottom, 16) }
                     ForEach(items) { row($0) }
                     if makesCopy, items.count == 1 { steps(items[0]) }
                     Rectangle().fill(look.line).frame(height: 1)
@@ -241,7 +244,7 @@ struct WorkPage: View {
             buttons.padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }
         // Whoever comes here after something went wrong wants to know why.
-        .onChange(of: model.problem != nil || (!model.busy && work.traces.values.contains { $0.steps.last?.trouble != nil }), initial: true) { _, wrong in if wrong { open = true } }
+        .onChange(of: model.problem != nil || items.contains { model.isTroubled($0) && work.traces[$0.leader ?? $0.id]?.steps.last?.trouble != nil }, initial: true) { _, wrong in if wrong { open = true } }
     }
 }
 
@@ -252,16 +255,16 @@ struct WorkWindow: View {
     let close: () -> Void
 
     private var title: LocalizedStringKey {
-        guard let run = model.shownWork else { return model.busy ? "Preparing Your Saves" : "Nothing Is Running" }
-        let count = run.items.count, going = model.busy || model.restingWork?.operation == run.operation
-        let failed = going ? 0 : model.items.filter { run.items.contains($0.id) && !$0.isDone }.count
+        guard let run = model.shownWork, !run.items.isEmpty else { return model.busy ? "Preparing Your Saves" : "Nothing Is Running" }
+        let count = run.items.count, going = model.busy || model.items.contains { run.items.contains($0.id) && $0.isOpen }, jobs = model.items.filter { run.items.contains($0.id) }
+        let failed = going ? 0 : jobs.filter { !$0.isDone }.count
         if failed > 0 { return failed == 1 ? "1 Save Did Not Work" : "\(failed) Saves Did Not Work" }
-        if model.isForUpload(run) { return going ? "Preparing Your Saves" : "Your Saves Are Ready" }
-        if model.items.contains(where: { run.items.contains($0.id) && model.regionWords($0) != nil }) { return going ? "Changing the Region" : "Region Changed" }
-        switch run.operation {
+        if jobs.allSatisfy({ $0.passing == true || model.regionWords($0) != nil }), jobs.contains(where: { $0.passing != true }) { return going ? "Changing the Region" : "Region Changed" }
+        switch model.operation(of: run) {
         case .decrypt: return going ? (count == 1 ? "Decrypting Your Save" : "Decrypting \(count) Saves") : "Decrypting Is Done"
         case .encrypt: return going ? (count == 1 ? "Encrypting Your Save" : "Encrypting \(count) Saves") : "Encrypting Is Done"
         case .resign: return going ? (count == 1 ? "Re-signing Your Save" : "Re-signing \(count) Saves") : "Re-signing Is Done"
+        case nil: return going ? "Working on \(count) Saves" : "Your Saves Are Done"
         }
     }
 

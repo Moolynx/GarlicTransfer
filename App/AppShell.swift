@@ -29,7 +29,8 @@ private struct OwnTextSize: ViewModifier {
 /// until the last one is gone.
 private enum AppWindow: Identifiable {
     case get, send, work, setup, local, status, activity, cloud, cloudJob
-    case account(HandoffDraft)
+    /// With what happens once the saves are ready.
+    case account(HandoffDraft, (@MainActor (Set<UUID>) -> Void)?)
     /// Starts with this game, or with any.
     case region(String?)
     /// A shared save of another region needs the key of the user's own one.
@@ -51,7 +52,7 @@ private enum AppWindow: Identifiable {
         case .activity: return "activity"
         case .cloud: return "cloud"
         case .cloudJob: return "cloud job"
-        case .account(let draft): return "account" + draft.id.uuidString
+        case .account(let draft, _): return "account" + draft.id.uuidString
         case .key(let shared, _): return "key" + shared.place.path
         case .facts(let entry): return "facts" + entry.id.uuidString
         case .backups(let game, let save): return "backups" + game + (save?.uuidString ?? "")
@@ -111,9 +112,8 @@ private enum AppWindow: Identifiable {
     }
     /// The share window comes once the window of the export is gone.
     private func offerExport() {
-        guard !covered, let ready = model.readyExport else { return }
-        model.readyExport = nil
-        model.saveExport = ready
+        guard !covered, !model.readyExports.isEmpty else { return }
+        model.saveExport = model.readyExports.removeFirst()
     }
     /// The PS5 status, below its button where there is one.
     private func showStatus() {
@@ -133,9 +133,10 @@ private enum AppWindow: Identifiable {
     }
     private func closed() {
         // The upload window forgets its games only when nothing is on its way.
-        if window == nil, !model.working, model.transferProblem == nil, !comeBack, nextWindow == nil { choice = SendChoice() }
+        if window == nil, !model.transferring, !model.readying, model.transferProblem == nil, !comeBack, nextWindow == nil { choice = SendChoice() }
         offerExport()
-        guard !covered, let next = nextWindow else { return }
+        guard !covered else { return }
+        guard let next = nextWindow else { return nextTransfer() }
         nextWindow = nil
         // By now the PS5 may be done without help.
         if !nextCalled || model.transferring || model.transferProblem != nil { window = next }
@@ -158,92 +159,60 @@ private enum AppWindow: Identifiable {
         if model.transferKind == .pair || (model.transferProblem != nil && lastKind == .pair) { openSettings(.console) } else { open(lastKind == .send ? .send : .get) }
     }
 
-    // MARK: One job after the other
+    /// What was asked for while the PS5 did something else. Its window asks before anything starts.
+    private func nextTransfer() {
+        guard !covered, !comeBack, nextWindow == nil, !model.transferring, !model.readying, model.transferProblem == nil, !model.nextTransfers.isEmpty else { return }
+        switch model.nextTransfers.removeFirst().kind {
+        case .get: importFromPS5()
+        case .send(let choice): send(choice)
+        }
+    }
+    /// The PS5 does one thing at a time.
+    private func later(_ next: NextTransfer.Kind) -> AppQuestion {
+        let what: String, now = model.transferKind == .get ? "the Import" : model.transferKind == .pair ? "Pairing" : "This Upload"
+        switch next { case .get: what = "Import"; case .send: what = "Upload" }
+        return AppQuestion(title: "\(what) After \(now)?", message: "Your PS5 does one thing at a time. The app asks you again before it starts.", answers: [
+            .init(title: "Add to the Queue", detail: "Activity shows what comes next") { model.queue(next) }])
+    }
 
-    /// What still has to be encrypted, and for whom.
-    @State private var jobs: [(saves: Set<UUID>, account: String)] = []
-    /// Open the upload window with these once every save is ready.
-    @State private var uploadAfter = false
-    @State private var uploadReady: Set<UUID> = []
-    /// The upload window was hidden while its saves were being encrypted.
+    // MARK: Encrypting, and what comes after it
+
+    /// The upload window was hidden while its saves were being made ready.
     @State private var comeBack = false
     @State private var choice = SendChoice()
-    /// Export the encrypted save as soon as it is ready.
-    @State private var exportAfter = false
 
-    /// Encrypts for the account each save came from.
-    private func encryptForOwners(_ ids: Set<UUID>) {
-        guard model.canDecrypt else { return }
-        var accounts: [String: Set<UUID>] = [:], unknown = Set<UUID>()
-        for id in ids {
-            if let account = model.originalAccount(of: [id]) { accounts[account, default: []].insert(id) } else { unknown.insert(id) }
-        }
-        jobs = accounts.sorted { $0.key < $1.key }.map { (saves: $0.value, account: $0.key) }
-        uploadReady = []
-        uploadAfter = false
-        exportAfter = false
-        // Without a known account, ask who the save is for.
-        if unknown.isEmpty { runNext() } else { open(.account(HandoffDraft(saves: unknown, continuing: true))) }
-    }
-    private func forget() {
-        jobs = []
-        uploadAfter = false
-        uploadReady = []
-        comeBack = false
-        exportAfter = false
-    }
-    private func runNext() {
-        guard !model.busy else { return }
-        guard !jobs.isEmpty else { return finishJobs() }
-        let job = jobs.removeFirst()
-        model.encrypt(Array(job.saves), for: job.account, start: true)
-        // Not started and not waiting for the PS5 either: there is nothing to come back for.
-        if !model.busy, model.waitingForPS5.isEmpty { forget() }
-    }
-    private func finishJobs() {
-        if comeBack { comeBack = false; open(.send); return }
-        guard uploadAfter, !uploadReady.isEmpty else { return }
-        let ready = uploadReady
-        forget()
-        guard let version = model.version(with: ready) else { return }
-        // A shared save is a save of its game now.
-        if page == .community { page = .game(version.game) }
-        send(SendChoice(version))
-    }
-    private func workEnded() {
-        // The last results may arrive in the same update as this change.
-        if uploadAfter, let work = model.finishedWork, work.operation == .encrypt { uploadReady.formUnion(work.saves) }
-        if model.problem != nil {
-            jobs = []
-            // A failed encryption can still go on later. Anything else is over.
-            if model.problemOperation != .encrypt, !model.isForUpload(model.workRun) { forget() }
-            return
-        }
-        // It starts once the PS5 is done, and comes back here after that.
-        guard model.waitingForPS5.isEmpty else { return }
-        guard model.line.pending(.encrypt).isEmpty else { jobs = []; return }
-        runNext()
+    /// Encrypts for the account each save came from. Without a known one, it asks who they are for.
+    private func encryptForOwners(_ ids: Set<UUID>, then: @escaping @MainActor (Set<UUID>) -> Void) {
+        let owners = ids.reduce(into: [UUID: String]()) { all, id in all[id] = model.originalAccount(of: [id]) }
+        guard owners.count == ids.count else { return open(.account(HandoffDraft(saves: ids), then)) }
+        model.encrypt(owners, start: true, then: then)
     }
     /// The page stays where it is, and the save is encrypted first when it has to be.
     private func exportEncrypted(_ entry: SaveEntry) {
         if let ready = entry.result, entry.step != .encrypt { return model.exportResult(ready.id) }
         guard let copy = entry.editable, model.canDecrypt else { return }
-        if model.originalAccount(of: [copy.id]) != nil { encryptForOwners([copy.id]) } else { forget(); open(.account(HandoffDraft(saves: [copy.id]))) }
-        exportAfter = true
+        encryptForOwners([copy.id]) { ready in if let one = ready.first { model.exportResult(one) } }
     }
 
     // MARK: Uploading
 
+    private func importFromPS5() {
+        if model.transferring, model.transferKind != .get { question = later(.get); return }
+        model.dismissTransfer()
+        open(.get)
+    }
     private func send(_ next: SendChoice) {
+        if model.transferring || model.readying { question = later(.send(next)); return }
         if model.sendPhase == .sent { model.dismissTransfer() }
         choice = next
         open(.send)
     }
-    /// Edited saves are encrypted from the upload window, which goes on afterwards.
-    /// If nobody knows who they are for, that is asked first.
-    private func prepare(_ ids: Set<UUID>) {
-        if ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) { encryptForOwners(ids) }
-        else { open(.account(HandoffDraft(saves: ids, thenUpload: true))) }
+    /// The upload window, with saves that are ready for it now.
+    private func send(ready: Set<UUID>) {
+        guard let version = model.version(with: ready) else { return }
+        // A shared save is a save of its game now.
+        if page == .community { page = .game(version.game) }
+        send(SendChoice(version))
     }
     // MARK: Pages
 
@@ -273,22 +242,22 @@ private enum AppWindow: Identifiable {
         }
     }
     private func take(_ shared: SharedImport, edit: Bool, _ key: KeySource?) {
-        forget()
-        if edit { model.keepShared(shared, key: key) { page = .game(shared.game) } } else {
-            uploadAfter = true
-            model.prepareShared(shared, key: key)
-        }
+        if edit { model.keepShared(shared, key: key) { page = .game(shared.game) } } else { model.prepareShared(shared, key: key) { send(ready: $0) } }
         model.pickingFiles = false
     }
     // MARK: Opening a save
 
     /// The upload window comes once the editor is gone.
     private func leaveEditor(upload next: SendChoice) {
+        editing = nil
+        if model.transferring || model.readying {
+            Task { try? await Task.sleep(nanoseconds: 700_000_000); send(next) }
+            return
+        }
         if model.sendPhase == .sent { model.dismissTransfer() }
         choice = next
         nextCalled = false
         nextWindow = .send
-        editing = nil
     }
     /// An encrypted save that is there already needs nothing from the pages.
     private func leaveEditor(export entry: SaveEntry) {
@@ -328,7 +297,7 @@ private enum AppWindow: Identifiable {
         }
     }
     private var actions: PadActions {
-        PadActions(download: { model.dismissTransfer(); open(.get) }, go: { go($0) }, region: { open(.region($0)) }, bring: { bring($0, edit: $1) }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
+        PadActions(download: { importFromPS5() }, go: { go($0) }, region: { open(.region($0)) }, bring: { bring($0, edit: $1) }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
                    open: { openSave($0, $1) }, edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0, $1)) }, ask: { question = $0 })
@@ -351,7 +320,7 @@ private enum AppWindow: Identifiable {
         switch window {
         case .get: GetWindow(model: model, library: library, look: look) { self.window = nil }
         case .send:
-            UploadWindow(model: model, look: look, choice: $choice, encrypt: { prepare($0) }, hidWhilePreparing: { comeBack = true })
+            UploadWindow(model: model, look: look, choice: $choice, askWho: { ids in open(.account(HandoffDraft(saves: ids, thenUpload: true)) { send(ready: $0) }) }, hidWhilePreparing: { comeBack = true })
         case .work: WorkWindow(model: model, look: look) { self.window = nil }
         case .local: LocalJobWindow(model: model, store: model.localJob, look: look) { self.window = nil }
         case .status:
@@ -371,12 +340,8 @@ private enum AppWindow: Identifiable {
                 self.window = nil
                 take(shared, edit: edit, key)
             }
-        case .account(let draft):
-            ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in
-                uploadAfter = draft.thenUpload
-                if !draft.continuing { jobs = []; uploadReady = [] }
-                model.encrypt(ids, for: target, start: draft.thenUpload ? true : nil)
-            }
+        case .account(let draft, let then):
+            ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in model.encrypt(ids, for: target, start: draft.thenUpload ? true : nil, then: then) }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
         case .backups(let game, let save): BackupsWindow(model: model, library: library, cloud: model.cloud, game: game, only: save, look: look, showCloud: { open(.cloudJob) }) { self.window = nil }
         case .pickFiles: picker(folders: true) { model.importPicked($0) }
@@ -395,9 +360,8 @@ private enum AppWindow: Identifiable {
                 AppQuestion(id: files.id, title: files.files.count == 1 ? "This Save Is Encrypted" : "These Saves Are Encrypted", answers: [
                     .init(title: "Decrypt", detail: "To open and edit it here") { model.add(files, .decrypt) },
                     .init(title: "Keep Encrypted", detail: "To upload it without edits. It is signed for your account first") {
-                        forget()
                         // They are here to be sent, so the upload window comes next. Whose they are does not matter before that.
-                        model.add(files, .asTheyAre("")) { ids in uploadReady = ids; uploadAfter = true }
+                        model.add(files, .asTheyAre("")) { send(ready: $0) }
                     }], cancelled: { model.drop(files) })
             }
         }, set: { if $0 == nil { model.importQuestion = nil } })
@@ -426,15 +390,20 @@ private enum AppWindow: Identifiable {
             .tint(look.accent)
             .onChange(of: model.finishedWork) { _, work in
                 if let work, work.operation == .decrypt { opened(work) }
-                guard let work, work.operation == .encrypt else { return }
-                if uploadAfter { uploadReady.formUnion(work.saves) }
-                if exportAfter, let ready = work.saves.first { exportAfter = false; model.exportResult(ready) }
             }
-            .onChange(of: model.busy) { _, busy in if !busy { workEnded() } }
-            .onChange(of: model.readyExport?.id) { _, id in if id != nil, !covered { offerExport() } }
+            .onChange(of: model.readying) { _, readying in
+                guard !readying else { return }
+                if comeBack {
+                    comeBack = false
+                    // It shows what went wrong, too. Whoever stopped it knows that.
+                    if !model.readyingStopped { open(.send) }
+                } else if window == nil { closed() }
+            }
+            .onChange(of: model.transferring) { _, transferring in if !transferring { Task { try? await Task.sleep(nanoseconds: 700_000_000); nextTransfer() } } }
+            .onChange(of: model.readyExports.count) { _, count in if count > 0, !covered { offerExport() } }
             .onReceive(model.localJob.$isLong.removeDuplicates()) { long in if long, !covered { window = .local } }
             .onReceive(model.localJob.$job.map { $0 == nil }.removeDuplicates()) { over in if over, window?.id == AppWindow.local.id { window = nil } }
-            .onChange(of: covered) { _, covered in if !covered, nextWindow != nil || model.readyExport != nil { openWaiting() } }
+            .onChange(of: covered) { _, covered in if !covered, nextWindow != nil || !model.readyExports.isEmpty || !model.nextTransfers.isEmpty { openWaiting() } }
             .onChange(of: model.transferKind) { _, kind in if let kind { lastKind = kind } }
             .onChange(of: model.transferCalls) { _, _ in called() }
             // The upload window does not come back by itself any more, so the PS5 has nobody to look for.

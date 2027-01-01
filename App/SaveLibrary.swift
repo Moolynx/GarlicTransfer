@@ -467,7 +467,7 @@ extension Model {
     /// readable while they are being handed over. Without an operation, a save
     /// that is already decrypted is encrypted and anything else is decrypted.
     func importDropped(_ providers:[NSItemProvider],operation wanted:GarlicCore.Operation?)->Bool {
-        guard !busy,!providers.isEmpty,!providers.contains(where:{$0.hasItemConformingToTypeIdentifier(LibraryDrag.own)}) else{return false}
+        guard !providers.isEmpty,!providers.contains(where:{$0.hasItemConformingToTypeIdentifier(LibraryDrag.own)}) else{return false}
         pickingFiles=true
         Task {
             defer{pickingFiles=false}
@@ -482,7 +482,7 @@ extension Model {
     }
     /// Files picked in the Files app. The app finds out what they are.
     func importPicked(_ urls:[URL]) {
-        guard !busy,!urls.isEmpty else{return}
+        guard !urls.isEmpty else{return}
         pickingFiles=true
         importTask=Task {
             defer{pickingFiles=false;importTask=nil}
@@ -516,7 +516,6 @@ extension Model {
             return sum+SaveImport.bytes(of:file)
         }
     }
-    func stopLocalJob() {importTask?.cancel();task?.cancel()}
     private func sortOut(_ files:[URL],in folder:URL,operation wanted:GarlicCore.Operation?) {
         Task {
             @MainActor func stop(_ title:String,_ message:String) {
@@ -543,14 +542,12 @@ extension Model {
     }
     /// The answer to an import question.
     func add(_ question:ImportQuestion,_ adding:Adding,then:@escaping @MainActor (Set<UUID>)->Void={_ in}) {
-        Task {
-            var added=false
-            addFiles(question.files,adding) {ids in added=true;then(ids)}
-            // The import reads the copies while it runs.
-            while busy {try? await Task.sleep(nanoseconds:100_000_000)}
-            drop(question)
-            if added,startsAtOnce,case .decrypt=adding {start(.decrypt)}
+        let task=addFiles(question.files,adding) { [self] ids in
+            then(ids)
+            if startsAtOnce,case .decrypt=adding {goOn(Array(ids))}
         }
+        // The import reads the copies while it runs.
+        Task {await task?.value;drop(question)}
     }
     func drop(_ question:ImportQuestion) {try? FileManager.default.removeItem(at:question.folder)}
 }

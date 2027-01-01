@@ -88,6 +88,10 @@ final class SharedSaveTests:XCTestCase {
         // Once more for the same version changes nothing.
         try SharedSaves.pack(found[0],account:account,game:"PPSA21705",key:key,to:folder.appendingPathComponent("again.zip"))
     }
+    func testASharedSaveHasAKey()throws {
+        let sample=try SharedSaves.sample(unpack(slot("a/","One"))[0])
+        XCTAssertEqual(sample,.init(game:"PPSA14251",key:Data(count:96)))
+    }
     func testAWholeSaveCanBeEditedHere()throws {
         let found=try unpack(slot("a/","One")),packed=folder.appendingPathComponent("whole.zip")
         // Nobody knows who it is for, but the person who shared it is not named either.

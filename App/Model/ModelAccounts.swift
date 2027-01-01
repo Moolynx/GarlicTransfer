@@ -23,7 +23,7 @@ extension Model {
         else { try? JSONEncoder().encode(users).write(to: usersFile, options: [.atomic, .completeFileProtection]) }
     }
 
-    var canSaveAccounts: Bool { !busy && !(accounts.accounts.isEmpty && accountsProblem != nil) }
+    var canSaveAccounts: Bool { !(accounts.accounts.isEmpty && accountsProblem != nil) }
 
     private func change(_ work: (inout AccountBook) throws -> Void) throws {
         guard canSaveAccounts else { throw GarlicError.told(accountsProblem ?? "Wait until the work is done, then save the account.") }

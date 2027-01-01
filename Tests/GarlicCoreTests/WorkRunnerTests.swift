@@ -8,6 +8,9 @@ import FoundationNetworking
 /// A small app around the runner, without any screens.
 @MainActor private final class Host: WorkHost {
     var line = WorkLine()
+    var queue: [UUID] = []
+    /// The first thing that went wrong with a single save.
+    var trouble: (any Error)?
     var stored: [WorkLine] = []
     let home: URL
     var limit = WorkLimits(jobs: 2)
@@ -44,11 +47,16 @@ import FoundationNetworking
     func cameBack(_ id: UUID) { back.append(id) }
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async {
         done += ids
+        queue.removeAll(where: ids.contains)
         for (id, folder) in folders {
             let place = home.appendingPathComponent("open-" + id.uuidString)
             try? FileManager.default.moveItem(at: folder, to: place)
             self.folders[id] = place
         }
+    }
+    func gaveUp(_ ids: Set<UUID>, _ error: any Error) {
+        queue.removeAll(where: ids.contains)
+        trouble = trouble ?? error
     }
     func ended(_ id: UUID) {}
     var signedIn = true
@@ -99,7 +107,10 @@ final class WorkRunnerTests: FolderCase {
     private func bytes(_ files: [(String, Data)]) throws -> Data { try Data(contentsOf: zip(files)) }
 
     @MainActor private func run(_ host: Host, _ operation: GarlicCore.Operation, _ jobs: Jobs) async throws {
-        try await WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, operation, host: host).run()
+        host.queue = host.line.open.filter { $0.operation == operation }.map(\.id)
+        host.trouble = nil
+        try await WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, host: host).run()
+        if let trouble = host.trouble { throw trouble }
     }
     @MainActor private func fails(_ host: Host, _ operation: GarlicCore.Operation, _ jobs: Jobs, file: StaticString = #filePath, line: UInt = #line) async -> any Error {
         do {
@@ -179,7 +190,7 @@ final class WorkRunnerTests: FolderCase {
         jobs.refuse = [0: .json(#"{"error":"bad save"}"#, 400), 1: .json(#"{"error":"bad save"}"#, 400)]
         let error = await fails(host, .decrypt, jobs)
         XCTAssertEqual(error as? GarlicError, .answered(400, "bad save"))
-        XCTAssertEqual(ids.map { host.line[$0]?.state }, [.waiting, .done], "the good one got through")
+        XCTAssertEqual(ids.map { host.line[$0]?.state }, [.failed, .done], "the good one got through")
         XCTAssertEqual(FakeGarlic.count("/api/v1/jobs"), 3)
     }
 
@@ -193,7 +204,7 @@ final class WorkRunnerTests: FolderCase {
         jobs.refuse = [0: .json("{}", 413), 1: .json("{}", 413)]
         let other = try host.add(.decrypt, "sdimg_two", MadeUp.image())
         _ = await fails(host, .decrypt, jobs)
-        XCTAssertEqual(host.line[other]?.state, .waiting)
+        XCTAssertEqual(host.line[other]?.state, .failed)
     }
 
     /// Smaller archives are quicker, but if one does not work, the same save goes the old way.
@@ -267,7 +278,8 @@ final class WorkRunnerTests: FolderCase {
         jobs.fails = [0, 2]
         jobs.unknown = [3]
         let error = await fails(host, .decrypt, jobs)
-        XCTAssertEqual(error as? GarlicError, .failed("mount error"))
+        XCTAssertEqual(host.trouble as? GarlicError, .failed("mount error"))
+        XCTAssertEqual(error as? GarlicError, .answered(404, "no such job"), "the second one in a row ends it")
         XCTAssertEqual(ids.map { host.line[$0]?.state }, [.failed, .done, .failed, .lost])
         XCTAssertEqual(host.errors.count, 3)
         XCTAssertEqual(host.line[ids[0]]?.trouble, "mount error")
@@ -331,7 +343,73 @@ final class WorkRunnerTests: FolderCase {
         let error = await fails(host, .encrypt, Jobs([]))
         XCTAssertTrue(error is SaveTooFull)
         let state = await host.line[id]?.state
-        XCTAssertEqual(state, .waiting)
+        XCTAssertEqual(state, .failed)
         XCTAssertEqual(FakeGarlic.requests.count, 0)
+    }
+
+    // MARK: Several kinds of job
+
+    /// What GarlicSaves was asked for, in this order.
+    private func asked() -> [String] {
+        FakeGarlic.requests.filter { $0.request.url!.path == "/api/v1/jobs" }.map { request in
+            let words = String(decoding: request.body.prefix(600), as: UTF8.self)
+            return ["decrypt", "encrypt", "resign"].first { words.contains("\r\n" + $0 + "\r\n") } ?? "?"
+        }
+    }
+    @MainActor private func mixed(_ host: Host) throws -> [UUID] {
+        [try host.add(.decrypt, "sdimg_one", MadeUp.image()), try host.add(.encrypt, "save.zip", bytes(MadeUp.save(name: "sdimg_one", image: 6000)), account: MadeUp.account), try host.add(.decrypt, "sdimg_two", MadeUp.image())]
+    }
+    private func results() throws -> [Data] { [try bytes(MadeUp.save()), try bytes([("sdimg_one", MadeUp.image(6000))]), try bytes(MadeUp.save("sdimg_two/"))] }
+
+    @MainActor func testTheQueueGoesInTheOrderItWasAskedFor() async throws {
+        let host = Host(folder), ids = try mixed(host), jobs = Jobs(try results())
+        host.limit = WorkLimits(jobs: 1)
+        host.queue = ids
+        try await WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, host: host).run()
+        XCTAssertEqual(host.done, ids)
+        XCTAssertEqual(asked(), ["decrypt", "encrypt", "decrypt"])
+        XCTAssertTrue(host.queue.isEmpty)
+        XCTAssertNil(host.trouble)
+    }
+
+    /// Nobody knows whether GarlicSaves works on two kinds at once. When it says no, they go one after the other.
+    @MainActor func testAnotherKindThatIsRefusedWaitsUntilItIsAlone() async throws {
+        let host = Host(folder), ids = try mixed(host), all = try results(), jobs = Jobs(all)
+        jobs.refuse = [1: .json(#"{"error":"one job at a time"}"#, 409)]
+        host.queue = ids
+        try await WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, host: host).run()
+        XCTAssertEqual(host.done, ids)
+        XCTAssertEqual(asked(), ["decrypt", "encrypt", "encrypt", "decrypt"])
+        XCTAssertNil(host.trouble)
+    }
+
+    @MainActor func testWhatComesInLaterIsNotForgotten() async throws {
+        let host = Host(folder), ids = try mixed(host), jobs = Jobs(try results()), runner = WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, host: host)
+        host.queue = [ids[0]]
+        let work = Task { try await runner.run() }
+        while host.line[ids[0]]?.state != .accepted { try await Task.sleep(nanoseconds: 2_000_000) }
+        host.queue.append(ids[1])
+        runner.look()
+        while host.line[ids[1]]?.state == .waiting { try await Task.sleep(nanoseconds: 2_000_000) }
+        host.queue.append(ids[2])
+        runner.look()
+        try await work.value
+        XCTAssertEqual(Set(host.done), Set(ids))
+    }
+
+    @MainActor func testAPauseFinishesWhatRunsAndKeepsTheRest() async throws {
+        let host = Host(folder), ids = try mixed(host), jobs = Jobs(try results()), runner = WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2) }, host: host)
+        host.limit = WorkLimits(jobs: 1)
+        host.queue = ids
+        let work = Task { try await runner.run() }
+        while host.line[ids[0]]?.state != .accepted { try await Task.sleep(nanoseconds: 2_000_000) }
+        host.limit = WorkLimits(jobs: 1, pause: true)
+        runner.look()
+        try await work.value
+        XCTAssertEqual(ids.map { host.line[$0]?.state }, [.done, .waiting, .waiting])
+        XCTAssertEqual(host.queue, Array(ids.dropFirst()))
+        host.limit = WorkLimits(jobs: 1)
+        try await WorkRunner(FakeGarlic.client { jobs.answer($0, $1, $2 == 0 ? 1 : $2) }, host: host).run()
+        XCTAssertTrue(host.line.items.allSatisfy(\.isDone))
     }
 }

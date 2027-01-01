@@ -4,6 +4,8 @@ import Foundation
 /// line of work can never change in two places at once.
 @MainActor public protocol WorkHost: AnyObject {
     var line: WorkLine { get }
+    /// What the runner works on, in the order it was asked for. More can come at any time, and `WorkRunner.look` says so.
+    var queue: [UUID] { get }
     /// Shows a new line and stores it. When it cannot be stored, it only counts with `anyway`.
     func keep(_ line: WorkLine, anyway: Bool) throws
     /// The folder of one save.
@@ -25,8 +27,10 @@ import Foundation
     /// Something for the log.
     /// - Parameter id: the save it is about, if it is about one.
     func note(_ words: String, about id: UUID?)
-    /// These have a result now. Decrypted saves are there as folders, too, which the host may take.
+    /// These have a result now and leave the queue. Decrypted saves are there as folders, too, which the host may take.
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async
+    /// Nothing more is tried with these, so they leave the queue. The others go on.
+    func gaveUp(_ ids: Set<UUID>, _ error: any Error)
     /// A job is over, one way or another.
     func ended(_ id: UUID)
     /// Something went wrong.
@@ -43,13 +47,16 @@ public struct WorkLimits: Sendable {
     public let jobs: Int
     /// Why nothing new can be sent. What is at GarlicSaves already goes on.
     public let obstacle: String?
-    public init(jobs: Int, obstacle: String? = nil) {
+    /// Something else comes first. What runs is brought to an end, and the rest stays in the queue.
+    public let pause: Bool
+    public init(jobs: Int, obstacle: String? = nil, pause: Bool = false) {
         self.jobs = jobs
         self.obstacle = obstacle
+        self.pause = pause
     }
 }
 
-/// Works through everything that waits for the same thing: sends saves, follows
+/// Works through the queue, whatever its saves wait for: sends them, follows
 /// the jobs, and turns what comes back into results.
 @MainActor public final class WorkRunner {
     private enum Event: Sendable {
@@ -57,16 +64,14 @@ public struct WorkLimits: Sendable {
         case arrived(UUID, URL)
         case notAccepted(UUID, any Error)
         case broke(UUID, any Error)
+        /// Somebody called `look`.
+        case called
     }
 
     private let garlic: GarlicSaves
     private unowned let host: any WorkHost
-    private let operation: Operation
+    private let calls: AsyncStream<Void>, call: AsyncStream<Void>.Continuation
 
-    /// Saves nobody should try again in this run.
-    private var skipped = Set<UUID>()
-    /// The first thing that went wrong with a single save. The others go on.
-    private var trouble: (any Error)?
     /// Something that would go wrong with every save. What runs is brought to an end, and nothing new begins.
     private var stop: (any Error)?
     private var failures = 0
@@ -74,15 +79,22 @@ public struct WorkLimits: Sendable {
     private var slow = false
     private var rest: TimeInterval = 0
 
-    public init(_ garlic: GarlicSaves, _ operation: Operation, host: any WorkHost) {
+    public init(_ garlic: GarlicSaves, host: any WorkHost) {
         self.garlic = garlic
-        self.operation = operation
         self.host = host
+        (calls, call) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
+    /// The queue is longer now, or something else changed that it should look at.
+    public func look() { call.yield() }
+    private var open: [WorkItem] { host.queue.compactMap { host.line[$0] }.filter(\.isOpen) }
+
+    /// Ends when the queue is empty, or when it has to pause. It throws what would go wrong with every save.
     public func run() async throws {
         try await withThrowingTaskGroup(of: Event.self) { group in
-            var busy = Set<UUID>(), sending: UUID?
+            // The one that waits for a call would wait for ever.
+            defer { group.cancelAll() }
+            var busy = Set<UUID>(), sending: UUID?, listens = false
             func watch(_ id: UUID, _ job: Job) {
                 busy.insert(id)
                 group.addTask { [self] in await follow(id, job) }
@@ -92,8 +104,8 @@ public struct WorkLimits: Sendable {
                 if stop == nil {
                     let limits = try await host.limits(), most = slow ? 1 : max(1, limits.jobs)
                     // Nobody knows whether this one arrived. Another one could be the same once more.
-                    let unclear = host.line.pending(operation).contains { $0.state == .sending && ($0.leader ?? $0.id) != sending }
-                    while let step = host.line.next(operation, busy: busy, sending: sending != nil, skip: skipped, most: most, maySend: limits.obstacle == nil && !unclear && rest == 0) {
+                    let unclear = open.contains { $0.state == .sending && ($0.leader ?? $0.id) != sending }
+                    while !limits.pause, let step = host.line.next(host.queue, busy: busy, sending: sending != nil, most: most, maySend: limits.obstacle == nil && !unclear && rest == 0) {
                         switch step {
                         case .follow(let id, let job): watch(id, job)
                         case .send(let id):
@@ -107,23 +119,31 @@ public struct WorkLimits: Sendable {
                         }
                     }
                     if busy.isEmpty, sending == nil {
+                        if limits.pause { return }
                         if rest > 0 {
-                            if let next = host.line.pending(operation).first(where: { $0.state == .waiting }) { host.tell(next.id, WorkStep(.waiting), "GarlicSaves asked for a short break") }
+                            if let next = open.first(where: { $0.state == .waiting }) { host.tell(next.id, WorkStep(.waiting), "GarlicSaves asked for a short break") }
                             try await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000))
                             rest = 0
                             continue
                         }
-                        if let trouble { throw trouble }
-                        let left = host.line.pending(operation).filter { !skipped.contains($0.id) }
+                        let left = open
                         if left.contains(where: { $0.state == .sending }) { throw GarlicError.unclear("the app was closed while it was on its way") }
                         if left.contains(where: { $0.state == .waiting }), let obstacle = limits.obstacle { throw GarlicError.told(obstacle) }
                         return
                     }
                 } else if busy.isEmpty, sending == nil, let stop { throw stop }
 
+                if !listens {
+                    listens = true
+                    group.addTask { [calls] in
+                        for await _ in calls { break }
+                        return .called
+                    }
+                }
                 guard let event = try await group.next() else { return }
                 try Task.checkCancellation()
                 switch event {
+                case .called: listens = false
                 case .accepted(let id):
                     sending = nil
                     if let job = host.line[id]?.job { watch(id, job) }
@@ -136,7 +156,8 @@ public struct WorkLimits: Sendable {
                     sending = nil
                     tell(id, error)
                     host.ended(id)
-                    try await refused(id, error)
+                    let kind = host.line[id]?.operation
+                    try await refused(id, error, beside: busy.contains { host.line[$0]?.operation != kind })
                 case .broke(let id, let error):
                     busy.remove(id)
                     tell(id, error)
@@ -193,7 +214,7 @@ public struct WorkLimits: Sendable {
         line = host.line
         line.accept(id, job)
         try host.keep(line, anyway: true)
-        host.note("GarlicSaves accepted \(parcel.others.isEmpty ? "a save" : "\(parcel.others.count + 1) saves") to \(operation.rawValue)", about: id)
+        host.note("GarlicSaves accepted \(parcel.others.isEmpty ? "a save" : "\(parcel.others.count + 1) saves") to \(item.operation.rawValue)", about: id)
     }
 
     private func submit(_ id: UUID, _ item: WorkItem, _ file: URL) async throws -> Job {
@@ -205,8 +226,8 @@ public struct WorkLimits: Sendable {
     /// Puts a save, and the small ones that can go with it, into the file GarlicSaves gets.
     private func parcel(_ item: WorkItem, staging: URL) async throws -> Parcel {
         let file = input(item)
-        let mates = host.line.pending(operation).filter { $0.state == .waiting && !$0.alone && $0.id != item.id && !skipped.contains($0.id) }
-        guard operation != .encrypt else {
+        let mates = open.filter { $0.operation == item.operation && $0.state == .waiting && !$0.alone && $0.id != item.id }
+        guard item.operation != .encrypt else {
             let own = [item] + mates.filter { $0.loose != true && $0.game == nil && $0.account.lowercased() == item.account.lowercased() }
             if !item.alone, item.loose != true, item.game == nil, own.count > 1 {
                 let zip = staging.appendingPathComponent("saves.zip"), archives = own.map { (id: $0.id, file: input($0)) }
@@ -239,7 +260,7 @@ public struct WorkLimits: Sendable {
         return plain
     }
 
-    private func group(_ item: WorkItem) -> String? { operation == .resign ? item.account.lowercased() : host.group(of: item) }
+    private func group(_ item: WorkItem) -> String? { item.operation == .resign ? item.account.lowercased() : host.group(of: item) }
 
     // MARK: Following
 
@@ -281,9 +302,9 @@ public struct WorkLimits: Sendable {
         let staging = file.deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: staging) }
         guard let first = host.line[id] else { return }
-        let items = host.line.companions(of: first)
+        let items = host.line.companions(of: first), operation = first.operation
         let wanted = items.map { WorkResult.Wanted(id: $0.id, name: $0.image?.name ?? $0.input, size: $0.image?.size ?? (operation == .resign ? try? Disk.size(of: input($0)) : nil), game: host.game(of: $0)) }
-        let results = try await aside { [operation] in try WorkResult.read(file, operation, wanted, staging: staging) }
+        let results = try await aside { try WorkResult.read(file, operation, wanted, staging: staging) }
         try Task.checkCancellation()
 
         // The files first. A save without its result would be worse than a file nobody needs.
@@ -338,7 +359,8 @@ public struct WorkLimits: Sendable {
         }
     }
 
-    private func refused(_ id: UUID, _ error: any Error) async throws {
+    /// - Parameter beside: another kind of job is running.
+    private func refused(_ id: UUID, _ error: any Error, beside: Bool) async throws {
         if error is CancellationError { throw error }
         if error is Apart {
             host.note("GarlicSaves did not take saves that were uploaded together. Uploading them one at a time", about: nil)
@@ -348,10 +370,16 @@ public struct WorkLimits: Sendable {
         if case .slowDown(let seconds)? = error as? GarlicError, seconds <= 120, !slow {
             slow = true
             rest = seconds
+        } else if Self.isRefusal(error), beside, !slow {
+            // It may only work on one kind of job at a time. Nothing was counted, so this one is next when it is alone.
+            slow = true
+            host.note("GarlicSaves did not take another kind of job beside the first. One after the other from now on: " + error.localizedDescription, about: id)
         } else if Self.isRefusal(error) {
-            skipped.insert(id)
-            trouble = trouble ?? error
+            var line = host.line
+            line.fail(id, because: error.localizedDescription)
+            try host.keep(line, anyway: true)
             host.note("A save was refused: " + error.localizedDescription, about: id)
+            host.gaveUp([id], error)
         } else { stop = stop ?? error }
     }
 
@@ -359,6 +387,7 @@ public struct WorkLimits: Sendable {
         if error is CancellationError { throw error }
         let known = await host.failed(error)
         var line = host.line
+        let all = line.companions(of: id)
         switch error as? GarlicError {
         case .failed(let words):
             line.fail(id, because: words)
@@ -368,18 +397,17 @@ public struct WorkLimits: Sendable {
             failures += 1
         case .told:
             // GarlicSaves still has the result, so a newer version of this app may understand it.
-            skipped.insert(id)
-            trouble = trouble ?? error
+            host.gaveUp(all, error)
             return
         default:
             stop = stop ?? error
             return
         }
         try host.keep(line, anyway: true)
-        trouble = trouble ?? error
         host.note("GarlicSaves could not process a save: " + error.localizedDescription, about: id)
+        host.gaveUp(all, error)
         // Once can be the save. Twice in a row is probably not.
-        if failures > 1 { stop = stop ?? trouble }
+        if failures > 1 { stop = stop ?? error }
     }
 }
 

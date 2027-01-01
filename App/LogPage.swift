@@ -147,11 +147,10 @@ struct LogEvent: Identifiable {
 extension Model {
     /// Opens the share window with the log as a text file, without what is private in it.
     func shareLog() {
-        guard !sharing else { return }
         do {
             let folder = try SaveExportFiles.makeFolder(), file = folder.appendingPathComponent("GarlicTransfer Log.txt")
             try logText.write(to: file, atomically: true, encoding: .utf8)
-            readyExport = SaveExportRequest(file: file, folder: folder)
+            readyExports.append(SaveExportRequest(file: file, folder: folder))
         } catch { fileNotice = FileNotice(title: "Export Failed", message: error.localizedDescription) }
     }
 }

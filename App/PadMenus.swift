@@ -86,7 +86,7 @@ extension Model {
         }
     }
     func exportResult(_ id:UUID) {
-        guard let source=resultFile(id),!sharing else{return}
+        guard let source=resultFile(id) else{return}
         Task {
             await offer {folder in
                 let file=folder.appendingPathComponent(source.lastPathComponent)
@@ -103,7 +103,7 @@ struct FileMenu:View {
     let file:SaveFile
     let copy:UUID
     let actions:PadActions
-    private var blocked:Bool {model.busy || model.shelving}
+    private var blocked:Bool {model.isLocked(copy)}
     var body:some View {
         if file.state == .removed {
             MenuLine("Put Back",symbol:"arrow.uturn.backward") {model.undoFile(file.path,of:copy)}.disabled(blocked)

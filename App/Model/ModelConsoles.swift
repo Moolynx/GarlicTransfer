@@ -34,7 +34,7 @@ extension Model {
     }
 
     /// The app is not busy with a PS5, so another one may be chosen.
-    var canManageConsoles: Bool { !working && !searching }
+    var canManageConsoles: Bool { !transferring && !searching }
 
     /// Everything the settings list: what answered, and the one in use.
     var consoles: [NearbyPS5] {

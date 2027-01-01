@@ -18,6 +18,10 @@ Nothing is collected yet.
 These parts passed their tests on a simulated iPad with a pretend PS5 and a pretend GarlicSaves. They still have to prove themselves on real ones.
 
 - **The editors for Kingdom Come: Deliverance II and Assassin's Creed Valhalla.** Whether every change loads in the game.
+- **Several jobs at once.** Whether GarlicSaves decrypts one save and encrypts another at the same time. If it refuses, the app does one after the other.
+- **An upload or an import that waits** for the end of the one before it.
+- **Folders in Import from Files.** Whether the Files app of a real iPad hands over a whole folder.
+- **Region / Re-sign** with a save from the other region, and whether the game loads the copy.
 - **Two fingers on the covers** of a real iPad: how it feels, and whether the corner really stays.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
@@ -51,7 +55,9 @@ Not tested at all yet:
 - They are always for a whole game, because the PS5 takes the saves of a game as a whole.
 - An upload follows the ticks. Ticked saves go up with their edits, the others go along unchanged.
 - Backups on the iPad are normal files, not ZIPs. They share their room with the saves, so only edited files take any. ZIP backups of old versions do not have to be supported.
-- **Backup / Restore** is only in **Manage**.
+- **Backup / Restore** shows each set of saves with **Back Up**, and below it everything it can go back to. Every line says what comes back. Nothing has to be opened for that.
+- **Restore** asks which saves come back. All are ticked at first, and the others stay as they are. What is there now is backed up first.
+- Backing up always covers all saves of a date, so it is in **Manage**. **Restore** is also in the menu of a save, with only that save ticked.
 - An upload is for saves only. If the PS5 asks for console settings, the upload ends and nothing is answered. The window says to select only Saved Data.
 
 **Cloud**
@@ -74,6 +80,7 @@ Not tested at all yet:
 - What the groups are called, their order and their symbols are up to the editor. The guide only recommends.
 - What is shown, what is counted and what is saved are always the same. When a change is taken back or made again, the app opens the original and repeats the other changes, because a script can change more than one value.
 - Nothing is written before **Save**. The app opens the result again and compares every value first.
+- Once everything is saved, **Upload to PS5** takes the place of Save, as long as the edits are not on the PS5. A button beside it exports the file or the save.
 - Files up to 64 MB open in the editor. Larger ones only open in **Advanced**.
 
 **The Page of a Game**
@@ -86,6 +93,13 @@ Not tested at all yet:
 
 - There is no Pause, only Stop. **Resume** is for work that was interrupted, for example when iPadOS ended the time in the background. The bar then says **Interrupted**.
 
+**Several Things at Once**
+
+- Anything can be started at any time. What cannot run together waits in a queue, and nothing is refused because something else is running.
+- The PS5 does one thing at a time. An import or upload that comes later waits, and the app asks before it starts, because somebody has to do a few steps at the PS5.
+- A job that fails does not stop the others. Only what needs its result ends with it.
+- After the app was closed, waiting jobs do not start automatically. **Activity** offers **Start**.
+
 **Import from Community**
 
 - It is under **Get Saves**. Games are found by their name.
@@ -97,6 +111,9 @@ Not tested at all yet:
 **Other Accounts and Regions**
 
 - Saves are signed as part of **Upload to PS5**, not when they are imported.
+- **Region / Re-sign** is one window for both: which saves, who they are for, and which region. The app picks the jobs.
+- Another region needs a save of that version of the game, because its key goes into the copy. It can be a save in the app, from Community, from the PS5 or from Files, encrypted or decrypted. The app remembers the key of each version, so it is needed once.
+- Without such a save there is no region change, because the game would not load the copy. An upload asks for it, too.
 
 **Priority**
 
@@ -181,6 +198,7 @@ One name for each thing. If a word is not here, look for the closest one before 
 | Decrypt | Opening a save, so its files can be seen |
 | Encrypt | Closing it again. It is signed for an account at the same time |
 | Re-sign | Signing an encrypted save for another account, without opening it. Written with a hyphen |
+| Region / Re-sign | The window for the two below |
 | Change Region | Moving a save to the version of the game from another region |
 | Backup / Restore | Keeping a whole game, and going back to it |
 | Prepare for My PS5 | Getting a shared save ready and going on to the upload |
@@ -188,6 +206,8 @@ One name for each thing. If a word is not here, look for the closest one before 
 | Hide | Closing the window while the job goes on |
 | Resume | Going on with a job that was interrupted. There is no Pause |
 | Export | Taking a file out of the app |
+| Restore | Going back to a backup or to the original |
+| Queue, Next | Jobs that start when others are done |
 
 While it runs: **Decrypting**, **Encrypting**, **Re-signing**. For somebody: **Encrypting for Alex**, **Re-signing for Alex**.
 
@@ -367,18 +387,31 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 
 ### Menus
 
-- **The larger ones are panels of the app** that hang below their button: Get Saves, Region / Re-sign, Manage and the three dots of a save or a date. A system menu would cover its button.
-- Every line has a symbol, a name and one short description that does not wrap.
-- **A line that cannot be used says why** instead of what it does, such as **Your PS5 was not found on your network**.
-- Small ones are menus of the system: sorting, filters, and holding a finger on something.
+- **All menus and lists to pick from are panels of the app** that hang below their button. A system menu would cover it, and looks different.
+- They are 248 wide, and every line is 46 high: a symbol and a name, without a description. A shorter menu is read faster.
+- **Grey words below a name** are only there when a line cannot be used and says why, such as **Your PS5 was not found**, or when they tell two entries apart, such as the date of a save. That line is 54 high.
+- **What is picked has a gold tick.** In a list that sorts, a gold arrow shows the direction, and a second tap turns it. Where several can be picked, the panel stays open.
+- Groups are separated by a thin line. Inside a window, the panel is a little lighter than the window.
 - What deletes something is at the end, in red and set apart.
+- **Only holding a finger on something** opens a menu of the system, because iPadOS lifts it out of the page. The share window, the file picker and the colour picker are also those of the system.
+- A tap on a save opens it, so its menu does not have a line for that.
+
+| Menu | Lines |
+|---|---|
+| Get Saves | Import from PS5, Files, Cloud, Community |
+| Manage | Select Saves, Backup / Restore, Region / Re-sign, Delete |
+| A date | Upload to PS5, Decrypt All, Export, Delete |
+| A save | Files, Upload to PS5, Restore, Export, Delete |
+| An encrypted save | Decrypt, Upload to PS5, Export, Details, Delete |
+| The files of a save | Select Files, Show in Files, Upload to PS5, Restore, Details, Delete |
 
 ## Windows
 
 | Window | Size |
 |---|---|
 | All windows | 580 × 600 |
-| Pick Your Games, Backup / Restore, Upload to PS5, Re-sign, Change Region | 860 × 760 |
+| Pick Your Games, Backup / Restore, Upload to PS5, Region / Re-sign | 860 × 760 |
+| Activity and PS5 Status, which hang below their buttons | 360 wide |
 
 - The title is at the top left and the X at the top right.
 - Closing a window never stops a job. The bar at the bottom brings it back.
@@ -390,6 +423,7 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 - Questions are always asked in the app's own window, never in one of the system.
 - **One answer:** two buttons side by side, Cancel and what it does. The explanation is text above them. The button is red when something is deleted or lost, and gold otherwise.
 - **Several answers:** one row for each, with a line below it that says what it does. Cancel is at the bottom.
+- **Which ones?** A question can have a tick for each save, all set at first. Its button needs at least one.
 - The button has the name of the action, such as Delete or Restore. It never says Yes.
 - **Only to know:** a single OK.
 
@@ -446,7 +480,7 @@ Every window that lists steps uses the same signs:
 - **The line below the name of the game** says what is not on the PS5 yet. Only then is Upload to PS5 gold.
 - **The search** covers the files of all dates. A file that is the same in several copies is listed once.
 - **Files** is a page of its own, with the names, dates and sizes of all files of one save.
-- **Swiping:** to the left is Delete, which asks first. To the right are Files and Export.
+- **Three dots and swiping** have the same actions. Swiping to the left is Delete, which asks first. To the right are Files and Export.
 - **Pick Your Games** keeps a game in the list after its import, with a green check mark and **Imported just now**. It cannot be picked again until the next connection. **Last Copied** is remembered by itself, so it stays right when the import is deleted.
 - **Long lists of the same kind are a tree.** Tapping one opens it and closes the other. One is picked, and one set of buttons is at the bottom, such as in Import from Cloud.
 - **Select Saves** is in Manage. Selecting a date takes all its saves, also when it is closed.
@@ -454,9 +488,9 @@ Every window that lists steps uses the same signs:
 
 ### The Editor
 
-- The tabs **Editor** and **Advanced** are at the top. Undo, Redo and Save are beside them, but only when there is something to undo, redo or save. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
+- The tabs **Editor** and **Advanced** are at the top. Undo, Redo and Save are beside them, but only when there is something to undo, redo or save. After saving, **Upload to PS5** stands there, and the button for **Export** is always at the end. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
 - The box below them changes the file: the five newest, then the older ones by what they are about, with a search. The other saves of the same date are below.
-- The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a menu.
+- The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a drop-down.
 - A list with up to eight entries stands on the page of its group, and so does a longer one if it is the only list there. Other long ones get a page of their own.
 - A long list with three or more headings opens and closes them, as a tree does. With more than 60 entries, they start closed. A search opens what it finds.
 - **A number has no box, only a thin grey line below it.** A tap opens the keyboard with the number selected, and the line turns gold and a little thicker. It is red when the value does not fit. The **minus is on the left and the plus on the right**, on a page as in a list. They are only there while somebody types, but their place is always free, so the number never moves.
@@ -465,7 +499,7 @@ Every window that lists steps uses the same signs:
 - **Hours and minutes** stand close together. The plus of the hours and the minus of the minutes share one place, because only one of them is open.
 - **A drop-down has no line,** only its value and an arrow. The grey text of a value that cannot be changed has no arrow.
 - A slider is only there when the editor asks for it. It stands beside the number.
-- A section has a small heading with a gap above it. **Max All** is at its right end. A short list has its buttons beside its heading, a long one beside its search.
+- A section has a small heading with a gap above it. **Max All** is above the column it raises, or at the end of the heading when it raises the whole section. A short list has its buttons beside its heading, a long one beside its search.
 - **Add** opens a list with a search. If each thing can exist only once, the list leaves out what is there already, and **Add All** at its end adds everything it shows, with the search and the filters. That is one change, so one Undo takes it back.
 - Explanations are behind an ⓘ and open below the name. They are not in a window, so the control stays in sight.
 - Notes of the editor are green, orange or red. The app has the colours, and the words say everything without them.
@@ -477,7 +511,11 @@ Every window that lists steps uses the same signs:
 
 ### Activity and Log
 
-- Activity hangs below the clock at the top and lists what is running, waiting and finished.
+- Activity hangs below the clock at the top and has three parts:
+  - **Now:** the PS5, the job that is running and the cloud, each with its figures and **Stop**. Stop ends only that one.
+  - **Next:** what waits, in the order it starts. Each line says what it waits for, such as **After the import**, and has an x. What needs the PS5 says that it asks first.
+  - **Finished:** what is done and what went wrong.
+- It shows only live figures, no totals of the past.
 - The log is a full page in plain words, with the technical details below. Its titles sort it.
 
 ### Everybody Can Use It
@@ -514,6 +552,22 @@ Every save belongs to one PSN account, and the PS5 only takes saves of the perso
 
 The copies made for this are deleted after the upload. Your own copies stay unchanged.
 
+For another region, the app needs the key of that version of the game. It comes from any save of that version, and the app remembers it.
+
+### Several Jobs
+
+| What | How many at once |
+|---|---|
+| Import from PS5, Upload to PS5, Pairing | One. The next one waits and asks before it starts |
+| Decrypt, Encrypt, Re-sign, Change Region | One, or two with Priority, in the order they were started |
+| Export, Backup, Restore, Delete, changes to files | One after the other, beside everything else |
+
+- **The PS5 goes first.** It waits only a short time for its keys and needs the network. A job that is running at GarlicSaves comes to its end, and the others start after the transfer. While the PS5 waits for you to pick games, they go on.
+- What an upload still needs goes before the other jobs, and so does the second job of a region change.
+- **A save is locked while a job needs it.** It can be looked at and exported, but not deleted, restored or saved in the editor.
+- When GarlicSaves refuses a job beside one of another kind, the app does one after the other from then on.
+- A save that is refused or fails leaves the queue and says why. Two failures in a row stop all jobs, because the reason is probably not the save.
+
 ### Backups
 
 - **On the iPad:** a backup covers all saves of a game. Only edited files take extra room, because the untouched copies are kept anyway. The app keeps the last 10 of each game, as normal files in the Files app.
@@ -522,6 +576,7 @@ The copies made for this are deleted after the upload. Your own copies stay unch
 
 ### Battery, Data and Room
 
+- The search for the PS5 ends after 5 minutes without an answer. **Search Again**, a window that needs the PS5, or coming back to the app starts it again.
 - In Low Power Mode, the app does not search for the PS5 automatically.
 - Covers are asked for once and then stay on the iPad. A missing one is tried again after an hour, then once a day.
 - Temporary files are deleted after each job, when the app goes to the background and when it starts.

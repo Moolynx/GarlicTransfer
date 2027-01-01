@@ -8,8 +8,8 @@ import GarlicCore
     @ObservedObject var model: Model
     let look: PadLook
     @Binding var choice: SendChoice
-    /// Encrypts these, and asks who they are for when nobody knows.
-    let encrypt: (Set<UUID>) -> Void
+    /// Nobody knows who these are for, so that is asked first.
+    let askWho: (Set<UUID>) -> Void
     /// Closed while the saves were still being made ready, so the app has to come back.
     let hidWhilePreparing: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -18,10 +18,8 @@ import GarlicCore
     @State private var moreCopies = false
     /// The game whose versions are listed again after one was picked.
     @State private var changing: String?
-    /// The button was pressed, and edited saves are being encrypted.
-    @State private var preparing = false
-    /// How often it went on after an interruption.
-    @State private var again = 0
+    /// The button was pressed here, so the upload begins as soon as every save is ready.
+    @State private var goesOn = false
     @State private var lookingAtPS5 = false
     @State private var narrow = false
     @State private var check: AccountCheck?
@@ -99,7 +97,8 @@ import GarlicCore
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = obstacle(sets) { return obstacle }
-        if model.working { return model.workingWords }
+        if model.transferring { return model.consoleWaits ? "Disconnect from PS5 first." : "Your PS5 is busy with an import. Upload these when it is done." }
+        if model.isLocked(sets.flatMap(\.parts).map(\.entry)) { return "One of these saves is still being worked on. Activity shows how far it is." }
         if sets.severalUsers { return "These games belong to different users of your PS5. Upload them one user at a time." }
         if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "The game of some saves is unknown. Upload those separately." }
         if missingKey(sets) != nil, self.key == nil { return "Pick a save from your own region first." }
@@ -111,45 +110,38 @@ import GarlicCore
     /// The user's version of a game that saves are changed to, while nobody knows its key.
     private func missingKey(_ sets: [SendSet]) -> String? { sets.isReady ? nil : sets.compactMap(\.moved).first { model.regionKeys[$0] == nil } }
     @ViewBuilder private func keyPart(_ sets: [SendSet]) -> some View {
-        if let game = missingKey(sets), !preparing, !model.working { KeyField(model: model, look: look, game: game, choice: $key).id(game).padding(.vertical, 4) }
+        if let game = missingKey(sets), !preparing, !model.transferring { KeyField(model: model, look: look, game: game, choice: $key).id(game).padding(.vertical, 4) }
     }
 
     // MARK: Going on
 
+    private var preparing: Bool { model.readying || goesOn }
     private func go(_ sets: [SendSet]) {
         model.dismissProblem()
         guard !sets.isReady else { return model.startUpload(sets) }
-        preparing = true
-        again = 0
-        if sets.outside { model.makeReady(sets, key: key) } else { encrypt(sets.toEncrypt) }
-        Task {
-            // If the work could not even start, do not wait for it.
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if preparing, !model.busy { await afterEncrypting() }
+        // Edits go back to the account each save came from.
+        let edited = sets.toEncrypt
+        guard sets.outside || edited.allSatisfy({ model.originalAccount(of: [$0]) != nil }) else { return askWho(edited) }
+        goesOn = true
+        model.makeReady(sets, key: key) { trouble in
+            guard trouble == nil else { goesOn = false; return }
+            Task { await afterEncrypting() }
         }
+        if !model.readying { goesOn = false }
     }
-    /// Goes on by itself once every save is ready. If one failed, nothing is sent.
+    /// Goes on by itself once every save is ready.
     private func afterEncrypting() async {
-        guard preparing, !model.busy else { return }
-        try? await Task.sleep(nanoseconds: 700_000_000)
-        guard preparing, !model.busy else { return }
+        defer { goesOn = false }
         for _ in 0..<80 {
-            guard let sets = plans, model.problem == nil else { break }
-            if !sets.isReady {
-                // It takes several kinds of job, and only one of them may have gone on after an interruption.
-                guard sets.outside, again < 3, model.interrupted == nil else { break }
-                again += 1
-                return model.makeReady(sets, key: key)
-            }
-            let key = accountKey(sets)
-            if !checking(key) {
-                if reason(sets, key) == nil { preparing = false; go(sets); return }
-                break
-            }
+            // The lists may need a moment to know the results.
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard preparing, !Task.isCancelled else { return }
+            guard goesOn else { return }
+            guard let sets = plans, sets.isReady else { continue }
+            let key = accountKey(sets)
+            if checking(key) { continue }
+            if reason(sets, key) == nil { model.startUpload(sets) }
+            return
         }
-        preparing = false
     }
 
     // MARK: Parts of the page
@@ -188,7 +180,7 @@ import GarlicCore
                 }.lineLimit(1)
                 Spacer(minLength: 0)
             }.padding(.horizontal, 16).frame(minHeight: 60).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).disabled(preparing || model.working).accessibilityAddTraits(on ? .isSelected : [])
+        }.buttonStyle(.plain).hoverEffect(.highlight).disabled(preparing || model.transferring).accessibilityAddTraits(on ? .isSelected : [])
     }
     private func card(_ versions: [GameVersion], _ game: GameEntries, _ chosen: GameVersion?) -> some View {
         VStack(spacing: 0) {
@@ -208,7 +200,7 @@ import GarlicCore
                 Spacer(minLength: 0)
                 Text("Change").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
             }.padding(.horizontal, 16).frame(minHeight: 60).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft.opacity(0.6))).contentShape(Rectangle())
-        }.buttonStyle(.plain).hoverEffect(.highlight).disabled(preparing || model.working).accessibilityHint(Text("Shows all versions")).padding(.bottom, 20)
+        }.buttonStyle(.plain).hoverEffect(.highlight).disabled(preparing || model.transferring).accessibilityHint(Text("Shows all versions")).padding(.bottom, 20)
     }
     @ViewBuilder private func versions(_ game: GameEntries, _ chosen: GameVersion?) -> some View {
         let earlier = game.earlier
@@ -249,7 +241,7 @@ import GarlicCore
             half("Edited", !part.back) { choice.back[game]?.remove(part.id) }
             half("Original", part.back) { choice.back[game, default: []].insert(part.id) }
         }
-        .padding(3).background(Capsule().fill(look.ground.opacity(0.6))).fixedSize().disabled(preparing || model.working)
+        .padding(3).background(Capsule().fill(look.ground.opacity(0.6))).fixedSize().disabled(preparing || model.transferring)
         .accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: part.entry.title))
     }
     /// What a shared save does to the user's own ones, before anything is uploaded.
@@ -297,7 +289,7 @@ import GarlicCore
             let owners = model.uploadOwners(set.title), target = set.target, opens = owners.count > 1 && sets.allSatisfy(\.outside)
             let name = privacyMode ? "Hidden" : target.map { target in owners.first { $0.account == target }?.name ?? user(set) } ?? "Choose"
             if opens {
-                Button { whoIsItFor(owners) } label: { setting("Account", target == nil ? "Choose" : name, chosen: target != nil, opens: true) }.buttonStyle(.plain).disabled(preparing || model.working)
+                Button { whoIsItFor(owners) } label: { setting("Account", target == nil ? "Choose" : name, chosen: target != nil, opens: true) }.buttonStyle(.plain).disabled(preparing || model.transferring)
             } else { setting("Account", target == nil ? "Not chosen yet" : name) }
         } else if let set = sets.first { setting("Account", user(set)) }
     }
@@ -348,7 +340,7 @@ import GarlicCore
                     Text(verbatim: set.title.map { GameTitles.name($0) + ", " + $0 } ?? "Choose").foregroundStyle(set.title == nil ? look.accent : Color.secondary).lineLimit(1)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 }.font(.subheadline).frame(minHeight: 56).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(model.working)
+            }.buttonStyle(.plain).disabled(model.transferring)
             line
         }
     }
@@ -364,7 +356,7 @@ import GarlicCore
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
                     TransferDetails(model: model, look: look)
-                } else if let problem = model.problem, model.problemOperation == .encrypt || model.isForUpload(model.workRun) {
+                } else if let problem = model.problem, model.problemIsUpload {
                     WindowNote(text: Text(verbatim: problem.title), look: look)
                     if problem.priorityHelps { GetPriority(look: look) }
                 }
@@ -424,7 +416,7 @@ import GarlicCore
                 changing = nil
             }.padding(.trailing, -12)
         }
-        .disabled(preparing || model.working).padding(.vertical, 12).overlay(alignment: .top) { line }.accessibilityElement(children: .contain)
+        .disabled(preparing || model.transferring).padding(.vertical, 12).overlay(alignment: .top) { line }.accessibilityElement(children: .contain)
     }
     private func together(_ games: [GameEntries], _ sets: [SendSet], _ key: AccountKey?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -606,7 +598,7 @@ import GarlicCore
             }
         }
         if model.sendPhase == .sent { return .sent }
-        if preparing, model.busy { return .getting }
+        if model.readying { return .getting }
         return choosingGame ? .game : .review
     }
     private var title: LocalizedStringKey {
@@ -627,7 +619,7 @@ import GarlicCore
             switch page {
             case .review: review
             case .game: GameChoice(model: model, look: look) { id in choice.title = id; choosingGame = false }
-            case .getting: WorkPage(model: model, work: model.workProgress, look: look, hide: { dismiss() }, note: early)
+            case .getting: WorkPage(model: model, work: model.workProgress, look: look, hide: { dismiss() }, only: model.readyingWork, note: early)
             case .checking: checkingSaves
             case .steps: steps
             case .sending: sending
@@ -639,13 +631,12 @@ import GarlicCore
         .sheet(isPresented: $lookingAtPS5, onDismiss: { looks += 1 }) { GetWindow(model: model, library: model.library, look: look) { lookingAtPS5 = false }.modifier(AskRoom(look: look)) }
         .task { await model.followNumbers() }
         .task(id: accountKey(plans)) { await checkAccount(accountKey(plans)) }
-        .task(id: model.busy) { await afterEncrypting() }
         .onAppear { model.lookNow(); model.wantsPorch = true }
         .onChange(of: model.selectedConsole?.host) { _, _ in model.tendPorch() }
         .onDisappear {
+            goesOn = false
             model.pickingFiles = false
-            let goesOn = preparing && model.busy
-            if goesOn { hidWhilePreparing() } else { model.wantsPorch = false }
+            if model.readying { hidWhilePreparing() } else { model.wantsPorch = false }
         }
         .modifier(WindowSize(wide: true))
     }

@@ -437,7 +437,7 @@ struct CommunityPage:View {
             Text(text).font(.subheadline).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
         }
-        let get=PillButton(title:button,look:look,wide:tight,action:actions.download).disabled(!model.canDownload)
+        let get=PillButton(title:button,look:look,wide:tight,action:actions.download).disabled(model.importObstacle != nil)
         return Group {
             // In the narrowest windows there is no room beside the words.
             if tight {VStack(alignment:.leading,spacing:10) {words;get}} else {HStack(spacing:12) {words;get.fixedSize()}}
@@ -460,7 +460,7 @@ struct CommunityPage:View {
         }
     }
     @ViewBuilder private func bar(_ shared:String,_ way:Way)->some View {
-        let ready=store.chosen != nil && !model.busy,wide=room.width>=960
+        let ready=store.chosen != nil,wide=room.width>=960
         if let save=store.chosen,store.fetching {
             line
             HStack(spacing:16) {

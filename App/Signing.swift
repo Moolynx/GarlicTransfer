@@ -92,8 +92,6 @@ import GarlicCore
         return others.count == 1 ? others[0] : nil
     }
 
-    /// The work that runs, or ran last, makes copies for an upload.
-    func isForUpload(_ run: WorkRun?) -> Bool { run?.items.contains { line[$0]?.passing == true } ?? false }
     /// "Moo", or nothing when nobody gave the account a name.
     func personName(_ account: String) -> String {
         if UserDefaults.standard.bool(forKey: "privacyMode") { return "" }
@@ -105,8 +103,9 @@ import GarlicCore
     /// Deletes the copies that were made for an upload.
     /// - Parameter date: only those that are older.
     func dropPassing(before date: Date = .distantFuture) {
-        guard !busy, !lineLost else { return }
-        let gone = Set(items.filter { $0.passing == true && $0.added < date }.map(\.id))
+        guard !lineLost else { return }
+        // Something else may be on its way at the same time, and needs its own ones.
+        let gone = Set(items.filter { $0.passing == true && $0.added < date && !isLocked($0.id) }.map(\.id))
         guard !gone.isEmpty else { return }
         var next = line
         let removed = next.remove(gone)

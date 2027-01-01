@@ -55,7 +55,7 @@ struct BackupsWindow: View {
     /// The backups on GarlicSaves are shown.
     @State private var away = false
     @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 128
-    private var blocked: Bool { model.busy || model.shelving }
+    private func blocked(_ version: GameVersion) -> Bool { model.isLocked(version.entries) }
 
     // MARK: Words
 
@@ -85,7 +85,7 @@ struct BackupsWindow: View {
     // MARK: The lists
 
     private func button(_ title: LocalizedStringKey, _ style: PillButton.Style = .soft, off: Bool, _ action: @escaping () -> Void) -> some View {
-        PillButton(title: title, look: look, style: style, height: ButtonHeight.row, wide: true, action: action).frame(width: width).disabled(blocked || off)
+        PillButton(title: title, look: look, style: style, height: ButtonHeight.row, wide: true, action: action).frame(width: width).disabled(off)
     }
     private func now(_ version: GameVersion, alone: Bool, first: Bool) -> some View {
         let edited = edited(version), done = kept.contains(version.id)
@@ -103,17 +103,17 @@ struct BackupsWindow: View {
         let backups = model.backups(of: version)
         return ActionCard(title: alone ? "Go Back To" : "Go Back To, " + model.setName(version), look: look) {
             ForEach(Array(backups.enumerated()), id: \.element.id) { index, backup in
-                ActionRow(title: model.moment(backup.date), detail: words(backup), look: look, first: index == 0) { button("Restore", off: false) { put(backup, version) } } more: {
+                ActionRow(title: model.moment(backup.date), detail: words(backup), look: look, first: index == 0) { button("Restore", off: blocked(version)) { put(backup, version) } } more: {
                     PanelButton(look: look, inside: true, lines: {
                         [PanelLine("Show in Files", "", "folder") { model.show(backup) },
-                         PanelLine("Delete", "", "trash", off: blocked ? model.busyWords ?? "" : nil, final: true, apart: true) {
+                         PanelLine("Delete", "", "trash", final: true, apart: true) {
                              ask(AppQuestion(title: "Delete This Backup?", message: model.moment(backup.date) + ".", answers: [.init(title: "Delete", detail: "This backup is deleted permanently. Your saves stay unchanged.", final: true) { model.delete([backup]) { trouble = $0 } }]))
                          }]
                     }) { _ in DotsLabel() }.accessibilityLabel(Text("More"))
                 }
             }
             ActionRow(title: original(version), detail: alone ? "Before any edits, as \(version.entries.count == 1 ? "it" : "they") came \(inside(version.date))" : "Before any edits", look: look, first: backups.isEmpty) {
-                button("Restore", off: edited(version) == 0) { put(nil, version) }
+                button("Restore", off: edited(version) == 0 || blocked(version)) { put(nil, version) }
             } more: { Color.clear.frame(height: 1) }
         }
     }
@@ -171,7 +171,7 @@ struct BackupsWindow: View {
     var body: some View {
         let versions = versions, shown = versions.filter { edited($0) > 0 || !model.backups(of: $0).isEmpty }, others = versions.filter { version in !shown.contains { $0.id == version.id } }, alone = shown.count == 1
         VStack(spacing: 0) {
-            WindowTitle(title: "Backup / Restore", close: close) { if model.busy { ProgressView().controlSize(.small).padding(.trailing, 10) } }
+            WindowTitle(title: "Backup / Restore", close: close) { if model.filing > 0 { ProgressView().controlSize(.small).padding(.trailing, 10) } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 5) {

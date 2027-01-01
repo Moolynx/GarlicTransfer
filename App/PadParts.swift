@@ -193,7 +193,7 @@ struct EntryStatus:View {
         let step=progress.step(work.job)
         let percent=step.map{Int(($0.jobShare*100).rounded(.down))} ?? 0
         guard work.running,step != nil else{
-            if model.waitingForPS5.contains(work.operation) {return "Starts when your PS5 is done"}
+            if work.running,model.consoleBusy {return "Starts when your PS5 is done"}
             switch work.operation {
             case .decrypt:return "Waiting to decrypt"
             case .encrypt:return "Waiting to encrypt"
@@ -234,15 +234,12 @@ struct PadNotices:View {
     let actions:PadActions
     /// The game whose page this is.
     var here:String?
-    private static func preparing(_ model:Model)->Bool {
-        model.busy && !model.exporting && model.workProgress.display==nil && !model.status.isEmpty
-    }
-    static func needed(_ model:Model)->Bool {
-        model.busy ? preparing(model) : model.problem != nil || model.finishedWork != nil
-    }
+    /// Files are changed on this device, and no window shows that.
+    private static func preparing(_ model:Model)->Bool {model.filing>0 && model.offering==0 && model.localJob.job==nil && !model.status.isEmpty}
+    static func needed(_ model:Model)->Bool {preparing(model) || model.problem != nil || model.finishedWork != nil}
     /// Changes when a card comes or goes. What lies below glides then.
     static func shown(_ model:Model)->[Bool] {
-        [model.problem != nil && !model.busy,model.finishedWork != nil && !model.busy,preparing(model)]
+        [model.problem != nil,model.finishedWork != nil,preparing(model)]
     }
     private func card<Content:View>(@ViewBuilder _ content:()->Content)->some View {
         content().padding(16).frame(maxWidth:.infinity,alignment:.leading)
@@ -260,7 +257,7 @@ struct PadNotices:View {
                 PillButton(title:"Open",look:look,style:.plain) {actions.open(entry,nil)}
             } else {PillButton(title:"Show in Files",look:look,style:.plain) {model.showInFiles(work.saves)}}
         } else if let version=model.version(with:work.saves) {
-            PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.send(SendChoice(version))}.disabled(!model.canDownload)
+            PillButton(title:"Upload to PS5",look:look,style:.plain) {actions.send(SendChoice(version))}
         }
         if let game=model.librarySaves().first(where:{work.saves.contains($0.id)})?.gameID,game != here {
             PillButton(title:"Show Game",look:look,style:.plain) {actions.go(.game(game))}
@@ -277,8 +274,8 @@ struct PadNotices:View {
     }
     var body:some View {
         VStack(spacing:12) {
-            if model.problem != nil && !model.busy {card {ProblemCard(model:model,style:style,quiet:true)}}
-            if let work=model.finishedWork,!model.busy {
+            if model.problem != nil {card {ProblemCard(model:model,style:style,quiet:true)}}
+            if let work=model.finishedWork {
                 card {
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:12) {
@@ -300,7 +297,7 @@ struct PadNotices:View {
                         ProgressView()
                         Text(verbatim:model.status).font(.callout).lineLimit(2)
                         Spacer(minLength:8)
-                        PillButton(title:"Cancel",look:look,style:.plain) {model.pause()}
+                        PillButton(title:"Cancel",look:look,style:.plain) {model.stopFiling()}
                     }
                 }
             }

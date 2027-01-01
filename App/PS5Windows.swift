@@ -172,7 +172,7 @@ struct CounterMeter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ProgressView(value: counter.now?.fraction ?? 0).tint(look.accent)
-            Text(verbatim: counter.now.map(TransferCounter.words) ?? " ").font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
+            Text(verbatim: counter.now.map { TransferCounter.words($0) } ?? " ").font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
         }
     }
 }
@@ -279,7 +279,6 @@ struct GetWindow: View {
         if model.selectedConsole == nil { return model.searching ? "Searching for your PS5…" : "Your PS5 was not found on this network." }
         if !model.isPaired { return "Pair your PS5 first." }
         if let obstacle = model.keyObstacle { return LocalizedStringKey(obstacle) }
-        if model.busy { return "Wait until the other work is done." }
         return nil
     }
     private var startPage: some View {
@@ -288,6 +287,7 @@ struct GetWindow: View {
                 Text("Nothing on your PS5 is changed.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 16)
                 TransferTrouble(model: model, look: look).padding(.bottom, 16)
                 Text("Close your game on the PS5 first. The PS5 restarts when you disconnect it.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                if model.busy, reason == nil { Text("It starts as soon as the job that is running is done. The other jobs wait until your PS5 is done.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 14) }
                 if let reason { Text(reason).font(.subheadline).foregroundStyle(Tone.orange).padding(.top, 14) }
                 if model.signedIn, model.keyObstacle != nil { GetPriority(look: look) }
                 if !model.transferLines.isEmpty { TransferDetails(model: model, look: look).padding(.top, 12) }

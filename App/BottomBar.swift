@@ -24,14 +24,8 @@ struct BottomBar: View {
 
     /// "Decrypting 1 save, 309 of 498 MB, 7 MB/s, about 30 seconds left"
     private var going: String? {
-        guard let display = work.display, let operation = model.running ?? model.workRun?.operation else { return nil }
-        let what: String
-        switch operation {
-        case .decrypt: what = "Decrypting"
-        case .encrypt: what = "Encrypting"
-        case .resign: what = "Re-signing"
-        }
-        return "\(what) \(display.count == 1 ? "1 save" : "\(display.count) saves"), \(display.brief.prefix(1).lowercased() + display.brief.dropFirst())"
+        guard let display = work.display else { return nil }
+        return "\(display.short + (display.count == 1 ? " 1 save" : "")), \(display.brief.prefix(1).lowercased() + display.brief.dropFirst())"
     }
     private func detail(_ bar: TransferBarText) -> String {
         if model.transferKind == .get, model.consoleWaits || model.getPhase == .closing, let going { return going }
@@ -44,6 +38,7 @@ struct BottomBar: View {
         case .decrypt: return count + " to decrypt"
         case .encrypt: return count + " to encrypt"
         case .resign: return count + " to re-sign"
+        case nil: return count
         }
     }
 
@@ -97,8 +92,8 @@ struct BottomBar: View {
     }
     private func stop(_ title: LocalizedStringKey, _ action: @escaping () -> Void) -> some View { RedButton(title: title, height: ButtonHeight.normal, sides: 20, action: action).fixedSize() }
     private var stopWork: some View {
-        let operation = model.running ?? model.workRun?.operation ?? .decrypt
-        return stop(operation == .encrypt ? "Stop Encrypting" : operation == .resign ? "Stop Re-signing" : "Stop Decrypting") { ask(model.stopQuestion(operation)) }
+        let operation = model.operation(of: model.workRun)
+        return stop(operation == .encrypt ? "Stop Encrypting" : operation == .resign ? "Stop Re-signing" : operation == .decrypt ? "Stop Decrypting" : "Stop") { ask(model.stopQuestion) }
     }
     /// What it says and its buttons, side by side or below each other.
     private func row<Buttons: View>(share: Double, _ title: String, _ detail: String, calls: Bool = false, tap: @escaping () -> Void, @ViewBuilder _ buttons: () -> Buttons) -> some View {
@@ -175,10 +170,9 @@ struct BottomBar: View {
         } else if let job = cloud.job {
             cloudRow(job)
         } else if let rest = model.restingWork {
-            let waits = model.waitingForPS5.contains(rest.operation)
-            row(share: 0, rest.interrupted ? "Interrupted" : "Waiting", waits ? "Starts when your PS5 is done" : words(rest), tap: showWork) {
-                button("Cancel") { model.stop(rest.operation) }
-                if !waits { button(rest.interrupted ? "Resume" : "Start") { model.start(rest.operation) }.disabled(!model.signedIn) }
+            row(share: 0, rest.interrupted ? "Interrupted" : "Waiting", words(rest), tap: showWork) {
+                button("Cancel") { let left = Set(model.resting.map(\.id)); Task { await model.takeOut(left) } }
+                button(rest.interrupted ? "Resume" : "Start") { model.resume() }.disabled(!model.signedIn)
             }
         }
     }

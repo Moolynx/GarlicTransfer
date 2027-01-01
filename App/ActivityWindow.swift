@@ -1,7 +1,7 @@
 import SwiftUI
 import GarlicCore
 
-/// What is running, what waits and what is done, below the clock at the top.
+/// What runs now, what comes next and what is done, below the clock at the top.
 @MainActor struct ActivityWindow: View {
     @AppStorage("privacyMode") private var privacyMode = false
     @AppStorage("activityClearedAt") private var clearedAt = 0.0
@@ -32,9 +32,7 @@ import GarlicCore
 
     // MARK: What is there
 
-    /// Failed, or nobody knows what became of it. Somebody has to decide.
-    private func troubled(_ item: WorkItem) -> Bool { [.failed, .lost].contains(item.state) || (item.state == .sending && !model.busy) }
-    private func running(_ item: WorkItem) -> Bool { model.busy && model.running == item.operation && progress.step(item.leader ?? item.id) != nil }
+    private func running(_ item: WorkItem) -> Bool { progress.step(item.leader ?? item.id) != nil }
     private func facts(_ item: WorkItem) -> (title: String, game: String) {
         let root = model.rootSave(item.id)
         if let save = model.librarySaves().first(where: { $0.root == root }) { return (model.title(of: save), save.gameID) }
@@ -51,7 +49,7 @@ import GarlicCore
         let cleared = Date(timeIntervalSince1970: clearedAt), saves = model.librarySaves(), hidden = Set(removed.split(separator: "\n").map(String.init))
         let known = Dictionary(saves.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var list: [Done] = []
-        for item in model.items where troubled(item) {
+        for item in model.items where model.isTroubled(item) {
             let facts = facts(item)
             let words = item.state == .failed ? "Could not be \(verb(item.operation).past.lowercased())" : model.shown(item.trouble ?? model.words(for: item), privacy: privacyMode)
             list.append(Done(id: "failed-" + item.id.uuidString, gameID: facts.game, title: facts.title, problem: true, text: words, date: .distantFuture, item: item.id))
@@ -116,30 +114,53 @@ import GarlicCore
                     arrow
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).hoverEffect(.highlight)
-            RedButton(title: "Stop", wide: true) { close(); actions.ask(model.stopQuestion(item.operation)) }
+            RedButton(title: "Stop", wide: true) { close(); actions.ask(model.stopQuestion(item)) }
         }.padding(.vertical, 10).overlay(alignment: .bottom) { line }
     }
-    private func waitingRow(_ item: WorkItem) -> some View {
-        let facts = facts(item), can = model.canTakeOut(item)
+    /// What has to be over before this one starts.
+    private func after(_ item: WorkItem, _ place: Int) -> String {
+        let what = "Waiting to " + verb(item.operation).plain
+        guard model.queue.contains(item.id) else { return model.isLocked(item.id) ? what : what + ", not started" }
+        if model.consoleBusy { return "After " + transferName }
+        return place == 0 ? "Starts next" : place == 1 ? "1 job before it" : "\(place) jobs before it"
+    }
+    private var transferName: String { model.transferKind == .send ? "the upload" : model.transferKind == .pair ? "pairing" : "the import" }
+    private func waitingRow(_ item: WorkItem, _ place: Int) -> some View {
+        let facts = facts(item), can = model.canTakeOut(item), word = verb(item.operation).plain
         return HStack(spacing: 14) {
             cover(facts.game)
-            words(facts.title, "Waiting to " + verb(item.operation).plain)
+            words(word.prefix(1).uppercased() + word.dropFirst() + " " + facts.title, after(item, place))
             Spacer(minLength: 0)
-            if can { IconButton(symbol: "xmark", name: "Remove") { Task { await model.takeOut([item.id]) } }.padding(.trailing, -12) }
+            if can { IconButton(symbol: "xmark", name: "Remove") { model.drop(item.id) }.padding(.trailing, -12) }
         }.frame(minHeight: rowHeight).overlay(alignment: .bottom) { line }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { if can { remove { Task { await model.takeOut([item.id]) } } } }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { if can { remove { model.drop(item.id) } } }
     }
+    /// The PS5 does one thing at a time, and somebody has to be there for it.
+    private func nextRow(_ next: NextTransfer) -> some View {
+        HStack(spacing: 14) {
+            if let game = next.game { cover(game) } else { sign(up: { if case .send = next.kind { return true } else { return false } }()) }
+            words(next.title, model.transferring ? "After \(transferName), asks you first" : model.readying ? "After the next upload, asks you first" : "Asks you before it starts")
+            Spacer(minLength: 0)
+            IconButton(symbol: "xmark", name: "Remove") { model.nextTransfers.removeAll { $0.id == next.id } }.padding(.trailing, -12)
+        }.frame(minHeight: rowHeight).overlay(alignment: .bottom) { line }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { remove { model.nextTransfers.removeAll { $0.id == next.id } } }
+    }
+    private func sign(up: Bool) -> some View { Image(systemName: up ? "arrow.up.to.line" : "arrow.down.to.line").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 36, height: 45) }
     /// What the PS5 does. Its window has the rest.
     @ViewBuilder private var transfer: some View {
         if let bar = model.transferBar {
-            Button { close(); actions.showTransfer() } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: model.uploading ? "arrow.up.to.line" : "arrow.down.to.line").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 36, height: 45)
-                    words(bar.title, bar.detail)
-                    Spacer(minLength: 0)
-                    arrow
-                }.frame(minHeight: rowHeight).contentShape(Rectangle())
-            }.buttonStyle(.plain).hoverEffect(.highlight).overlay(alignment: .bottom) { line }
+            VStack(spacing: 10) {
+                Button { close(); actions.showTransfer() } label: {
+                    HStack(spacing: 14) {
+                        sign(up: model.uploading)
+                        TransferRow(counter: model.transferCounter, bar: bar, look: look)
+                        Spacer(minLength: 0)
+                        arrow
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).hoverEffect(.highlight)
+                // While it restarts, there is nothing to stop.
+                if !(model.transferKind == .get && model.getPhase == .closing) { RedButton(title: "Stop", wide: true) { close(); actions.ask(model.stopTransferQuestion) }.disabled(model.transferStopped) }
+            }.padding(.vertical, 10).overlay(alignment: .bottom) { line }
         }
     }
     /// A backup on its way to the cloud, or back.
@@ -183,23 +204,30 @@ import GarlicCore
     // MARK: The window
 
     var body: some View {
-        let open = model.items.filter { !$0.isDone && !troubled($0) }, runs = open.filter(running), waits = open.filter { !running($0) }, finished = finished
-        let moving = model.transferring, going = open.first?.operation
-        let height = 178 + (moving ? rowHeight : 0) + CGFloat(runs.count + (cloud.isBusy ? 1 : 0)) * 125 + CGFloat(waits.count + max(1, finished.count)) * rowHeight + (open.isEmpty && !moving && !cloud.isBusy ? rowHeight : 0) + (model.restingWork == nil ? 0 : 56)
+        let known = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), queued = model.queue.compactMap { known[$0] }
+        // In the order they start. What nobody started yet comes last.
+        let open = queued + model.items.filter { $0.isOpen && !model.isTroubled($0) && !model.queue.contains($0.id) }, runs = open.filter(running), waits = open.filter { !running($0) }
+        let finished = finished, moving = model.transferring, resting = model.restingWork, now = moving || cloud.isBusy || !runs.isEmpty, next = !waits.isEmpty || !model.nextTransfers.isEmpty
+        let height = 178 + CGFloat(runs.count + (cloud.isBusy ? 1 : 0) + (moving ? 1 : 0)) * 125 + CGFloat(waits.count + model.nextTransfers.count + max(1, finished.count)) * rowHeight + (now ? 0 : rowHeight) + (next ? 56 : 0) + (resting == nil ? 0 : 56)
         VStack(spacing: 0) {
             if !hangs { WindowTitle(title: "Activity", close: close) { EmptyView() } }
             List {
                 Group {
-                    section("Now", waits.contains(where: model.canTakeOut) ? "Clear Waiting" : nil) { Task { await model.takeOut(Set(waits.filter(model.canTakeOut).map(\.id))) } }
+                    section("Now", nil) {}
                     if moving { transfer }
                     cloudRow
                     ForEach(runs) { runningRow($0) }
-                    ForEach(waits) { waitingRow($0) }
-                    if let going, !model.busy, model.restingWork != nil {
-                        PillButton(title: model.restingWork?.interrupted == true ? "Resume" : "Start", look: look, wide: true) { model.start(going) }.disabled(!model.signedIn || model.consoleBusy).padding(.vertical, 5)
-                    }
-                    if open.isEmpty, !moving, !cloud.isBusy {
-                        Text(LocalizedStringKey(model.busy ? model.status : "Nothing is running.")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight: rowHeight)
+                    if !now { Text(LocalizedStringKey(model.busy || model.filing > 0 ? model.status : "Nothing is running.")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight: rowHeight) }
+                    if next {
+                        section("Next", waits.contains(where: model.canTakeOut) || !model.nextTransfers.isEmpty ? "Clear" : nil) {
+                            model.nextTransfers = []
+                            Task { await model.takeOut(Set(waits.filter(model.canTakeOut).map(\.id))) }
+                        }.padding(.top, 10)
+                        ForEach(Array(waits.enumerated()), id: \.element.id) { place, item in waitingRow(item, place) }
+                        ForEach(model.nextTransfers) { nextRow($0) }
+                        if let resting {
+                            PillButton(title: resting.interrupted ? "Resume" : "Start", look: look, wide: true) { model.resume() }.disabled(!model.signedIn).padding(.vertical, 5)
+                        }
                     }
                     section("Finished", finished.contains { !$0.problem } ? "Clear" : nil, clear).padding(.top, 10)
                     ForEach(finished) { doneRow($0) }
@@ -211,6 +239,21 @@ import GarlicCore
         .padding(.top, hangs ? 10 : 0)
         .frame(width: hangs ? 360 : nil, height: hangs ? min(660, height) : nil)
         .background { if !hangs { look.raised.ignoresSafeArea() } }
+    }
+}
+
+/// The name of a transfer, how far it is, and how long it will still take.
+private struct TransferRow: View {
+    @ObservedObject var counter: TransferCounter
+    let bar: TransferBarText
+    let look: PadLook
+    var body: some View {
+        let now = counter.now.flatMap { $0.done > 0 ? $0 : nil }
+        VStack(alignment: .leading, spacing: 5) {
+            Text(verbatim: bar.title).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+            Text(verbatim: now.map { TransferCounter.words($0, short: true) } ?? bar.detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            if let now { ProgressView(value: now.fraction).tint(look.accent) }
+        }.multilineTextAlignment(.leading)
     }
 }
 

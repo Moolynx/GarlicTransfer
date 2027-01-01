@@ -2,6 +2,39 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.7.0
+
+1 January 2027, based on GarlicTransfer 0.4.38
+
+**Several Things at Once**
+- **Start as many jobs as you like.** What cannot run together waits in a queue, such as decrypting during an import from the PS5. With Priority, two jobs run at once.
+- Export, backup, restore and delete no longer wait for other jobs. Only a save that is being worked on is locked.
+- **Activity** has three parts: **Now**, **Next** and **Finished**. Every waiting job can be taken out.
+- An import or upload can be added while the PS5 is busy. The app asks before it starts.
+- One save that does not work no longer stops the others.
+
+**Game Page and Menus**
+- All menus are shorter, narrower and look the same, also Sort, View and the filters. Grey words are only there when something cannot be used.
+- **Restore** and **Upload to PS5** are in the menu of every save.
+
+**Backup / Restore**
+- A simpler window: **Back Up** at the top, and below it everything you can go back to. Every line says what comes back.
+- **Restore** asks which saves come back.
+
+**Region / Re-sign**
+- One window instead of two: which saves, who they are for, and which region.
+- A region change takes the key it needs from a save of the other region: one in the app, from Community, from the PS5 or from Files. The app remembers it.
+- **Import from Files** also takes folders.
+
+**Editors**
+- After saving, **Upload to PS5** is in the place of Save.
+- A new button exports the file or the save.
+- **Max All** stands above the column it raises.
+
+**PS5 Status**
+- The search for the PS5 ends after 5 minutes, to save battery. **Search Again** starts it again.
+- Jobs waiting, saves per minute and users online replace the totals of all jobs.
+
 ## 1.6.1
 
 1 January 2027, based on GarlicTransfer 0.4.38

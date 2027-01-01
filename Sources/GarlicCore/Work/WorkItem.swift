@@ -27,7 +27,7 @@ public struct WorkItem: Codable, Identifiable, Equatable, Sendable {
     /// The game the result is for, when it is another version, or when nothing else says it.
     public var game: String?
     public let added: Date
-    /// Saves that went in line together.
+    /// Saves that were asked for together.
     public var batch: UUID
     /// The name of the file GarlicSaves gets, in the folder of this save.
     public let input: String
@@ -98,25 +98,17 @@ public struct WorkLine: Codable, Equatable, Sendable {
 
     // MARK: In line
 
-    /// New saves join the ones that are still waiting for the same thing.
-    public mutating func add(_ new: [WorkItem]) {
+    /// - Parameter batch: what was asked for together gets the same one. Without it, this is all of it.
+    public mutating func add(_ new: [WorkItem], batch: UUID = UUID()) {
         for item in new {
             var item = item
-            item.batch = items.last { $0.operation == item.operation && $0.isOpen }?.batch ?? item.batch
+            item.batch = batch
             items.append(item)
         }
     }
 
-    /// Everything that was started together last, done or not.
-    public func batch(_ operation: Operation) -> [WorkItem] {
-        let all = items.filter { $0.operation == operation && !$0.cameEncrypted }
-        guard let last = all.last else { return [] }
-        // Something older may have been left behind when a newer batch was finished.
-        let batch = all.last { $0.isOpen }?.batch ?? last.batch
-        return all.filter { $0.batch == batch }
-    }
-
-    public func pending(_ operation: Operation) -> [WorkItem] { batch(operation).filter { !$0.isDone } }
+    /// Everything that is not over, whoever works on it.
+    public var open: [WorkItem] { items.filter(\.isOpen) }
 
     /// A save and the ones it shares a job with.
     public func companions(of item: WorkItem) -> [WorkItem] { item.leader == nil ? [item] : items.filter { $0.leader == item.leader } }
@@ -131,12 +123,12 @@ public struct WorkLine: Codable, Equatable, Sendable {
 
     /// What GarlicSaves already has comes first, because it is paid for. Only one save is sent at a time.
     /// - Parameters:
+    ///   - queue: what may be worked on, in the order it was asked for.
     ///   - busy: the jobs somebody is looking after already.
-    ///   - skip: saves that went wrong in this run already.
     ///   - most: how many jobs may run at once.
-    public func next(_ operation: Operation, busy: Set<UUID>, sending: Bool, skip: Set<UUID>, most: Int, maySend: Bool) -> Step? {
+    public func next(_ queue: [UUID], busy: Set<UUID>, sending: Bool, most: Int, maySend: Bool) -> Step? {
         guard busy.count + (sending ? 1 : 0) < most else { return nil }
-        let open = pending(operation).filter { ($0.leader == nil || $0.leader == $0.id) && !skip.contains($0.id) }
+        let open = queue.compactMap { self[$0] }.filter { $0.isOpen && ($0.leader == nil || $0.leader == $0.id) }
         for item in open where item.state == .accepted && !busy.contains(item.id) { if let job = item.job { return .follow(item.id, job) } }
         guard maySend, !sending else { return nil }
         // Those are jobs, too, even when nobody looks after them right now.

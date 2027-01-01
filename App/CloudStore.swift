@@ -266,7 +266,7 @@ struct CloudJob: Codable, Equatable {
         guard let model, let over = job, !over.isOver else { return }
         task?.cancel()
         mover.stop()
-        if over.phase == .preparing, encrypting { model.stop(.encrypt) }
+        if over.phase == .preparing, encrypting { model.stop(encrypting: edits) }
         if over.kind == .backUp, let id = over.backup { Task { try? await model.garlic.deleteCloud(id) } }
         forget()
         job = nil
@@ -281,7 +281,9 @@ struct CloudJob: Codable, Equatable {
 
     // MARK: Back up
 
-    private(set) var encrypting = false
+    /// The edited saves that are encrypted for the backup right now.
+    private var edits: Set<UUID> = []
+    var encrypting: Bool { !edits.isEmpty }
 
     private func version(_ game: String, _ id: String) -> (game: GameEntries, version: GameVersion)? {
         guard let entries = model?.gameEntries().first(where: { $0.id == game }), let version = entries.versions.first(where: { $0.id == id }) else { return nil }
@@ -334,20 +336,22 @@ struct CloudJob: Codable, Equatable {
     /// Edits go along as they are now, so they are encrypted first.
     private func encrypt(_ game: String, _ id: String) async throws {
         guard let model, let (entries, version) = version(game, id) else { return }
-        var accounts: [String: Set<UUID>] = [:]
+        var owners: [UUID: String] = [:]
         for save in model.sendSet(entries, version, back: []).toEncrypt {
             guard let account = model.originalAccount(of: [save]) else { throw GarlicError.told("The account of these saves is unknown. Encrypt them first, then back them up.") }
-            accounts[account, default: []].insert(save)
+            owners[save] = account
         }
-        guard !accounts.isEmpty else { return }
-        guard model.canDecrypt, model.signedIn else { throw GarlicError.told("Your edits have to be encrypted first, and the app is still working on something else.") }
-        encrypting = true
-        defer { encrypting = false }
-        for (account, saves) in accounts.sorted(by: { $0.key < $1.key }) {
-            model.encrypt(Array(saves), for: account, start: true)
-            while model.busy || !model.waitingForPS5.isEmpty { try await Task.sleep(nanoseconds: 300_000_000) }
-            if let trouble = model.problem { throw GarlicError.told(trouble.title + ". " + trouble.advice) }
-        }
+        guard !owners.isEmpty else { return }
+        guard model.signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
+        // Somebody else may be making them already.
+        while owners.keys.contains(where: model.isLocked) { try await Task.sleep(nanoseconds: 300_000_000) }
+        edits = Set(owners.keys)
+        defer { edits = [] }
+        var over = false, trouble: (any Error)?
+        let work = model.encrypt(owners, start: true)
+        Task { trouble = await work?.value; over = true }
+        while !over { try await Task.sleep(nanoseconds: 300_000_000) }
+        if let trouble { throw trouble }
         model.dismissFinishedWork()
         guard let (now, fresh) = self.version(game, id), model.sendSet(now, fresh, back: []).toEncrypt.isEmpty else { throw GarlicError.told("Your edits were not encrypted.") }
     }

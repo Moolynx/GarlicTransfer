@@ -48,7 +48,7 @@ extension Model: WorkHost {
     func input(of item: WorkItem) -> URL { folder(of: item.id).appendingPathComponent(item.input) }
 
     func staging() throws -> URL {
-        let place = stagingFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let place = (Errand.home ?? stagingFolder).appendingPathComponent(UUID().uuidString, isDirectory: true)
         try Disk.makeFolder(place)
         return place
     }
@@ -60,7 +60,7 @@ extension Model: WorkHost {
         if !hasPriority { await refreshNumbers() }
         try Task.checkCancellation()
         guard signedIn else { throw GarlicError.answered(401, "The sign-in is not valid any more.") }
-        return WorkLimits(jobs: hasPriority ? 2 : 1, obstacle: queueObstacle)
+        return WorkLimits(jobs: hasPriority ? 2 : 1, obstacle: queueObstacle, pause: consoleBusy)
     }
 
     /// The save from the PS5 an item is made from.
@@ -72,9 +72,9 @@ extension Model: WorkHost {
 
     func tell(_ id: UUID, _ news: WorkNews) { workProgress.update(id, news) }
     func cameBack(_ id: UUID) { workProgress.check(id) }
-    func tell(_ id: UUID, _ step: WorkStep, _ words: String) { workProgress.update(id, step, note: words, saves: line.companions(of: id).count) }
+    func tell(_ id: UUID, _ step: WorkStep, _ words: String) { workProgress.update(id, step, line[id]?.operation ?? .decrypt, note: words, saves: line.companions(of: id).count) }
     func note(_ words: String, about id: UUID?) {
-        let topic = running?.topic ?? "Work"
+        let topic = id.flatMap { line[$0] }?.operation.topic ?? "Work"
         // The reason stands below what happened.
         for start in ["A save was refused: ", "GarlicSaves could not process a save: "] where words.hasPrefix(start) {
             return log(topic, "GarlicSaves could not process a save", [about(id), String(words.dropFirst(start.count))].compactMap { $0 }.joined(separator: ", "), problem: true)
@@ -95,93 +95,18 @@ extension Model: WorkHost {
     }
 
     func finished(_ ids: Set<UUID>, folders: [UUID: URL]) async {
-        let all = workRun?.items ?? [], done = items.filter { all.contains($0.id) && $0.isDone }.count
-        workProgress.count(finished: done, total: max(1, all.count))
         for item in items where ids.contains(item.id) && item.passing != true { await shelve(item, folder: folders[item.id]) }
         await learnKeys(from: ids)
+        settled(ids)
     }
-
-    // MARK: Starting
-
-    /// A button was pressed.
-    func start(_ operation: GarlicCore.Operation) {
-        attempts = 0
-        launch { [self] in try await run(operation) }
-    }
-
-    /// Works through everything that waits for this. It has to be called inside `launch`.
-    func run(_ operation: GarlicCore.Operation) async throws {
-        // The PS5 only waits a short while for its keys, and copying needs the network, so it comes first.
-        // While it waits for somebody to pick games it needs neither.
-        if consoleBusy { return waitForPS5(operation) }
-        let batch = line.pending(operation)
-        guard !batch.isEmpty else { return }
-        // What comes back is about as big, and a decrypted save is there as a folder, too.
-        let bytes = batch.reduce(Int64(0)) { $0 + workBytes($1) }
-        if let trouble = roomProblem(operation == .decrypt ? bytes * 2 : bytes) {
-            problemOperation = operation
-            problem = PlainProblem(title: "Not enough free space", advice: trouble, canRetry: true, technical: trouble)
-            throw GarlicError.told(trouble)
-        }
-        stopWatchingNetwork()
-        finishedWork = nil
-        problem = nil
-        problemOperation = operation
-        interrupted = nil
-        // For an upload, the window shows everything that belongs to it.
-        let all = together.isEmpty ? batch.map(\.id) : together + batch.map(\.id).filter { !together.contains($0) }
-        workRun = WorkRun(operation: operation, items: all)
-        running = operation
-        defer {
-            running = nil
-            try? FileManager.default.removeItem(at: stagingFolder)
-        }
-        workProgress.begin(.init(operation), subject: subject(batch), total: all.count)
-        if all.count > batch.count { workProgress.count(finished: items.filter { all.contains($0.id) && $0.isDone }.count, total: all.count) }
-
-        func finished() -> Int {
-            let ids = Set(batch.map(\.id)), done = Set(items.filter { ids.contains($0.id) && $0.isDone }.map(\.id))
-            // The upload goes on by itself, and nobody sees the copies that were made for it.
-            if !done.isEmpty, !isForUpload(workRun) { finishedWork = FinishedWork(operation: operation, saves: done) }
-            return done.count
-        }
-        do {
-            guard signIn != nil else { throw GarlicError.told("Sign in to GarlicSaves first.") }
-            await checkAccount(force: true)
-            try Task.checkCancellation()
-            try await WorkRunner(garlic, operation, host: self).run()
-            attempts = 0
-            let count = finished()
-            refreshLibrary()
-            status = "Ready"
-            if count > 0 { notify("\(operation.topic) finished", count == 1 ? "1 save is ready." : "\(count) saves are ready.") }
-        } catch {
-            _ = finished()
-            refreshLibrary()
-            goOnLater(operation, error)
-            if error is CancellationError || timeRanOut {
-                if timeRanOut { notify("Your saves are not finished", "Open GarlicTransfer to continue.") }
-                throw CancellationError()
-            }
-            problem = PlainProblem.explain(error)
-            notify("Something needs your attention", "Open GarlicTransfer to see what happened.")
-            throw error
-        }
-    }
-
-    /// The game, when all of it is about one, for the line at the bottom and the system's own window.
-    private func subject(_ batch: [WorkItem]) -> String {
-        guard !UserDefaults.standard.bool(forKey: "privacyMode") else { return "" }
-        let games = Set(batch.map { gameID(of: $0.id) ?? "" })
-        return games.count == 1 ? games.first.flatMap { $0.isEmpty ? nil : GameTitles.name($0) } ?? "" : ""
-    }
+    func gaveUp(_ ids: Set<UUID>, _ error: any Error) { settled(ids, error) }
 
     /// What a save says in a list while nothing about it moves.
     func words(for item: WorkItem) -> String {
         switch item.state {
         case .waiting: return "In the queue"
-        case .sending: return running == item.operation ? "Uploading to GarlicSaves" : "GarlicSaves may already have it. Check your dashboard there before you upload it again"
-        case .accepted: return running == item.operation ? "GarlicSaves has it" : "GarlicSaves has it. Resume to download it"
+        case .sending: return queue.contains(item.id) ? "Uploading to GarlicSaves" : "GarlicSaves may already have it. Check your dashboard there before you upload it again"
+        case .accepted: return queue.contains(item.id) ? "GarlicSaves has it" : "GarlicSaves has it. Resume to download it"
         case .lost: return "GarlicSaves no longer has it"
         case .failed: return "GarlicSaves could not process it"
         case .done: return "Done"
@@ -190,19 +115,18 @@ extension Model: WorkHost {
 
     // MARK: Going on
 
-    var canRetryProblem: Bool { problemOperation != nil }
+    var canRetryProblem: Bool { !resting.isEmpty }
     func dismissProblem() { problem = nil }
     func dismissFinishedWork() { finishedWork = nil }
     func retryProblem() {
-        guard let problemOperation, !busy else { return }
         problem = nil
-        start(problemOperation)
+        resume()
     }
 
     /// Notes that work was stopped by iPadOS or by the network, not by the person.
-    private func goOnLater(_ operation: GarlicCore.Operation, _ error: any Error) {
+    func goOnLater(_ ids: [UUID], _ error: any Error) {
         guard let reason = AutoResume.reason(for: error, expired: timeRanOut) else { return }
-        interrupted = operation
+        interrupted = ids
         guard reason == .connectionLost else { return }
         if network == nil {
             let monitor = NWPathMonitor()
@@ -222,7 +146,7 @@ extension Model: WorkHost {
     }
 
     /// Only needed while a dropped connection has not come back.
-    private func stopWatchingNetwork() {
+    func stopWatchingNetwork() {
         network?.cancel()
         network = nil
     }
@@ -240,73 +164,26 @@ extension Model: WorkHost {
     /// Goes on with what was interrupted. Never with what somebody stopped, and never past
     /// a save nobody knows the fate of.
     func carryOn() {
-        guard switches.carryOn, foreground, !busy, !consoleBusy, signedIn, let operation = interrupted else { return }
-        let open = line.pending(operation).filter(\.isOpen)
-        guard AutoResume.allowed(attempts: attempts, waiting: open.count, unconfirmed: open.filter { $0.state == .sending }.count) else { return }
-        interrupted = nil
+        guard switches.carryOn, foreground, !consoleBusy, signedIn else { return }
+        let open = interrupted.compactMap { line[$0] }.filter { $0.isOpen && !queue.contains($0.id) }
+        guard !open.isEmpty, AutoResume.allowed(attempts: attempts, waiting: open.count, unconfirmed: open.filter { $0.state == .sending }.count) else { return }
         attempts += 1
         log("Work", "Continuing, try \(attempts) of \(AutoResume.limit)")
-        launch { [self] in try await run(operation) }
+        goOn(open.map(\.id))
     }
 
-    // MARK: Taking out of the line
+    // MARK: Uploading once more
 
-    func canSendAgain(_ item: WorkItem) -> Bool { !busy && line.companions(of: item).contains { line.canSendAgain($0, active: busy) } }
+    func canSendAgain(_ item: WorkItem) -> Bool { line.companions(of: item).contains { line.canSendAgain($0, active: isLocked($0.id)) } }
 
     /// Only somebody who looked at GarlicSaves, or saw it fail, can decide this.
     func sendAgain(_ id: UUID) {
-        guard !busy, let item = line[id], canSendAgain(item) else { return }
+        guard let item = line[id], canSendAgain(item) else { return }
+        let all = line.companions(of: id)
         var next = line
         next.sendAgain(id)
         do { try keep(next, anyway: false) } catch { status = error.localizedDescription; return }
         problem = nil
-        if signedIn { start(item.operation) }
-    }
-
-    func canTakeOut(_ item: WorkItem) -> Bool { !lineLost && line.canRemove(item) && (!busy || running == item.operation) }
-
-    /// Takes saves out of the line. What they were made from stays. If they are being
-    /// worked on, that stops first, and the others go on.
-    func takeOut(_ ids: Set<UUID>) async {
-        let all = ids.reduce(into: Set<UUID>()) { $0.formUnion(line.companions(of: $1)) }
-        // Saves that only wait can go while another one runs. Not while one is being packed, because they may be in it.
-        if busy, running != nil, !workProgress.isPreparing, items.filter({ all.contains($0.id) }).allSatisfy({ $0.state == .waiting && workProgress.step($0.id) == nil }) { return remove(all) }
-        let resume = running
-        if resume != nil {
-            task?.cancel()
-            await task?.value
-        }
-        guard !busy else { return }
-        remove(all)
-        if let resume, line.pending(resume).contains(where: { $0.state == .waiting || $0.state == .accepted }) { start(resume) }
-    }
-    private func remove(_ all: Set<UUID>) {
-        guard !lineLost, items.filter({ all.contains($0.id) }).allSatisfy(line.canRemove) else { return }
-        var next = line
-        let gone = next.remove(all)
-        guard !gone.isEmpty else { return }
-        do { try keep(next, anyway: false) } catch { status = error.localizedDescription; return }
-        for item in gone { try? FileManager.default.removeItem(at: folder(of: item.id)) }
-        log("Work", gone.count == 1 ? "A save was removed from the queue." : "\(gone.count) saves were removed from the queue.")
-        if let run = workRun, busy {
-            let left = run.items.filter { !all.contains($0) }
-            workRun = WorkRun(operation: run.operation, items: left)
-            workProgress.count(finished: items.filter { left.contains($0.id) && $0.isDone }.count, total: max(1, left.count))
-        }
-    }
-
-    /// Ends the work and takes what is not done out of the line. No save is deleted.
-    func stop(_ operation: GarlicCore.Operation) {
-        waitingForPS5.removeAll { $0 == operation }
-        // An upload may wait for several kinds of job.
-        let current = task, made = Set(workRun?.items ?? []), upload = isForUpload(workRun)
-        current?.cancel()
-        Task {
-            await current?.value
-            guard !busy else { return }
-            interrupted = nil
-            let more = upload ? items.filter { $0.passing == true || made.contains($0.id) } : []
-            await takeOut(Set((line.pending(operation) + more).filter { $0.isOpen && line.canRemove($0) }.map(\.id)))
-        }
+        if signedIn { attempts = 0; goOn(Array(all)) }
     }
 }

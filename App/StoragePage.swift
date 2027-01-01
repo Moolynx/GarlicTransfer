@@ -187,7 +187,7 @@ struct StoragePage:View {
                 if library.storage.isEmpty && !library.measuring {ContentUnavailableView("No saves yet",systemImage:"internaldrive").frame(maxWidth:.infinity).padding(.top,40)}
                 Button(action:updateFiles) {
                     Text(LocalizedStringKey(model.shelving ? "Updating…" : "Copy Missing Saves to the Files App")).font(.subheadline).foregroundStyle(.secondary).frame(minHeight:56)
-                }.buttonStyle(.plain).disabled(model.shelving || model.busy)
+                }.buttonStyle(.plain).disabled(model.shelving)
             }.listRowInsets(EdgeInsets(top:0,leading:sizeClass == .compact ? 18 : 40,bottom:0,trailing:sizeClass == .compact ? 18 : 40)).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         .listStyle(.plain).environment(\.defaultMinListRowHeight,1).scrollContentBackground(.hidden)

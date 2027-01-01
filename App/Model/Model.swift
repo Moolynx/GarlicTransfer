@@ -109,7 +109,7 @@ import GarlicCore
     @Published var sendPhase = SendPhase.idle
     @Published var sendConnected = false
     @Published var sendSubject: SendSubject?
-    @Published var waitingForPS5: [GarlicCore.Operation] = []
+    @Published var nextTransfers: [NextTransfer] = []
     let transferCounter = TransferCounter()
     let transferTime = BackgroundTime()
     var transferTask: Task<Void, Never>?
@@ -144,8 +144,8 @@ import GarlicCore
     /// Files are on their way into the folders of the Files app.
     @Published var shelving = false
     @Published var saveExport: SaveExportRequest?
-    /// An export that is ready. The share window opens once nothing else is in front.
-    @Published var readyExport: SaveExportRequest?
+    /// Exports that are ready. The share window opens once nothing else is in front.
+    @Published var readyExports: [SaveExportRequest] = []
     /// What the share window of the editor holds right now.
     var sharedFolder: URL?
     /// Exports and imports, step by step.
@@ -162,32 +162,56 @@ import GarlicCore
     /// What temporary files take, for the storage page.
     @Published var tempBytes: Int64 = 0
     @Published var fileNotice: FileNotice?
-    @Published var exporting = false
 
     // MARK: Work
 
-    /// One thing at a time: decrypting, encrypting, adding files, deleting and so on.
+    /// Something for GarlicSaves is asked for or under way. Everything else goes on beside it.
     @Published var busy = false
-    var task: Task<Void, Never>?
-    /// What GarlicSaves works on right now.
-    @Published var running: GarlicCore.Operation?
+    /// The jobs in the order they are done. Empty after the app was closed: what is open then waits for somebody.
+    @Published var queue: [UUID] = []
+    /// What was asked for and is not over yet.
+    @Published var errands: [Errand] = []
+    /// The saves all of that is about.
+    @Published var locked: Set<UUID> = []
+    /// Goes up with everything that is asked for, so that the pages can put their ticks away.
+    @Published var asked = 0
+    /// Files that are packed, copied or changed on this iPad.
+    @Published var filing = 0
+    var errandTasks: [UUID: Task<(any Error)?, Never>] = [:]
+    var waiters: [UUID: Waiter] = [:]
+    /// Somebody tapped Stop, so what is left of them goes, too.
+    var stopped: Set<UUID> = []
+    /// They go before the others that wait.
+    var early: Set<UUID> = []
+    var worker: Task<Void, Never>?
+    var runner: WorkRunner?
+    /// Somebody takes something out of the queue, so nothing begins meanwhile.
+    var holding = 0
+    var timed = false
+    let lane = Lane()
+    var fileTasks: [UUID: Task<Void, Never>] = [:]
+    /// What the window of an export or an import shows.
+    var fileWork: UUID?
     @Published var status = "Ready" { didSet { if status != "Ready" { log("App", status) } } }
     /// The last failure in plain words, until it is dismissed or work runs again.
     @Published var problem: PlainProblem?
-    var problemOperation: GarlicCore.Operation?
+    /// It went wrong while saves were made ready for an upload.
+    var problemIsUpload = false
+    /// Somebody stopped that.
+    var readyingStopped = false
     @Published var finishedWork: FinishedWork?
     /// The saves of the work that is running, or that ran last.
     @Published var workRun: WorkRun?
-    /// Everything that is made ready for one upload, although it takes several kinds of job.
-    var together: [UUID] = []
+    /// Saves that are made ready, and how many of them.
+    var gathering = 0
     /// What was said about it, for Details.
     @Published var workLines: [LogLine] = []
     let workProgress = WorkProgressStore()
     let workTime = BackgroundTime()
     /// iPadOS ended the work, not the person.
     var timeRanOut = false
-    /// Work that goes on by itself once it can.
-    var interrupted: GarlicCore.Operation?
+    /// Jobs that go on by themselves once they can.
+    var interrupted: [UUID] = [] { didSet { if interrupted.isEmpty { stopWatchingNetwork() } } }
     var attempts = 0
     var network: NWPathMonitor?
     var wasOffline = false
@@ -272,60 +296,7 @@ import GarlicCore
 
     var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
-    func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && (working || cloud.alone) }
-
-    // MARK: One thing at a time
-
-    /// Runs something that nothing else may interfere with.
-    /// - Parameter local: it only takes a moment and needs nobody else, so iPadOS is not asked for more time.
-    func launch(local: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
-        busy = true
-        timeRanOut = false
-        problem = nil
-        problemOperation = nil
-        workRun = nil
-        workLines = []
-        workProgress.forgetTraces()
-        updateScreenLock()
-        if !local { beginTime() }
-        task = Task { [weak self] in
-            var worked = false
-            do {
-                try await work()
-                try Task.checkCancellation()
-                worked = true
-            } catch is CancellationError {
-                self?.status = self?.timeRanOut == true ? "\(Here.system) ended the time in the background. Nothing is lost." : "Stopped"
-            } catch {
-                self?.log("App", error.localizedDescription, problem: true)
-                self?.status = error.localizedDescription
-                if self?.problem == nil { self?.problem = PlainProblem.general(error) }
-            }
-            guard let self else { return }
-            workProgress.end()
-            workTime.end(worked: worked)
-            busy = false
-            task = nil
-            localJob.end()
-            updateScreenLock()
-            startWaiting()
-            cleanUp()
-        }
-    }
-
-    private func beginTime() {
-        if switches.notify { FinishedNotice.requestPermission() }
-        guard switches.inBackground else { return }
-        workProgress.onChange = { [weak self] in self?.workTime.show($0.title, $0.detail, $0.overall) }
-        workTime.begin { [weak self] in self?.log("Background", $0) } ranOut: { [weak self] in
-            guard let self, busy else { return }
-            timeRanOut = true
-            task?.cancel()
-        }
-    }
-
-    func pause() { task?.cancel() }
+    func updateScreenLock() { UIApplication.shared.isIdleTimerDisabled = foreground && switches.keepAwake && (working || filing > 0 || cloud.alone) }
 
     func notify(_ title: String, _ words: String) {
         if switches.notify { FinishedNotice.post(title: title, body: words) }

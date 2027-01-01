@@ -35,9 +35,9 @@ enum TempFiles {
 
 @MainActor extension Model {
     /// What is in use, although no job runs.
-    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, sharedFolder, importQuestion?.folder, uploadFolder, cloud.folder].compactMap { $0 } }
+    private var usedForNow: [URL] { ([saveExport?.folder, sharedFolder, importQuestion?.folder, uploadFolder, cloud.folder] + readyExports.map(\.folder)).compactMap { $0 } }
     /// Somebody works with temporary files right now.
-    private var usesTempFiles: Bool { busy || transferring || gettingShared || pickingFiles || offering > 0 }
+    private var usesTempFiles: Bool { busy || !fileTasks.isEmpty || transferring || gettingShared || pickingFiles || offering > 0 }
 
     /// Deletes everything temporary that nobody uses: after each job, in the background, and when the app starts.
     func cleanUp() {

@@ -6,31 +6,43 @@ final class WorkLineTests: XCTestCase {
     private func item(_ operation: GarlicCore.Operation = .decrypt, source: UUID? = nil, game: String? = nil) -> WorkItem { WorkItem(operation, slot: "sdimg_a", input: "sdimg_a", source: source, game: game) }
     private let job = Job(job_id: "j", job_token: nil)
 
-    func testNewSavesJoinWhatIsWaiting() {
+    func testWhatWasAskedForTogetherStaysTogether() {
         var line = WorkLine()
-        let a = item(), b = item(), c = item(.encrypt), d = item()
-        line.add([a])
-        line.add([b, c])
-        XCTAssertEqual(line.batch(.decrypt).map(\.id), [a.id, b.id])
-        for id in [a.id, b.id] { line.finish(id, output: "r", owner: nil) }
-        XCTAssertEqual(line.batch(.decrypt).count, 2, "the last batch stays on screen")
+        let a = item(), b = item(), c = item(.encrypt), d = item(), batch = UUID()
+        line.add([a, c], batch: batch)
+        line.add([b], batch: batch)
         line.add([d])
-        XCTAssertEqual(line.batch(.decrypt).map(\.id), [d.id], "a new one begins")
-        XCTAssertEqual(line.pending(.encrypt).map(\.id), [c.id])
-        XCTAssertEqual(line.batch(.resign), [])
+        XCTAssertEqual(line.items.filter { $0.batch == batch }.map(\.id), [a.id, c.id, b.id])
+        XCTAssertNotEqual(line[d.id]?.batch, batch)
+        line.finish(a.id, output: "r", owner: nil)
+        line.fail(b.id)
+        XCTAssertEqual(line.open.map(\.id), [c.id, d.id])
+    }
+
+    func testTheQueueDecidesTheOrder() {
+        var line = WorkLine()
+        let a = item(), b = item(.encrypt), c = item(.resign)
+        line.add([a, b, c])
+        XCTAssertNil(line.next([], busy: [], sending: false, most: 2, maySend: true), "nothing starts by itself")
+        XCTAssertEqual(line.next([c.id, a.id], busy: [], sending: false, most: 2, maySend: true), .send(c.id))
+        line.send(c.id)
+        line.accept(c.id, job)
+        XCTAssertEqual(line.next([b.id, c.id], busy: [c.id], sending: false, most: 2, maySend: true), .send(b.id), "another kind may go beside it")
+        XCTAssertNil(line.next([b.id, c.id], busy: [c.id], sending: false, most: 1, maySend: true))
+        XCTAssertNil(line.next([UUID()], busy: [], sending: false, most: 1, maySend: true), "gone meanwhile")
     }
 
     func testPaidJobsComeFirstAndOnlyOneIsSentAtATime() {
         var line = WorkLine()
         let items = (0..<4).map { _ in item() }
         line.add(items)
-        func next(_ busy: Set<UUID> = [], sending: Bool = false, skip: Set<UUID> = [], most: Int = 2, maySend: Bool = true) -> WorkLine.Step? {
-            line.next(.decrypt, busy: busy, sending: sending, skip: skip, most: most, maySend: maySend)
+        let queue = items.map(\.id)
+        func next(_ busy: Set<UUID> = [], sending: Bool = false, most: Int = 2, maySend: Bool = true) -> WorkLine.Step? {
+            line.next(queue, busy: busy, sending: sending, most: most, maySend: maySend)
         }
         XCTAssertEqual(next(), .send(items[0].id))
         XCTAssertNil(next(sending: true))
         XCTAssertNil(next(maySend: false))
-        XCTAssertEqual(next(skip: [items[0].id]), .send(items[1].id))
         line.send(items[2].id)
         line.accept(items[2].id, job)
         XCTAssertEqual(next(maySend: false), .follow(items[2].id, job))
@@ -39,7 +51,7 @@ final class WorkLineTests: XCTestCase {
         line.send(items[3].id)
         line.accept(items[3].id, job)
         XCTAssertNil(next([items[2].id, items[3].id]))
-        XCTAssertNil(line.next(.decrypt, busy: [items[2].id], sending: false, skip: [], most: 1, maySend: true))
+        XCTAssertNil(line.next(queue, busy: [items[2].id], sending: false, most: 1, maySend: true))
     }
 
     func testSharedJobsMoveTogether() {
@@ -51,7 +63,7 @@ final class WorkLineTests: XCTestCase {
         XCTAssertEqual(line[items[0].id]?.image, image)
         XCTAssertEqual(line.companions(of: items[1].id), [items[0].id, items[1].id])
         line.accept(items[0].id, job)
-        XCTAssertEqual(line.next(.encrypt, busy: [], sending: false, skip: [], most: 1, maySend: true), .follow(items[0].id, job), "one job, not two")
+        XCTAssertEqual(line.next(items.map(\.id), busy: [], sending: false, most: 1, maySend: true), .follow(items[0].id, job), "one job, not two")
         line.putBack(items[1].id, alone: true)
         XCTAssertEqual(line.items.map(\.state), [.waiting, .waiting, .waiting])
         XCTAssertEqual(line.items.map(\.alone), [true, true, false])
@@ -65,7 +77,7 @@ final class WorkLineTests: XCTestCase {
         line.add([a, b])
         line.send(a.id, with: [b.id])
         // The app was closed at this moment. After the start it cannot know.
-        XCTAssertNil(line.next(.decrypt, busy: [], sending: false, skip: [], most: 2, maySend: true))
+        XCTAssertNil(line.next([a.id, b.id], busy: [], sending: false, most: 2, maySend: true))
         XCTAssertFalse(line.canSendAgain(line.items[0], active: true))
         XCTAssertTrue(line.canSendAgain(line.items[0], active: false))
         line.sendAgain(a.id)
@@ -76,7 +88,7 @@ final class WorkLineTests: XCTestCase {
         line.lose(a.id)
         XCTAssertTrue(line.canSendAgain(line.items[0], active: true))
         line.fail(b.id)
-        XCTAssertEqual(line.next(.decrypt, busy: [], sending: false, skip: [], most: 2, maySend: true), nil)
+        XCTAssertEqual(line.next([a.id, b.id], busy: [], sending: false, most: 2, maySend: true), nil)
         line.sendAgain(b.id)
         XCTAssertFalse(line.items[1].state != .waiting)
     }

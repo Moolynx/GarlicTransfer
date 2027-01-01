@@ -49,8 +49,7 @@ extension Model {
 
     /// - Parameter then: gets what went wrong, or nil.
     func backUpNow(_ version: GameVersion, then: @escaping @MainActor (String?) -> Void) {
-        guard !busy, !shelving else { return }
-        launch(local: true) { [self] in
+        local { [self] in
             status = "Making a backup…"
             do {
                 switch try await keepBackup(version, .person) {
@@ -72,7 +71,7 @@ extension Model {
     ///   - saves: only these. The others stay as they are.
     ///   - then: gets what went wrong, or nil.
     func restore(_ backup: GameBackup?, to version: GameVersion, _ saves: Set<UUID>, then: @escaping @MainActor (String?) -> Void) {
-        guard !busy, !shelving else { return }
+        guard !version.entries.contains(where: { saves.contains($0.id) && isLocked([$0]) }) else { return then("Wait until the job of these saves is done.") }
         restoring(then) { [self] in
             let entries = version.entries.filter { saves.contains($0.id) }
             guard !entries.isEmpty else { throw GarlicError.told("These saves are not on this \(Here.device) any more.") }
@@ -94,7 +93,7 @@ extension Model {
         }
     }
     private func restoring(_ then: @escaping @MainActor (String?) -> Void, _ work: @escaping @MainActor () async throws -> Void) {
-        launch(local: true) { [self] in
+        local { [self] in
             defer { refreshLibrary() }
             status = "Restoring…"
             do {

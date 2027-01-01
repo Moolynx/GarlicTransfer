@@ -143,6 +143,8 @@ final class CloudTests: XCTestCase {
         XCTAssertEqual(TransferWords.left(360), "about 6 minutes left")
         XCTAssertEqual(TransferWords.left(7200), "about 2 hours left")
         XCTAssertEqual(TransferWords.line(309 << 20, 498 << 20, speed: 7 * 1_048_576, left: 28, size), "309 of 498 MB, 7 MB/s, about 30 seconds left")
+        XCTAssertEqual([1, 7, 28, 89, 95, 7200].map { TransferWords.left($0, short: true) }, ["1 s left", "7 s left", "30 s left", "90 s left", "2 min left", "2 h left"])
+        XCTAssertEqual(TransferWords.line(309 << 20, 498 << 20, speed: 7 * 1_048_576, left: 28, short: true, size), "309 of 498 MB, 7 MB/s, 30 s left")
         XCTAssertEqual(TransferWords.line(0, 498 << 20, speed: nil, left: nil, { "\($0 >> 20) MB" }), "0 of 498 MB")
     }
 }

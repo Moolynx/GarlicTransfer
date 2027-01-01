@@ -282,8 +282,6 @@ struct HandoffDraft: Identifiable {
     let saves: Set<UUID>
     /// Open the upload window when the encrypted saves are ready.
     var thenUpload = false
-    /// Part of a longer list of work that goes on afterwards.
-    var continuing = false
 }
 
 /// One save in the list of the window.

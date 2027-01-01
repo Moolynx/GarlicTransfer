@@ -277,7 +277,17 @@ extension Model {
         var work:[UUID:EntryWork]=[:]
         for item in items where !item.isDone && item.passing != true {
             let root=family(of:item)
-            work[root]=EntryWork(job:item.leader ?? item.id,operation:item.operation,running:busy && running==item.operation)
+            work[root]=EntryWork(job:item.leader ?? item.id,operation:item.operation,running:queue.contains(item.id))
+        }
+        // Somebody asked for it just now, and its files are not ready yet.
+        let asked=errands.filter{!$0.saves.isEmpty}
+        guard !asked.isEmpty else{return work}
+        let roots=Dictionary(librarySaves().map{($0.id,$0.root)},uniquingKeysWith:{first,_ in first})
+        for errand in asked {
+            for id in errand.saves where line[id]?.isOpen != true {
+                let root=roots[id] ?? rootSave(id)
+                if work[root] == nil {work[root]=EntryWork(job:id,operation:errand.operation,running:true)}
+            }
         }
         return work
     }

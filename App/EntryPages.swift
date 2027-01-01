@@ -54,16 +54,16 @@ struct RowSwipes {
     init(_ entry:SaveEntry,model:Model,actions:PadActions,files:@escaping ()->Void) {
         self.init(delete:[entry],model.question(deleting:entry),model:model,actions:actions)
         if entry.editable != nil {right.append(Choice(id:"Files",kind:.first,action:files))}
-        if !model.busy {right.append(Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(entry,actions))})}
+        right.append(Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(entry,actions))})
     }
     /// All saves of one date.
     init(_ version:GameVersion,model:Model,actions:PadActions) {
         self.init(delete:version.entries,model.question(deleting:version),model:model,actions:actions)
-        if !model.busy {right=[Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(version,actions))}]}
+        right=[Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(version,actions))}]
     }
     /// One file inside a decrypted save.
     init(_ file:SaveFile,of copy:UUID,model:Model,actions:PadActions) {
-        let free = !model.busy && !model.shelving
+        let free = !model.isLocked(copy)
         if file.state == .removed {
             if free {left=[Choice(id:"Put Back",kind:.second) {model.undoFile(file.path,of:copy)}]}
             return

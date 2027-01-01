@@ -58,6 +58,7 @@ final class GameBackupsTests: FolderCase {
         try await FileManager.default.removeItem(at: file(all[2], "data/more.bin"))
         let first = try made(await keep(all, .upload, at: 32))
         XCTAssertEqual(names(), ["2026-12-26 06.32"])
+        XCTAssertEqual(first.saves.map { $0.edited ?? [] }.map { $0.sorted() }, [["slot.bin"], ["more.bin", "slot.bin"]])
         XCTAssertEqual(names("/2026-12-26 06.32"), ["playline0", "playline2"])
         XCTAssertEqual(names("/2026-12-26 06.32/playline2"), ["chives.json", "data", "sce_sys"])
         XCTAssertEqual(first.saves.map(\.name), ["Day 0", "Day 2"])

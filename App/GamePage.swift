@@ -128,7 +128,7 @@ struct GamePage:View {
         } else {
             let left=missing(game) != nil
             // Gold only when there is something the PS5 does not have.
-            let upload=PillButton(title:"Upload to PS5",look:look,style:left ? .filled : .soft,wide:below) {actions.send(SendChoice(game.id))}.disabled(model.working)
+            let upload=PillButton(title:"Upload to PS5",look:look,style:left ? .filled : .soft,wide:below) {actions.send(SendChoice(game.id))}
             VStack(spacing:10) {
                 HStack(spacing:10) {
                     PanelButton(look:look,lines:{getLines(model,actions)}) {pill("Get Saves",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
@@ -336,7 +336,7 @@ struct GamePage:View {
                 if let game {content(game)}
                 else {
                     ContentUnavailableView {Label("No saves for this game",systemImage:"gamecontroller")} actions:{
-                        PillButton(title:"Import from PS5",look:look,style:.filled,action:actions.download).disabled(!model.canDownload)
+                        PillButton(title:"Import from PS5",look:look,style:.filled,action:actions.download).disabled(model.importObstacle != nil)
                     }.frame(maxHeight:.infinity)
                 }
             }
@@ -355,7 +355,7 @@ struct GamePage:View {
             read()
         }
         .background {Button("Search") {searching=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true).allowsHitTesting(false)}
-        .onChange(of:model.busy) {_,busy in if busy {picks=GamePicks()}}
+        .onChange(of:model.asked) {_,_ in picks=GamePicks()}
         .onChange(of:searching || looking) {_,_ in read()}
         // The editor can come later, such as after a time without internet.
         .onChange(of:editors.info(for:gameID)) {_,_ in read()}
@@ -437,9 +437,9 @@ private struct FilesPanel:View {
             if work != nil {PillButton(title:"Show Progress",look:look,action:actions.showWork)}
             else {
                 if picks==nil,let copy=entry.editable {
-                    Button {leaving();actions.newFiles(copy.id)} label:{pill("Add File")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy || model.shelving)
+                    Button {leaving();actions.newFiles(copy.id)} label:{pill("Add File")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.isLocked(copy.id))
                 }
-                Button {leaving();actions.ask(model.exportQuestion(entry,actions))} label:{pill("Export")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy)
+                Button {leaving();actions.ask(model.exportQuestion(entry,actions))} label:{pill("Export")}.buttonStyle(.plain).hoverEffect(.highlight)
             }
             if picks==nil {
                 PanelButton(look:look,lines:{[PanelLine("Select Files","","checkmark.circle") {select()}]+menu()}) {open in DotsLabel().background(Circle().fill(open ? Color.primary.opacity(0.18) : look.soft))}.accessibilityLabel(Text("More"))

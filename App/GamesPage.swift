@@ -311,7 +311,7 @@ struct GamesPage:View {
         }
         .task {await model.forgetRemovedFolders();model.refreshLibrary()}
         .task {await regions.read()}
-        .onChange(of:model.busy) {_,busy in if busy {picked=[]}}
+        .onChange(of:model.asked) {_,_ in picked=[]}
         .onChange(of:coversOn,initial:true) {_,on in pull.hasCovers=on}
         .onAppear {pull.refresh={covers in await lookAgain(covers)}}
     }
@@ -442,7 +442,7 @@ private struct StartPage:View {
                 PadNotices(model:model,look:look,style:style,actions:actions)
                 step(1,"Pair Your PS5","Required to transfer saves between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
                 step(2,"Sign in to GarlicSaves","GarlicSaves decrypts and encrypts your saves.",done:model.signedIn,next:model.isPaired && !model.signedIn,"Sign In",actions.signIn)
-                step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.canDownload,actions.download)
+                step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.importObstacle==nil,actions.download)
                 Text("Already have save files? Drop them anywhere on this page.").font(.subheadline).foregroundStyle(.secondary).padding(.top,6)
             }.frame(maxWidth:760).padding(narrow ? 20 : 40).frame(maxWidth:.infinity).animation(Motion.glide,value:PadNotices.shown(model))
         }

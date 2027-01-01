@@ -175,6 +175,38 @@ final class SaveImportTests: FolderCase {
 }
 
 final class RegionChangeTests: FolderCase {
+    func testAFolderIsTakenLikeAZIP() throws {
+        let source = place("My Save")
+        for (path, data) in MadeUp.save("slot/") + [("slot/.DS_Store", Data([1]))] {
+            let file = source.appendingPathComponent(path)
+            try Disk.makeFolder(file.deletingLastPathComponent())
+            try data.write(to: file)
+        }
+        XCTAssertGreaterThan(SaveImport.bytes(of: source), 3000)
+        let taken = try SaveImport.take(source, to: place("in"))
+        XCTAssertEqual(taken.lastPathComponent, "My Save.zip")
+        XCTAssertEqual(try SaveImport.folders(in: taken, staging: place("a")).map(\.name), ["slot"])
+        XCTAssertEqual(try RegionChange.sample(taken, of: "PPSA00001").key, MadeUp.bytes(96))
+        // A file stays as it is.
+        try MadeUp.image().write(to: place("sdimg_one"))
+        XCTAssertEqual(try Data(contentsOf: SaveImport.take(place("sdimg_one"), to: place("in"))), MadeUp.image())
+        XCTAssertEqual(SaveImport.bytes(of: place("sdimg_one")), 5000)
+        try Disk.makeFolder(place("nothing"))
+        assertTold("empty") { _ = try SaveImport.take(place("nothing"), to: place("in")) }
+    }
+    /// One save is enough for its key, whatever else is in the archive.
+    func testFindsTheKeyOfARegion() throws {
+        let both = try zip(MadeUp.save("a/") + MadeUp.save("b/", game: "PPSA00002").filter { !$0.0.hasSuffix("chives.json") })
+        XCTAssertEqual(try RegionChange.sample(both, of: "PPSA00002"), .init(game: "PPSA00002", key: MadeUp.bytes(96)))
+        assertTold("has to be from PPSA00003") { _ = try RegionChange.sample(both, of: "PPSA00003") }
+        assertTold("no save") { _ = try RegionChange.sample(zip([("a", Data([1]))]), of: "PPSA00001") }
+        assertTold("damaged") { _ = try RegionChange.sample(zip(MadeUp.save().map { ($0.0, $0.0.hasSuffix("keystone") ? Data([1]) : $0.1) }), of: "PPSA00001") }
+    }
+    func testRemembersTheKeys() throws {
+        XCTAssertEqual(RegionKeys.load(folder), [:])
+        RegionKeys.save(["PPSA00001": MadeUp.bytes(96), "PPSA00002": MadeUp.bytes(1024), "PPSA00003": Data([1])], folder)
+        XCTAssertEqual(RegionKeys.load(folder), ["PPSA00001": MadeUp.bytes(96), "PPSA00002": MadeUp.bytes(1024)])
+    }
     func testMovesASaveToAnotherRegion() throws {
         let archive = try zip(MadeUp.save("slot/") + [("slot/PS5KEY", Data([1])), ("slot/backup/param.sfo", MadeUp.sfo())]), key = MadeUp.bytes(1024, seed: 9)
         XCTAssertEqual(try RegionChange.sample(archive), .init(game: "PPSA00001", key: MadeUp.bytes(96)))

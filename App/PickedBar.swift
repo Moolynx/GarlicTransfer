@@ -45,10 +45,10 @@ struct PickedBar:View {
     private func uploads(_ locked:Set<UUID>)->Bool {locked.isEmpty || entries.contains(where:\.waiting)}
     private var decryptObstacle:String? {
         if !model.signedIn {return "Sign in to GarlicSaves to decrypt them."}
-        return model.canDecrypt ? nil : "Wait until the other work is done."
+        return model.canDecrypt ? nil : "The list of your saves could not be read."
     }
     private func uploadObstacle(_ picks:[Pick])->String? {
-        if model.working {return model.workingWords}
+        if model.isLocked(entries) {return "Wait until the jobs of these saves are done."}
         return picks.count>1 && picks.contains{!GameID.isPS5($0.game.id)} ? "The game of some saves is unknown. Upload those one at a time." : nil
     }
     private func upload(_ picks:[Pick]) {
@@ -119,7 +119,7 @@ struct PickedBar:View {
         PanelButton(look:look,lines:{
             let originals=Set(entries.compactMap{$0.original?.id}),copies=entries.compactMap{$0.editable?.id}
             return [PanelLine("Originals from PS5 (\(originals.count))",off:originals.isEmpty ? "" : nil) {model.exportOriginals(originals,name:"Saves")},
-                    PanelLine("Decrypted Files (\(copies.count))",off:copies.isEmpty ? "" : model.busyWords) {model.exportDecrypted(copies,name:"Saves")}]
+                    PanelLine("Decrypted Files (\(copies.count))",off:copies.isEmpty ? "" : nil) {model.exportDecrypted(copies,name:"Saves")}]
         }) {_ in mark("Export","square.and.arrow.up")}.foregroundStyle(Color.primary)
     }
     private func decrypts(_ locked:Set<UUID>)->LocalizedStringKey {locked.count==1 ? "Decrypt 1 Save" : "Decrypt \(locked.count) Saves"}
@@ -130,11 +130,11 @@ struct PickedBar:View {
     }
     @ViewBuilder private func tools(_ picks:[Pick],_ locked:Set<UUID>)->some View {
         if fileCount>0 {
-            let off=model.busy || model.shelving
+            let off=files.contains{model.isLocked([$0.entry])}
             tool("Delete","trash",off:off || !entries.isEmpty && !model.canDelete(entries)) {
                 actions.ask(model.question(deleting:files.compactMap{one in one.entry.editable.map{($0.id,one.files)}},and:entries))
             }
-            tool("Export","square.and.arrow.up",off:off,exportFiles)
+            tool("Export","square.and.arrow.up",off:false,exportFiles)
         } else if !entries.isEmpty {
             tool("Delete","trash",off:!model.canDelete(entries)) {actions.ask(model.question(deleting:entries,named:entries.count==1 ? "1 save" : "\(entries.count) saves"))}
             export

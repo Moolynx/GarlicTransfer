@@ -48,7 +48,11 @@ import GarlicCore
         var since:Date
         var saves=1
         var speed=TransferSpeed()
+        var kind:Kind
     }
+    /// Something runs, or is made ready.
+    private(set) var isOn=false
+    /// What the saves are made ready for, before the first of them runs.
     private var kind:Kind?
     private var subject=""
     private var finished=0
@@ -60,10 +64,15 @@ import GarlicCore
     private(set) var traces:[UUID:WorkTrace]=[:]
     private var ticker:Task<Void,Never>?
 
-    func begin(_ value:Kind,subject name:String="",total count:Int=1) {
-        end()
-        kind=value;subject=name;total=max(1,count)
+    /// Files are made ready, and nothing else runs.
+    func prepare(_ operation:GarlicCore.Operation,total count:Int) {
+        begin(operation)
+        total=max(1,count)
         refresh()
+    }
+    func begin(_ operation:GarlicCore.Operation?=nil) {
+        end()
+        isOn=true;kind=operation.map(Kind.init);total=1
         // Keeps the elapsed time moving, and tells the system that background
         // work is alive while the server is busy.
         ticker=Task { [weak self] in
@@ -78,22 +87,25 @@ import GarlicCore
         ticker?.cancel();ticker=nil
         // Whatever still ran was paused.
         for (id,trace) in traces where !trace.isOver {traces[id]?.pause()}
-        kind=nil;subject="";finished=0;total=0;entries=[:];order=[];highest=0
+        isOn=false;kind=nil;subject="";finished=0;total=0;entries=[:];order=[];highest=0
         if display != nil {display=nil}
     }
-    func count(finished done:Int,total count:Int) {
-        guard kind != nil else{return}
-        finished=max(0,done);total=max(1,count)
+    func count(finished done:Int,total count:Int,subject name:String="") {
+        guard isOn else{return}
+        // With more to do, the share that is done is a smaller one.
+        if count>total {highest=0}
+        finished=max(0,done);total=max(1,count);subject=name
         refresh()
     }
     func forgetTraces() {traces=[:]}
     func update(_ id:UUID,_ news:WorkNews) {traces[id,default:WorkTrace()].tell(news)}
     /// All of it came back, and is being looked at.
     func check(_ id:UUID) {traces[id]?.check()}
-    func update(_ id:UUID,_ step:WorkStep,note:String="",saves:Int=1) {
-        guard kind != nil else{return}
+    func update(_ id:UUID,_ step:WorkStep,_ operation:GarlicCore.Operation,note:String="",saves:Int=1) {
+        guard isOn else{return}
+        kind=Kind(operation)
         traces[id,default:WorkTrace()].tell(step)
-        var entry=entries[id] ?? Entry(step:step,note:note,since:Date(),saves:saves)
+        var entry=entries[id] ?? Entry(step:step,note:note,since:Date(),saves:saves,kind:Kind(operation))
         if entry.step.stage != step.stage {
             entry.since=Date();entry.speed=TransferSpeed()
         } else if step.total>0,step.total==entry.step.total,step.done<entry.step.done {
@@ -178,19 +190,19 @@ import GarlicCore
         }
     }
     private func refresh() {
-        guard let kind else{return}
+        guard isOn else{return}
         let shares=entries.values.map{entry->Double in
             entry.step.jobShare*Double(entry.saves)
         }
         highest=max(highest,WorkOverall.fraction(finished:finished,total:total,shares:shares))
-        var title=text(kind.title)
+        let entry=shown
+        var title=text((entry?.kind ?? kind)?.title ?? "Working")
         var short=title
         if !subject.isEmpty {title+=" · "+subject}
         if total>1 {
             let count=text("\(min(finished,total)) of \(total) done")
             title+=" · "+count;short+=" · "+count
         }
-        let entry=shown
         let now=entry.map{figures($0)} ?? "Preparing"
         let next=Display(title:title,short:short,detail:entry.map{detail($0)} ?? text("Preparing…"),brief:entry.map{brief($0)} ?? "Preparing",
                          figures:total>1 ? "\(min(finished,total)) of \(total) done, "+now.prefix(1).lowercased()+now.dropFirst() : now,count:total,
