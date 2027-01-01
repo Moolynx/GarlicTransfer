@@ -115,6 +115,11 @@ import GarlicCore
 
     // MARK: Going on
 
+    /// Everything there is of a game here. Saves from another region go to the user's own version of it.
+    private func versions(_ title: String?, _ game: GameEntries) -> [GameVersion] {
+        guard let title, title != game.id else { return game.versions }
+        return game.versions + (model.gameEntries().first { $0.id == title }?.versions ?? [])
+    }
     private var preparing: Bool { model.readying || goesOn }
     private func go(_ sets: [SendSet]) {
         model.dismissProblem()
@@ -381,7 +386,7 @@ import GarlicCore
                 WindowNote(text: Text("Only \(set.parts.count == 1 ? "this save is" : "these saves are") uploaded. Your PS5 may remove the other saves of this game, so keep your copies."), look: look)
             }
             // A game the PS5 has no saves of has nothing to go back to.
-            if !game.versions.contains(where: { $0.source == .console && !model.isForeign($0) }), model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
+            if !versions(set.title, game).contains(where: { $0.source == .console && !model.isForeign($0) }), model.gamesOnPS5.isEmpty || set.title.map(model.gamesOnPS5.contains) ?? true {
                 WindowNote(text: Text("There is no copy of your own saves of this game here. Import them from your PS5 first, so you can go back."), look: look)
             }
             if choice.games.count == 1 { trouble([set], key) }

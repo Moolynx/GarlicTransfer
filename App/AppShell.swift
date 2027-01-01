@@ -407,7 +407,7 @@ private enum AppWindow: Identifiable {
                 } else if window == nil { closed() }
             }
             .onChange(of: model.transferring) { _, transferring in if !transferring { Task { try? await Task.sleep(nanoseconds: 700_000_000); nextTransfer() } } }
-            .onChange(of: model.readyExports.count) { _, count in if count > 0, !covered { offerExport() } }
+            .onChange(of: model.readyExports.count) { _, count in if count > 0, !covered { if shown { openWaiting() } else { offerExport() } } }
             .onReceive(model.localJob.becameLong) { _ in if !covered { window = .local } }
             .onReceive(model.localJob.$job.map { $0 == nil }.removeDuplicates()) { over in if over, window?.id == AppWindow.local.id { window = nil } }
             .onChange(of: covered) { _, covered in if !covered, nextWindow != nil || !model.readyExports.isEmpty || !model.nextTransfers.isEmpty { openWaiting() } }

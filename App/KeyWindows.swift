@@ -59,7 +59,7 @@ import GarlicCore
         let saves = model.keySaves(game)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(region.map { "A Save From \($0)" } ?? "A Save From the New Region").font(.footnote.weight(.medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Text(region.map { "A Save from \($0)" } ?? "A Save from the New Region").font(.footnote.weight(.medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text("Only its key is used").font(.footnote).foregroundStyle(.secondary)
             }
@@ -142,7 +142,7 @@ import GarlicCore
             WindowTitle(title: "Import from Community", close: { store.stop(); close() }) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Pick any save for \(GameTitles.regions.entry(for: game)?.region.versionName ?? game). Only its key is used, so a small one is enough.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
+                    Text("Pick any save for \(GameTitles.regions.entry(for: game).map { "the \($0.region.versionName)" } ?? game). Only its key is used, so a small one is enough.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
                     if let words = problem.isEmpty ? store.problem : problem { WindowNote(text: Text(verbatim: words), look: look).padding(.bottom, 14) }
                     if store.loading { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }
                     else if saves.isEmpty, store.problem == nil { Text("Nobody has shared a save for this version yet.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120) }
@@ -167,7 +167,7 @@ import GarlicCore
 
     var body: some View {
         VStack(spacing: 0) {
-            WindowTitle(title: "A Save From Your Region", close: cancel) { EmptyView() }
+            WindowTitle(title: "A Save from Your Region", close: cancel) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("The shared save is from another region. Your game only loads it with the key of a save from your own version, \(game). The app remembers the key, so you only pick one once.")

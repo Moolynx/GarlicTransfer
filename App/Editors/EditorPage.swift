@@ -183,7 +183,7 @@ struct EditorPage: View {
     private var exportLines: [PanelLine] {
         var lines = [PanelLine("Export This File", "", "doc") { leave { model.exportFile(path, of: copy) } }]
         // The save has the name its page has. It can have many files.
-        if let entry = entry(copy) { lines.append(PanelLine("Export \(entry.title)", "", "folder") { leave { question = model.exportQuestion(entry) { encrypt($0) } } }) }
+        if let entry = entry(copy) { lines.append(PanelLine("Export This Save", entry.title, "folder") { leave { question = model.exportQuestion(entry) { encrypt($0) } } }) }
         return lines
     }
     private func offerExport() {

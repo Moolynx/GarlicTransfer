@@ -109,6 +109,8 @@ extension Model {
             } catch { trouble = error }
             try? FileManager.default.removeItem(at: home)
             guard let self else { return trouble }
+            // Whatever broke because somebody stopped it is not a problem.
+            if trouble != nil, stopped.contains(errand.id) { trouble = CancellationError() }
             switch trouble {
             case nil: break
             case is CancellationError:
