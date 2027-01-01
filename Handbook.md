@@ -404,6 +404,7 @@ One set of times for everything, in `Motion` in [`App/Rules.swift`](App/Rules.sw
 | The bar at the bottom, the bar while selecting | From the lower edge | 0.2 |
 | Messages above the saves, the frame for dropped files | As a question | 0.2 |
 | Rows that open and close, such as dates, Details and the headings of long lists | They glide, and what is below moves along | 0.25 |
+| A window whose next step needs another size, such as Pick Your Games | It grows or shrinks out of the size it had | 0.25 |
 | The minus and plus of a number | They come out of the number and go back into it | 0.2 |
 | Another group in the editor | It fades | 0.25 |
 | An entry or a long list in the editor | In from the right, back from the left | 0.25 |

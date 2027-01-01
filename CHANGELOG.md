@@ -16,6 +16,7 @@ The app has its own version numbers. Each version says which [GarlicTransfer](ht
 
 **Windows and Buttons**
 - Questions, messages and bars all come in and go the same way. With Reduce Motion, they only fade.
+- **Pick Your Games** grows out of the window before it instead of jumping to its size.
 - Two buttons side by side are equally wide, and **Disconnect from PS5** is now **Disconnect**.
 
 **Covers**

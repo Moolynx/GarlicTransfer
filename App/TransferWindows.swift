@@ -4,11 +4,43 @@ import GarlicCore
 /// The size a window takes on iPad. It may change while the window is open.
 struct WindowSize:ViewModifier {
     let wide:Bool
-    /// What the window has right now. It glides when a step needs more room than the one before.
-    @State private var shown:Bool
-    init(wide:Bool) {self.wide=wide;_shown=State(initialValue:wide)}
     func body(content:Content)->some View {
-        if #available(iOS 18.0,*) {content.presentationSizing(WindowSizing(wide:shown)).onChange(of:wide) {_,now in withAnimation(Motion.glide) {shown=now}}} else {content}
+        if #available(iOS 18.0,*) {content.background(WindowGlide(wide:wide)).presentationSizing(WindowSizing(wide:wide))} else {content}
+    }
+}
+/// A window whose next step needs another size grows or shrinks out of the size it had. On its own, iPadOS lets it jump.
+private struct WindowGlide:UIViewRepresentable {
+    let wide:Bool
+    func makeUIView(context:Context)->Watcher {Watcher(wide)}
+    func updateUIView(_ view:Watcher,context:Context) {view.change(wide)}
+
+    final class Watcher:UIView {
+        private var wide:Bool
+        private var changed=Date.distantPast
+        /// The size before the change, and the one of the last layout.
+        private var from=CGSize.zero,last=CGSize.zero
+        init(_ wide:Bool) {self.wide=wide;super.init(frame:.zero);isUserInteractionEnabled=false}
+        required init?(coder:NSCoder) {nil}
+        func change(_ now:Bool) {
+            guard now != wide else{return}
+            wide=now;changed=Date();from=bounds.size
+        }
+        private var sheet:UIView? {
+            sequence(first:self as UIResponder,next:\.next).lazy.compactMap {$0 as? UIViewController}.first {$0.presentingViewController != nil}?.presentationController?.presentedView
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let now=bounds.size
+            defer {last=now}
+            // Turning the iPad and the keyboard change the size too, and iPadOS moves the window for them.
+            guard now != last,now != from,from.width>0,from.height>0,now.width>0,now.height>0,Date().timeIntervalSince(changed)<0.5,!Motion.isReduced,let view=sheet else{return}
+            let glide=CABasicAnimation(keyPath:"transform")
+            glide.fromValue=CATransform3DMakeScale(from.width/now.width,from.height/now.height,1)
+            glide.toValue=CATransform3DIdentity
+            glide.duration=Motion.window
+            glide.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            view.layer.add(glide,forKey:"glide")
+        }
     }
 }
 @available(iOS 18.0,*) private struct WindowSizing:PresentationSizing {
