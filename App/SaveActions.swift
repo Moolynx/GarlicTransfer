@@ -10,9 +10,3 @@ struct LibraryStyle {
     let covers: Bool
 }
 
-/// What the pages can ask the app to do with saves.
-struct LibraryActions {
-    let download: () -> Void
-    let encrypt: (Set<UUID>, Bool) -> Void
-    let resign: (Set<UUID>) -> Void
-}

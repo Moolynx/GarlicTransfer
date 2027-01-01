@@ -9,6 +9,25 @@ public enum SaveImport {
 
     private static let most = 512
 
+    /// Takes something into a folder of the app. A folder becomes a ZIP, so that from here on it is treated like one.
+    public static func take(_ source: URL, to place: URL) throws -> URL {
+        try Disk.makeFolder(place)
+        guard try URL(fileURLWithPath: source.path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+            let target = place.appendingPathComponent(source.lastPathComponent)
+            try Disk.copy(source, to: target)
+            return target
+        }
+        let parts = try SaveFolder.parts(of: source), target = place.appendingPathComponent(source.lastPathComponent + ".zip")
+        guard !parts.isEmpty else { throw GarlicError.told("“\(source.lastPathComponent)” is empty.") }
+        try ZipArchive.pack(parts.map { ZipArchive.Item($0.path, $0.file, date: (try? $0.file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate) }, to: target)
+        return target
+    }
+    /// How much there is to copy, in a file or in a whole folder.
+    public static func bytes(of source: URL) -> Int64 {
+        if let size = try? Disk.size(of: source) { return Int64(size) }
+        return (try? SaveFolder.bytes(in: source)) ?? 0
+    }
+
     /// Copies what was picked, because the other app may change it or take it away.
     public static func copy(_ source: URL, to staging: URL) throws -> URL {
         guard SafeName.isName(source.lastPathComponent) else { throw GarlicError.told("A file with this name cannot be added. Rename it first.") }
@@ -72,7 +91,7 @@ public enum RegionChange {
         public let key: Data
     }
 
-    static func isKey(_ key: Data) -> Bool { key.count == 96 || key.count == 1024 }
+    public static func isKey(_ key: Data) -> Bool { key.count == 96 || key.count == 1024 }
     /// What an encrypted file leaves in a decrypted save. It does not fit another version.
     static let leftovers = ["PS5IMAGE", "PS5PARAM", "PS5KEY", "PS5PARAM_SIZE"]
 
@@ -84,6 +103,22 @@ public enum RegionChange {
         let bytes = try zip.data(key)
         guard isKey(bytes) else { throw GarlicError.told("The key of this save is damaged.") }
         return Sample(game: game, key: bytes)
+    }
+
+    /// The same from any archive that somebody picked for its key. It may hold several saves, and
+    /// they do not have to be complete.
+    /// - Parameter wanted: the version of the game the key is needed for.
+    public static func sample(_ archive: URL, of wanted: String) throws -> Sample {
+        let zip = try ZipArchive(archive), files = Dictionary(zip.files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var other: String?
+        for file in zip.files where file.name == SaveFolder.facts || file.name.hasSuffix("/" + SaveFolder.facts) {
+            guard let key = files[file.name.dropLast(SaveFolder.facts.count) + SaveFolder.key], let game = try? ParamSFO(zip.data(file)).game else { continue }
+            guard game == wanted else { other = other ?? game; continue }
+            let bytes = try zip.data(key)
+            guard isKey(bytes) else { throw GarlicError.told("The key of this save is damaged.") }
+            return Sample(game: game, key: bytes)
+        }
+        throw GarlicError.told(other.map { "This save is from \($0), and it has to be from \(wanted)." } ?? "There is no save in this file that can be used.")
     }
 
     /// - Parameter key: the key of a save that this game made in the new region. Without it the

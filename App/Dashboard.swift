@@ -10,6 +10,8 @@ import GarlicCore
     let connected: Bool
     /// Low Power Mode, so nobody searched for it.
     let resting: Bool
+    /// It did not answer for so long that the app does not search any more.
+    let stopped: Bool
     private let accent: Color
 
     init(_ model: Model, _ look: PadLook) {
@@ -19,6 +21,7 @@ import GarlicCore
         connected = model.consoleWaits
         accent = look.accent
         resting = model.selectedConsole == nil && !model.searching && model.lowPower
+        stopped = model.searchStopped
     }
     var ready: Bool { found && paired }
     var dot: Color { connected ? accent : ready ? Tone.green : Tone.orange }
@@ -33,7 +36,7 @@ import GarlicCore
     var detail: LocalizedStringKey {
         if connected { return "Still connected. Disconnect it to play." }
         if resting { return "Not searched, to save the battery" }
-        if !found { return searching ? "Searching your network" : "Not found on your network" }
+        if !found { return searching ? "Searching your network" : stopped ? "Not found, search stopped" : "Not found on your network" }
         return paired ? "Paired, on the same network" : "Found, not paired yet"
     }
 }
@@ -224,29 +227,31 @@ import GarlicCore
 
     private func figure(_ value: String?, _ name: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: value ?? "–").font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1)
+            Text(verbatim: value ?? "–").font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(model.numbersFailed ? Color.secondary : Color.primary)
                 .accessibilityLabel(Text(verbatim: value ?? "Not known"))
             Text(name).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
     private func pair<One: View, Two: View>(_ one: One, _ two: Two) -> some View {
         HStack(alignment: .top, spacing: 0) {
             one
             Rectangle().fill(look.line).frame(width: 1)
-            two.padding(.leading, 20)
+            two.padding(.leading, 18)
         }.fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private var figures: some View {
         let waiting = figure(model.numbers?.priorityWaiting?.formatted(), "Priority jobs waiting")
         let running = figure(model.numbers?.priorityRunning?.formatted(), "Priority jobs running")
+        let all = figure(model.numbers?.waiting.formatted(), "All jobs waiting")
         let workers = figure(model.numbers?.workers.formatted(), "Workers online")
-        let share = figure(model.numbers?.all.flatMap(DashboardWords.success), "Jobs that succeed")
+        let speed = figure(model.numbers?.perMinute?.formatted(.number.precision(.fractionLength(0))), "Saves per minute")
+        let online = figure(model.numbers?.online?.formatted(), "Users online")
         if typeSize.isAccessibilitySize {
-            VStack(spacing: 0) { waiting; line; running; line; workers; line; share }
+            VStack(spacing: 0) { waiting; line; running; line; all; line; workers; line; speed; line; online }
         } else {
-            VStack(spacing: 0) { pair(waiting, running); line; pair(workers, share) }
+            VStack(spacing: 0) { pair(waiting, running); line; pair(all, workers); line; pair(speed, online) }
         }
     }
 
@@ -272,7 +277,6 @@ import GarlicCore
     }
     private var content: some View {
         let state = ConsoleState(model, look)
-        let jobs = DashboardWords.largest(model.numbers?.kinds ?? [])
         return VStack(alignment: .leading, spacing: 0) {
             consoleRow(state)
             line
@@ -280,10 +284,6 @@ import GarlicCore
             line
             figures
             line
-            if !jobs.isEmpty {
-                JobBars(jobs: jobs)
-                line
-            }
             footer
         }
     }
@@ -291,9 +291,9 @@ import GarlicCore
         Group {
             if hangs {
                 ScrollView {
-                    content.padding(.horizontal, 22).padding(.vertical, 8)
+                    content.padding(.horizontal, 18).padding(.vertical, 8)
                         .onGeometryChange(for: CGFloat.self) { space in space.size.height } action: { value in height = value }
-                }.frame(width: 420, height: min(640, height)).scrollBounceBehavior(.basedOnSize)
+                }.frame(width: 360, height: min(640, height)).scrollBounceBehavior(.basedOnSize)
             } else {
                 VStack(spacing: 0) {
                     WindowTitle(title: "PS5 Status", close: close) { EmptyView() }
@@ -331,89 +331,8 @@ private struct StateRow<End: View>: View {
     }
 }
 
-/// How many jobs of each type GarlicSaves has had, the largest first.
-private struct JobBars: View {
-    let jobs: [GarlicNumbers.Work]
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .footnote) private var nameWidth: CGFloat = 104
-    @ScaledMetric(relativeTo: .footnote) private var countWidth: CGFloat = 60
-
-    private func bar(_ job: GarlicNumbers.Work) -> some View {
-        let most = Double(max(1, jobs.first?.total ?? 1))
-        return ShareBar(share: CGFloat(Double(job.total) / most))
-            .fill(Color.primary.opacity(0.62)).frame(height: 8).accessibilityHidden(true)
-    }
-    private func name(_ job: GarlicNumbers.Work) -> some View {
-        Text(verbatim: DashboardWords.job(job.name)).lineLimit(1).minimumScaleFactor(0.8)
-    }
-    private func count(_ job: GarlicNumbers.Work) -> some View {
-        Text(verbatim: job.total.formatted()).foregroundStyle(Color.secondary).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(Text(verbatim: job.total.formatted() + " jobs"))
-    }
-    private func row(_ job: GarlicNumbers.Work) -> some View {
-        HStack(spacing: 10) {
-            name(job).frame(width: nameWidth, alignment: .leading)
-            bar(job)
-            count(job).frame(width: countWidth, alignment: .trailing)
-        }.frame(minHeight: 28)
-    }
-    /// With very large text the bar gets a line of its own.
-    private func tallRow(_ job: GarlicNumbers.Work) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                name(job)
-                Spacer(minLength: 0)
-                count(job)
-            }
-            bar(job)
-        }.padding(.vertical, 6)
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Jobs by Type").font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
-                .accessibilityAddTraits(.isHeader).padding(.bottom, 8)
-            ForEach(jobs) { job in
-                Group {
-                    if typeSize >= .xxLarge { tallRow(job) } else { row(job) }
-                }.accessibilityElement(children: .combine)
-            }
-        }.font(.footnote).padding(.top, 14).padding(.bottom, 10)
-    }
-}
-
-/// A bar that is flat where it starts and round where it ends.
-private struct ShareBar: Shape {
-    /// From 0 to 1.
-    let share: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let width: CGFloat = min(rect.width, max(3, rect.width * share))
-        let bar = CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
-        let round: CGFloat = min(4, width / 2)
-        return UnevenRoundedRectangle(bottomTrailingRadius: round, topTrailingRadius: round).path(in: bar)
-    }
-}
-
 /// The numbers of GarlicSaves put into words.
 private enum DashboardWords {
-    static func job(_ type: String) -> String {
-        switch type {
-        case "ppr_derive": return "Transfer keys"
-        case "resign": return "Re-sign"
-        default:
-            let words = type.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
-            return words.prefix(1).uppercased() + words.dropFirst()
-        }
-    }
-    /// The four types with the most jobs. The rest are too few to see in a bar.
-    static func largest(_ jobs: [GarlicNumbers.Work]) -> [GarlicNumbers.Work] {
-        let used = jobs.filter { $0.total > 0 }
-        return Array(used.sorted { $0.total > $1.total }.prefix(4))
-    }
-    /// Of the jobs that came to an end, how many went well. Rounded down, as GarlicSaves does.
-    static func success(_ all: GarlicNumbers.Work) -> String? {
-        all.success.map { (($0 * 1000).rounded(.down) / 1000).formatted(.percent.precision(.fractionLength(1))) }
-    }
     static func updated(_ time: Date?, now: Date, loading: Bool, old: Bool) -> String {
         guard let time else { return loading ? "Loading the numbers…" : "No numbers yet" }
         return (old ? "Last updated " : "Updated ") + ago(now.timeIntervalSince(time))

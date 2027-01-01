@@ -22,6 +22,11 @@ extension Model {
         return backups.filter { backup in backup.saves.contains { gone.contains($0.id) } && !backup.saves.contains { here.contains($0.id) } }
     }
 
+    /// There is something to go back to, or to keep.
+    func canBackUp(_ game: GameEntries) -> Bool { cloud.allowed || game.entries.contains { $0.editable != nil } }
+    /// The save was edited, or a backup has it with edits.
+    func canRestore(_ entry: SaveEntry) -> Bool { entry.edited != nil || backups.contains { $0.saves.contains { $0.id == entry.id } } }
+
     /// Keeps the edits of a game. Everything else is in the copy from the PS5 anyway.
     /// - Parameter spared: a backup that is just being used, however old it is.
     @discardableResult
@@ -61,32 +66,31 @@ extension Model {
         }
     }
 
-    /// Brings back a backup, or only one save of it. What is there now gets a backup of its own first.
-    /// - Parameter then: gets what went wrong, or nil.
-    func restore(_ backup: GameBackup, to version: GameVersion, only save: UUID? = nil, then: @escaping @MainActor (String?) -> Void) {
+    /// Brings saves back to how they were in a backup. What is there now gets a backup of its own first.
+    /// - Parameters:
+    ///   - backup: nil for how they came. Saves that were not edited in the backup are like that, too.
+    ///   - saves: only these. The others stay as they are.
+    ///   - then: gets what went wrong, or nil.
+    func restore(_ backup: GameBackup?, to version: GameVersion, _ saves: Set<UUID>, then: @escaping @MainActor (String?) -> Void) {
         guard !busy, !shelving else { return }
         restoring(then) { [self] in
+            let entries = version.entries.filter { saves.contains($0.id) }
+            guard !entries.isEmpty else { throw GarlicError.told("These saves are not on this \(Here.device) any more.") }
             var ready: [(copy: UUID, archive: URL, folder: URL, sum: String)] = []
-            for one in backup.saves where save == nil || save == one.id {
-                guard let entry = version.entries.first(where: { $0.id == one.id }) else { continue }
+            for one in backup?.saves ?? [] {
+                guard let backup, let entry = entries.first(where: { $0.id == one.id }) else { continue }
                 guard let copy = entry.editable, let archive = line[copy.id].flatMap({ result(of: $0) }) else { throw GarlicError.told("“\(entry.title)” is not decrypted any more. Decrypt it, then restore it again.") }
                 _ = try await shelves.folder(of: copy.id)
                 let place = try await backupShelf.copy(of: one.id, in: backup.id)
                 ready.append((copy.id, archive, place.folder, place.sum))
             }
-            guard !ready.isEmpty else { throw GarlicError.told("The saves of this backup are not on this \(Here.device) any more.") }
-            try await keepBackup(version, .restore, sparing: backup.id)
+            try await keepBackup(version, .restore, sparing: backup?.id)
             for one in ready { try await shelves.restore(one.copy, copyOf: one.folder, sum: one.sum, archive: one.archive) }
-            if save == nil { try await removeEdits(version, but: Set(ready.map(\.copy))) }
-        }
-    }
-
-    /// Puts all saves back to how they came. The edits get a backup first.
-    func restoreUntouched(_ version: GameVersion, then: @escaping @MainActor (String?) -> Void) {
-        guard !busy, !shelving else { return }
-        restoring(then) { [self] in
-            try await keepBackup(version, .restore)
-            try await removeEdits(version)
+            let done = Set(ready.map(\.copy))
+            for entry in entries {
+                guard let copy = entry.editable, !done.contains(copy.id), let archive = line[copy.id].flatMap({ result(of: $0) }), await !shelves.isGone(copy.id) else { continue }
+                try await shelves.restore(copy.id, from: archive)
+            }
         }
     }
     private func restoring(_ then: @escaping @MainActor (String?) -> Void, _ work: @escaping @MainActor () async throws -> Void) {
@@ -103,13 +107,6 @@ extension Model {
             }
         }
     }
-    private func removeEdits(_ version: GameVersion, but others: Set<UUID> = []) async throws {
-        for entry in version.entries {
-            guard let copy = entry.editable, !others.contains(copy.id), let archive = line[copy.id].flatMap({ result(of: $0) }), await !shelves.isGone(copy.id) else { continue }
-            try await shelves.restore(copy.id, from: archive)
-        }
-    }
-
     func show(_ backup: GameBackup) {
         Task {
             guard let folder = await backupShelf.place(of: backup.id) else { return }

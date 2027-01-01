@@ -437,7 +437,7 @@ struct CommunityPage:View {
             Text(text).font(.subheadline).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
         }
-        let get=PillButton(title:button,look:look,wide:tight,action:actions.library.download).disabled(!model.canDownload)
+        let get=PillButton(title:button,look:look,wide:tight,action:actions.download).disabled(!model.canDownload)
         return Group {
             // In the narrowest windows there is no room beside the words.
             if tight {VStack(alignment:.leading,spacing:10) {words;get}} else {HStack(spacing:12) {words;get.fixedSize()}}

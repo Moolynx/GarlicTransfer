@@ -9,7 +9,13 @@ import GarlicCore
         case row(EditorSession.Table, EditorValue, String)
         var title: String { switch self { case .long(_, let title), .row(_, _, let title): return title } }
     }
-    struct Order: Equatable { var by = ""; var turned = false }
+    struct Order: Equatable {
+        var by = "", turned = false
+        /// A line to sort by. Another tap turns the order around.
+        @MainActor func line(_ id: String, _ name: String, apart: Bool, set: @escaping @MainActor (Order) -> Void) -> PanelLine {
+            PanelLine(name, id: id, apart: apart, mark: by != id ? nil : turned ? .up : .down) { set(by == id ? .init(by: id, turned: !turned) : .init(by: id)) }
+        }
+    }
     @Published var group = "" { didSet { if group != oldValue { way = .over } } }
     @Published var path: [Stop] = [] { didSet { if path.count != oldValue.count { way = path.count > oldValue.count ? .into : .back } } }
     /// Where the page on the screen came from: another group, something opened on the page before, or the way back.
@@ -438,20 +444,42 @@ struct EditorFilterMenu: View {
     let look: PadLook
     var body: some View {
         if !filters.isEmpty {
-            Menu {
-                ForEach(filters) { filter in Toggle(isOn: Binding(get: { place.shows(filter, info) }, set: { place.set(filter, info, $0) })) { Text(verbatim: filter.name) } }
-            } label: { EditorTool(name: "Filters", look: look) }.menuActionDismissBehavior(.disabled)
+            // It stays open, because several can be picked.
+            PanelButton(look: look, inside: true, lines: {
+                filters.map { filter in
+                    let on = place.shows(filter, info)
+                    return PanelLine(filter.name, id: filter.tag, mark: on ? .tick : nil, stays: true) { place.set(filter, info, !on) }
+                }
+            }) { open in EditorTool(name: "Filters", open: open, look: look) }
         }
     }
 }
 struct EditorTool: View {
     let name: LocalizedStringKey
+    var open = false
     let look: PadLook
     var body: some View {
         HStack(spacing: 7) {
             Text(name).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true)
-        }.lineLimit(1).fixedSize().padding(.horizontal, 14).frame(minHeight: 40).background(Capsule().fill(look.soft)).contentShape(Capsule())
+        }.lineLimit(1).fixedSize().padding(.horizontal, 14).frame(minHeight: 40).background(Capsule().fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Capsule())
+    }
+}
+/// Max All, or what the editor calls it. It stands above the numbers it raises and is as wide as their line.
+struct EditorAllButton: View {
+    let name: String?
+    /// The line below the numbers.
+    let box: CGFloat
+    /// What is free for the minus and the plus beside the number.
+    let room: CGFloat
+    let look: PadLook
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: name ?? "Max All").font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(enabled ? Color.primary : Color.secondary)
+                .padding(.horizontal, 8).frame(minWidth: max(box, EditorKit.page), minHeight: 36).background(Capsule().fill(look.soft)).padding(.vertical, 4).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).frame(width: box + room)
     }
 }
 /// A search field inside a card.
@@ -550,14 +578,10 @@ struct EditorPicker: View {
                 HStack(spacing: 8) {
                     EditorSearch(hint: "Search", text: $search, look: kit.look)
                     if !stats.isEmpty {
-                        Menu {
-                            Button { order = .init() } label: { if order.by.isEmpty { Label("Usual Order", systemImage: "checkmark") } else { Text("Usual Order") } }
-                            ForEach(stats) { stat in
-                                Button { order = order.by == stat.id ? .init(by: stat.id, turned: !order.turned) : .init(by: stat.id) } label: {
-                                    if order.by == stat.id { Label { Text(verbatim: stat.name) } icon: { Image(systemName: order.turned ? "arrow.up" : "arrow.down") } } else { Text(verbatim: stat.name) }
-                                }
-                            }
-                        } label: { EditorTool(name: "Sort By", look: kit.look) }
+                        PanelButton(look: kit.look, inside: true, lines: {
+                            [PanelLine("Usual Order", id: "", mark: order.by.isEmpty ? .tick : nil) { order = .init() }]
+                                + stats.enumerated().map { index, stat in order.line(stat.id, stat.name, apart: index == 0) { order = $0 } }
+                        }) { open in EditorTool(name: "Sort By", open: open, look: kit.look) }
                     }
                     EditorFilterMenu(filters: filters, info: kit.session.info, place: place, look: kit.look)
                 }.padding(.horizontal, 16).padding(.bottom, 10)

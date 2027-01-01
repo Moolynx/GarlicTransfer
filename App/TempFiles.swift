@@ -35,7 +35,7 @@ enum TempFiles {
 
 @MainActor extension Model {
     /// What is in use, although no job runs.
-    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, importQuestion?.folder, uploadFolder, cloud.folder].compactMap { $0 } }
+    private var usedForNow: [URL] { [saveExport?.folder, readyExport?.folder, sharedFolder, importQuestion?.folder, uploadFolder, cloud.folder].compactMap { $0 } }
     /// Somebody works with temporary files right now.
     private var usesTempFiles: Bool { busy || transferring || gettingShared || pickingFiles || offering > 0 }
 

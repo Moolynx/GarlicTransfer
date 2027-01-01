@@ -32,10 +32,11 @@ private enum AppWindow: Identifiable {
     case account(HandoffDraft)
     /// Starts with this game, or with any.
     case region(String?)
-    /// Whose account the files belong to that are picked next.
-    case resignFiles
-    case facts(SaveEntry), backups(String)
-    case pickFiles, pickToResign(String)
+    /// A shared save of another region needs the key of the user's own one.
+    case key(SharedImport, edit: Bool)
+    /// With a save, only that one is ticked when something comes back.
+    case facts(SaveEntry), backups(String, UUID?)
+    case pickFiles
     case replace(UUID, SaveFile), newFiles(UUID)
 
     var id: String {
@@ -51,11 +52,10 @@ private enum AppWindow: Identifiable {
         case .cloud: return "cloud"
         case .cloudJob: return "cloud job"
         case .account(let draft): return "account" + draft.id.uuidString
-        case .resignFiles: return "resign"
+        case .key(let shared, _): return "key" + shared.place.path
         case .facts(let entry): return "facts" + entry.id.uuidString
-        case .backups(let game): return "backups" + game
+        case .backups(let game, let save): return "backups" + game + (save?.uuidString ?? "")
         case .pickFiles: return "pick"
-        case .pickToResign: return "pick to resign"
         case .replace(let copy, let file): return copy.uuidString + file.path
         case .newFiles(let copy): return "new" + copy.uuidString
         }
@@ -183,7 +183,7 @@ private enum AppWindow: Identifiable {
         uploadAfter = false
         exportAfter = false
         // Without a known account, ask who the save is for.
-        if unknown.isEmpty { runNext() } else { open(.account(HandoffDraft(operation: .encrypt, scopedIDs: unknown, continuing: true))) }
+        if unknown.isEmpty { runNext() } else { open(.account(HandoffDraft(saves: unknown, continuing: true))) }
     }
     private func forget() {
         jobs = []
@@ -228,7 +228,7 @@ private enum AppWindow: Identifiable {
     private func exportEncrypted(_ entry: SaveEntry) {
         if let ready = entry.result, entry.step != .encrypt { return model.exportResult(ready.id) }
         guard let copy = entry.editable, model.canDecrypt else { return }
-        if model.originalAccount(of: [copy.id]) != nil { encryptForOwners([copy.id]) } else { forget(); open(.account(HandoffDraft(operation: .encrypt, scopedIDs: [copy.id]))) }
+        if model.originalAccount(of: [copy.id]) != nil { encryptForOwners([copy.id]) } else { forget(); open(.account(HandoffDraft(saves: [copy.id]))) }
         exportAfter = true
     }
 
@@ -243,7 +243,7 @@ private enum AppWindow: Identifiable {
     /// If nobody knows who they are for, that is asked first.
     private func prepare(_ ids: Set<UUID>) {
         if ids.allSatisfy({ model.originalAccount(of: [$0]) != nil }) { encryptForOwners(ids) }
-        else { open(.account(HandoffDraft(operation: .encrypt, scopedIDs: ids, thenUpload: true))) }
+        else { open(.account(HandoffDraft(saves: ids, thenUpload: true))) }
     }
     // MARK: Pages
 
@@ -262,11 +262,40 @@ private enum AppWindow: Identifiable {
             page = next
         }
     }
-    private func resign(_ game: String? = nil) {
-        if model.librarySaves().contains(where: { $0.kind != .decrypted && (game == nil || $0.gameID == game) }) { open(.account(HandoffDraft(operation: .resign, game: game))) } else { open(.resignFiles) }
+    /// A shared save on its way into the app. One of another region needs a key first, when the app knows none.
+    private func bring(_ shared: SharedImport, edit: Bool) {
+        guard shared.moves, model.regionKeys[shared.game] == nil else { return take(shared, edit: edit, nil) }
+        // Its files are temporary ones, and somebody may look for a save for a while.
+        model.pickingFiles = true
+        Task {
+            await model.findKey(shared.game)
+            if model.regionKeys[shared.game] != nil { take(shared, edit: edit, nil) } else { open(.key(shared, edit: edit)) }
+        }
+    }
+    private func take(_ shared: SharedImport, edit: Bool, _ key: KeySource?) {
+        forget()
+        if edit { model.keepShared(shared, key: key) { page = .game(shared.game) } } else {
+            uploadAfter = true
+            model.prepareShared(shared, key: key)
+        }
+        model.pickingFiles = false
     }
     // MARK: Opening a save
 
+    /// The upload window comes once the editor is gone.
+    private func leaveEditor(upload next: SendChoice) {
+        if model.sendPhase == .sent { model.dismissTransfer() }
+        choice = next
+        nextCalled = false
+        nextWindow = .send
+        editing = nil
+    }
+    /// An encrypted save that is there already needs nothing from the pages.
+    private func leaveEditor(export entry: SaveEntry) {
+        if let ready = entry.result, entry.step != .encrypt { return model.exportResult(ready.id) }
+        editing = nil
+        Task { try? await Task.sleep(nanoseconds: 700_000_000); exportEncrypted(entry) }
+    }
     /// Opens as soon as it is decrypted, if somebody still waits for it.
     @State private var openAfter: UUID?
     private func edit(_ copy: UUID, _ file: SaveFile) {
@@ -298,23 +327,11 @@ private enum AppWindow: Identifiable {
             Task { try? await Task.sleep(nanoseconds: 700_000_000); if !covered { openSave(entry, nil) } }
         }
     }
-    private var saveActions: LibraryActions {
-        LibraryActions(download: { model.dismissTransfer(); open(.get) },
-                       encrypt: { ids, upload in open(.account(HandoffDraft(operation: .encrypt, scopedIDs: ids, thenUpload: upload))) },
-                       resign: { ids in open(.account(HandoffDraft(operation: .resign, scopedIDs: ids))) })
-    }
     private var actions: PadActions {
-        PadActions(library: saveActions, go: { go($0) }, resign: { resign($0) }, region: { open(.region($0)) },
-                   bring: { shared, edit in
-                       forget()
-                       if edit { model.keepShared(shared) { page = .game(shared.game) } } else {
-                           uploadAfter = true
-                           model.prepareShared(shared)
-                       }
-                   }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
+        PadActions(download: { model.dismissTransfer(); open(.get) }, go: { go($0) }, region: { open(.region($0)) }, bring: { bring($0, edit: $1) }, signIn: { openSettings(.garlicSaves) }, dashboard: $dashboard, activity: $activity, showActivity: { open(.activity) }, showCloud: { open(.cloud) }, showCloudJob: { open(.cloudJob) }, checkSetup: { open(.setup) }, showTransfer: { showTransfer() }, showWork: { open(.work) },
                    pickFiles: { open(.pickFiles) },
                    send: { send($0) }, exportEncrypted: { exportEncrypted($0) },
-                   open: { openSave($0, $1) }, edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0)) }, ask: { question = $0 })
+                   open: { openSave($0, $1) }, edit: { edit($0, $1) }, replace: { open(.replace($0, $1)) }, newFiles: { open(.newFiles($0)) }, details: { open(.facts($0)) }, backups: { open(.backups($0, $1)) }, ask: { question = $0 })
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
         switch page {
@@ -345,25 +362,30 @@ private enum AppWindow: Identifiable {
         case .setup:
             SetupWindow(model: model, look: look, signIn: { self.window = nil; openSettings(.garlicSaves) }, pair: { self.window = nil; openSettings(.console) }) { self.window = nil }
         case .region(let game): RegionWindow(model: model, look: look, start: game) { open(.work) }
+        case .key(let shared, let edit):
+            KeyWindow(model: model, look: look, game: shared.game, cancel: {
+                self.window = nil
+                model.pickingFiles = false
+                TempFiles.remove([shared.place])
+            }) { key in
+                self.window = nil
+                take(shared, edit: edit, key)
+            }
         case .account(let draft):
             ChooseAccountWindow(draft: draft, model: model, look: look) { ids, target in
                 uploadAfter = draft.thenUpload
                 if !draft.continuing { jobs = []; uploadReady = [] }
-                let start = draft.thenUpload ? true : nil
-                if draft.operation == .resign { model.resign(ids, for: target, start: start); if model.startsAtOnce { open(.work) } } else { model.encrypt(ids, for: target, start: start) }
+                model.encrypt(ids, for: target, start: draft.thenUpload ? true : nil)
             }
-        case .resignFiles:
-            ImportAccountWindow(model: model, look: look, title: "Re-sign a Save") { if let target = try? model.targetAccount() { open(.pickToResign(target)) } }
         case .facts(let entry): SaveFacts(model: model, entry: entry, look: look) { self.window = nil }
-        case .backups(let game): BackupsWindow(model: model, library: library, cloud: model.cloud, game: game, look: look, showCloud: { open(.cloudJob) }) { self.window = nil }
-        case .pickFiles: picker { model.importPicked($0) }
-        case .pickToResign(let target): picker { model.addFiles($0, .resign(target)) }
+        case .backups(let game, let save): BackupsWindow(model: model, library: library, cloud: model.cloud, game: game, only: save, look: look, showCloud: { open(.cloudJob) }) { self.window = nil }
+        case .pickFiles: picker(folders: true) { model.importPicked($0) }
         case .replace(let copy, let file): picker { if let url = $0.first { model.replaceFile(file.path, of: copy, with: url) } }
         case .newFiles(let copy): picker { urls in if let file = urls.first { model.addNewFile(file, to: copy) { question = $0 } } }
         }
     }
-    private func picker(_ use: @escaping ([URL]) -> Void) -> some View {
-        FilePicker { urls in window = nil; if !urls.isEmpty { use(urls) } }.ignoresSafeArea()
+    private func picker(folders: Bool = false, _ use: @escaping ([URL]) -> Void) -> some View {
+        FilePicker(folders: folders) { urls in window = nil; if !urls.isEmpty { use(urls) } }.ignoresSafeArea()
     }
 
     /// Encrypted saves were picked. Only the person knows whether they are meant to stay like that.
@@ -392,7 +414,9 @@ private enum AppWindow: Identifiable {
                 ShareWindow(file: request.file) { done in model.finishExport(request, done: done) }.presentationDetents([.medium, .large]).ignoresSafeArea()
             }
             .asks(importQuestion, look)
-            .fullScreenCover(item: $editing, onDismiss: closed) { request in EditorPage(model: model, library: library, store: editors, request: request, look: look) { editing = nil } }
+            .fullScreenCover(item: $editing, onDismiss: closed) { request in 
+                EditorPage(model: model, library: library, store: editors, request: request, look: look, upload: { leaveEditor(upload: $0) }, encrypt: { leaveEditor(export: $0) }) { editing = nil }
+            }
             .asks(Binding(get: { model.fileNotice.map { .notice($0.title, $0.message, id: $0.id) } }, set: { if $0 == nil { model.fileNotice = nil } }), look)
     }
     var body: some View {

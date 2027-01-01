@@ -55,8 +55,6 @@ import GarlicCore
 
     @Published var accounts = AccountBook()
     @Published var accountsProblem: String?
-    /// An Account ID somebody typed instead of saving it.
-    @Published var typedAccount = ""
 
     // MARK: PS5s
 
@@ -72,6 +70,8 @@ import GarlicCore
     var lastWideSearch = Date.distantPast
     /// When a PS5 answered last, or somebody asked for one.
     var waitingSince = Date()
+    /// It did not answer for five minutes. Nobody searches until somebody needs it.
+    @Published var searchStopped = false
     /// How often the paired PS5 did not answer in a row.
     var missed = 0
     /// The PS5's games from the last time it was connected, by PS5.
@@ -130,6 +130,8 @@ import GarlicCore
     @Published var downloads: [PS5File] = [] { didSet { forgetLists() } }
     /// What GarlicSaves makes of them.
     @Published var line = WorkLine() { didSet { forgetLists() } }
+    /// The keys of other versions of a game, by game ID.
+    @Published var regionKeys: [String: Data] = [:]
     /// The list of saves could not be read, so it must not be written either.
     var lineLost = false
     var librarySavesCache: [LibrarySave]?
@@ -144,6 +146,8 @@ import GarlicCore
     @Published var saveExport: SaveExportRequest?
     /// An export that is ready. The share window opens once nothing else is in front.
     @Published var readyExport: SaveExportRequest?
+    /// What the share window of the editor holds right now.
+    var sharedFolder: URL?
     /// Exports and imports, step by step.
     let localJob = LocalJobStore()
     /// Backups of whole games on GarlicSaves.
@@ -152,7 +156,7 @@ import GarlicCore
     var importTask: Task<Void, Never>?
     var pickingFiles = false
     /// Exports that are being made.
-    var offering = 0
+    @Published var offering = 0
     /// A shared save is on its way.
     var gettingShared = false
     /// What temporary files take, for the storage page.
@@ -221,6 +225,7 @@ import GarlicCore
 
         logLines = (try? Data(contentsOf: logFile)).flatMap { try? JSONDecoder().decode([LogLine].self, from: $0) } ?? []
         openLine()
+        regionKeys = RegionKeys.load(home)
         openAccounts()
         openUsers()
         downloads = PS5Transfers.downloads(in: downloadsFolder)

@@ -345,22 +345,15 @@ struct GetWindow: View {
                 .frame(width: 42, height: 34).background { if asList == list { Capsule().fill(look.soft) } }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text(name)).accessibilityAddTraits(asList == list ? .isSelected : [])
     }
-    private var userPicker: some View {
-        Picker("PS5 user", selection: $user) {
-            Text("All Users").tag("")
-            ForEach(owners, id: \.self) { owner in Text(verbatim: name(of: owner)).tag(owner) }
-        }
+    private var users: [PanelLine] {
+        [PanelLine("All Users", mark: user.isEmpty ? .tick : nil) { user = "" }]
+            + owners.enumerated().map { index, owner in PanelLine(name(of: owner), id: owner, apart: index == 0, mark: user == owner ? .tick : nil) { user = owner } }
     }
     @ViewBuilder private var extras: some View {
         if model.getPhase == .choosing {
             viewToggle
             if owners.count > 1 {
-                Menu { userPicker } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: user.isEmpty ? "All Users" : name(of: user)).font(.subheadline).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
-                    }.foregroundStyle(Color.secondary).frame(minHeight: 44).contentShape(Rectangle())
-                }
+                PanelButton(look: look, inside: true, lines: { users }) { open in PickLabel(title: user.isEmpty ? "All Users" : name(of: user), open: open, filled: false, look: look) }
             }
         }
     }

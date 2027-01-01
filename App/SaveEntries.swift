@@ -94,22 +94,13 @@ struct GameEntries:Identifiable {
 /// How the games are sorted, in both views.
 enum GameSort:String,CaseIterable {
     case saved,attention,name,size,added
-    var title:LocalizedStringKey {
+    var title:String {
         switch self {
         case .saved:return "Last Saved"
         case .attention:return "Needs Attention"
         case .name:return "Name"
         case .size:return "Size"
         case .added:return "Added Here"
-        }
-    }
-    func detail(_ turned:Bool)->LocalizedStringKey {
-        switch self {
-        case .saved:return turned ? "Oldest first" : "Newest first"
-        case .attention:return turned ? "Edited or ready to upload last" : "Edited or ready to upload first"
-        case .name:return turned ? "Z to A" : "A to Z"
-        case .size:return turned ? "Smallest first" : "Largest first"
-        case .added:return turned ? "First download first" : "Latest download first"
         }
     }
     /// - Parameter room: how much of the storage a game takes.

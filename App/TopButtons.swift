@@ -2,7 +2,7 @@ import SwiftUI
 import GarlicCore
 
 /// The buttons at the top right, the same on the page with all games and on the page of one game.
-struct TopButtons<Lines: View>: View {
+struct TopButtons: View {
     enum Console { case words, icon, none }
     @ObservedObject var model: Model
     let look: PadLook
@@ -12,7 +12,7 @@ struct TopButtons<Lines: View>: View {
     var short = false
     /// In the narrowest windows Activity and Settings are behind dots, with `lines` above them.
     var packed = false
-    @ViewBuilder let lines: Lines
+    var lines: () -> [PanelLine] = { [] }
     /// The page of a game has its own buttons for these two.
     var own = false
 
@@ -26,15 +26,12 @@ struct TopButtons<Lines: View>: View {
         .accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
     }
     private var get: some View { PanelButton(look: look, lines: { getLines(model, actions) }) { label("Get Saves", "arrow.down.to.line", $0) }.fixedSize() }
-    private var region: some View { PanelButton(look: look, lines: { regionLines(model, actions) }) { label("Region / Re-sign", "arrow.left.arrow.right", $0) }.fixedSize() }
+    private var region: some View { Button { actions.region(nil) } label: { label("Region / Re-sign", "arrow.left.arrow.right", false) }.buttonStyle(.plain).hoverEffect(.highlight).fixedSize() }
     private var dots: some View {
-        Menu {
-            lines
-            Section {
-                Button(action: actions.showActivity) { Label("Activity", systemImage: "clock") }
-                Button { actions.go(.settings) } label: { Label("Settings", systemImage: "gearshape") }
-            }
-        } label: { DotsLabel() }.accessibilityLabel(Text("More"))
+        PanelButton(look: look, lines: {
+            let first = lines()
+            return first + [PanelLine("Activity", "", "clock", apart: !first.isEmpty) { actions.showActivity() }, PanelLine("Settings", "", "gearshape") { actions.go(.settings) }]
+        }) { open in DotsLabel().background(Circle().fill(Color.primary.opacity(open ? 0.18 : 0))) }.accessibilityLabel(Text("More"))
     }
     var body: some View {
         HStack(spacing: 6) {
@@ -47,10 +44,5 @@ struct TopButtons<Lines: View>: View {
                 }
             }
         }
-    }
-}
-extension TopButtons where Lines == EmptyView {
-    init(model: Model, look: PadLook, actions: PadActions, console: Console = .words, short: Bool = false, packed: Bool = false, own: Bool = false) {
-        self.init(model: model, look: look, actions: actions, console: console, short: short, packed: packed, lines: { EmptyView() }, own: own)
     }
 }

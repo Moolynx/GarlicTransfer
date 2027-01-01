@@ -162,16 +162,11 @@ struct EditorTableRows: View {
     private var sorting: some View {
         let order = place.order[key] ?? .init(), entries = first?.list.flatMap { session.lists[$0] } ?? []
         let stats = (session.info?.stats ?? []).filter { stat in entries.contains { $0.stats?[stat.id] != nil } }
-        func line(_ id: String, _ name: String) -> some View {
-            Button { place.order[key] = order.by == id ? .init(by: id, turned: !order.turned) : .init(by: id) } label: {
-                if order.by == id { Label { Text(verbatim: name) } icon: { Image(systemName: order.turned ? "arrow.up" : "arrow.down") } } else { Text(verbatim: name) }
-            }
-        }
-        return Menu {
-            Button { place.order[key] = nil } label: { if order.by.isEmpty { Label("Order in the Save", systemImage: "checkmark") } else { Text("Order in the Save") } }
-            Section { ForEach(columns.filter { !["table", "action"].contains($0.kind) }) { line($0.id, $0.name) } }
-            if !stats.isEmpty { Section { ForEach(stats) { line("stat|" + $0.id, $0.name) } } }
-        } label: { EditorTool(name: "Sort By", look: look) }
+        return PanelButton(look: look, inside: true, lines: {
+            [PanelLine("Order in the Save", id: "", mark: order.by.isEmpty ? .tick : nil) { place.order[key] = nil }]
+                + columns.filter { !["table", "action"].contains($0.kind) }.enumerated().map { index, column in order.line(column.id, column.name, apart: index == 0) { place.order[key] = $0 } }
+                + stats.enumerated().map { index, stat in order.line("stat|" + stat.id, stat.name, apart: index == 0) { place.order[key] = $0 } }
+        }) { open in EditorTool(name: "Sort By", open: open, look: look) }
     }
     private func filters(_ all: [EditorRow]) -> [EditorInfo.Filter] {
         let tags = Set(all.compactMap(\.tag) + all.flatMap { $0.counts.values.flatMap(\.keys) })
@@ -184,10 +179,14 @@ struct EditorTableRows: View {
         }
     }
     private var raised: [EditorSheet.Control] { columns.filter { $0.kind == "number" && $0.all == true } }
+    /// Max All stands above its column. Beside a search it stays with the other buttons, and so it does when there is no column beside the name.
+    private func above(_ all: [EditorRow]) -> Bool { all.count < 12 && !raised.isEmpty && Set(raised.map(\.id)).isSubset(of: beside.map(\.id)) }
     @ViewBuilder private func buttons(_ all: [EditorRow], _ shown: [EditorRow]) -> some View {
         EditorFilterMenu(filters: filters(all), info: session.info, place: place, look: look)
-        if raised.count == 1 { PillButton(title: raised[0].allName.map { "\($0)" } ?? "Max All", look: look, height: ButtonHeight.row) { raise(raised[0], shown) }.disabled(shown.isEmpty).accessibilityHint(Text(verbatim: raised[0].name)) }
-        else if !raised.isEmpty { Menu { ForEach(raised) { column in Button { raise(column, shown) } label: { Text(verbatim: column.allName ?? column.name) } } } label: { EditorTool(name: "Max All", look: look) }.disabled(shown.isEmpty) }
+        if above(all) {} else if raised.count == 1 { PillButton(title: raised[0].allName.map { "\($0)" } ?? "Max All", look: look, height: ButtonHeight.row) { raise(raised[0], shown) }.disabled(shown.isEmpty).accessibilityHint(Text(verbatim: raised[0].name)) }
+        else if !raised.isEmpty {
+            PanelButton(look: look, inside: true, lines: { raised.map { column in PanelLine(column.allName ?? column.name, id: column.id) { raise(column, shown) } } }) { open in EditorTool(name: "Max All", open: open, look: look) }.disabled(shown.isEmpty)
+        }
         if control.add == true {
             PillButton(title: "Add", look: look, height: ButtonHeight.row) { if first?.kind == "choice", first?.list != nil { adding = true } else { add(nil) } }
                 .popover(isPresented: $adding) {
@@ -205,13 +204,22 @@ struct EditorTableRows: View {
         let long = all.count >= 12
         if let title { EditorHeading(title: title, place: place, look: look) { if !long { buttons(all, shown) } }.plainRow(22) }
         if long { EditorTools(search: place.searching(key), look: look) { sorting; buttons(all, shown) }.plainRow(22) }
-        else if title == nil, control.add == true || !raised.isEmpty || !filters(all).isEmpty { EditorTools(search: nil, look: look) { buttons(all, shown) }.plainRow(22) }
+        else if title == nil, control.add == true || !raised.isEmpty && !above(all) || !filters(all).isEmpty { EditorTools(search: nil, look: look) { buttons(all, shown) }.plainRow(22) }
     }
-    private func titles(_ boxes: [String: CGFloat]) -> some View {
-        HStack(spacing: 12) {
+    private func titles(_ all: [EditorRow], _ shown: [EditorRow], _ boxes: [String: CGFloat]) -> some View {
+        let above = above(all)
+        return HStack(alignment: .bottom, spacing: 12) {
             Text(verbatim: first?.name ?? "")
             Spacer(minLength: 0)
-            ForEach(beside) { Text(verbatim: $0.name).lineLimit(1).minimumScaleFactor(0.7).frame(width: width($0, boxes)) }
+            ForEach(beside) { column in
+                VStack(spacing: 2) {
+                    if above, raised.contains(where: { $0.id == column.id }), let box = boxes[column.id] {
+                        EditorAllButton(name: column.allName, box: box, room: EditorNumberField.room(kit.width < 500), look: look) { raise(column, shown) }.disabled(shown.isEmpty)
+                            .accessibilityLabel(Text(verbatim: (column.allName ?? "Max All") + ", " + column.name))
+                    }
+                    Text(verbatim: column.name).lineLimit(1).minimumScaleFactor(0.7)
+                }.frame(width: width(column, boxes))
+            }
             Color.clear.frame(width: 32, height: 1)
         }.font(.footnote).foregroundStyle(.secondary).padding(.top, 6)
     }
@@ -253,7 +261,7 @@ struct EditorTableRows: View {
             let tags = place.hidden(session.info), shown = visible(all, tags), plain = (place.order[key]?.by ?? "").isEmpty, tree = plain && all.contains { $0.level > 0 } ? tree(all) : nil
             let boxes = Dictionary(uniqueKeysWithValues: beside.filter { $0.kind == "number" }.map { ($0.id, box($0, all)) }), searching = !(place.search[key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
             top(all, shown)
-            if !all.isEmpty, !beside.isEmpty { titles(boxes).plainRow(22) }
+            if !all.isEmpty, !beside.isEmpty { titles(all, shown, boxes).plainRow(22) }
             if plain, tree == nil, let folds = EditorFolds(all.filter { !session.isHidden($0, in: table, tags) }, shown: shown, searching: searching, open: place.heads[key], heading: \.group) {
                 ForEach(folds.lines) { part in
                     switch part {
@@ -435,7 +443,8 @@ struct EditorGroupPage: View {
         guard let most = control.limits?.usual?.last?.double, let now = control.value?.double else { return true }
         return now >= most
     }
-    private func section(_ name: String) -> some View {
+    /// - Parameter box: how wide the numbers of the page are.
+    private func section(_ name: String, _ box: CGFloat) -> some View {
         let more = group.sections?[name], key = "section|" + group.name + "|" + name, numbers = raised(name)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
@@ -444,7 +453,7 @@ struct EditorGroupPage: View {
                 if more?.untested == true { EditorBadge.untested(look) }
                 Spacer(minLength: 12)
                 if more?.all == true {
-                    PillButton(title: more?.allName.map { "\($0)" } ?? "Max All", look: look, height: ButtonHeight.row) {
+                    EditorAllButton(name: more?.allName, box: box, room: EditorNumberField.room(false), look: look) {
                         kit.careful(numbers.map { ($0.name, $0.warning) }, key, more?.allName ?? "Max All") { Task { await session.change("max", [numbers[0].id], ids: numbers.map(\.id)) } }
                     }.disabled(numbers.allSatisfy(isFull)).accessibilityLabel(Text(verbatim: (more?.allName ?? "Max All") + ", " + name))
                 }
@@ -468,7 +477,7 @@ struct EditorGroupPage: View {
         EditorHeading(title: .init(name: group.name, detail: group.detail, help: group.help, note: group.note, key: "group|" + group.name, untested: group.untested == true), place: place, look: look).plainRow(22)
         ForEach(Array(group.controls.enumerated()), id: \.element.id) { index, control in
             let starts = control.section != (index > 0 ? group.controls[index - 1] : nil)?.section
-            if starts, let name = control.section { section(name).plainRow(22) }
+            if starts, let name = control.section { section(name, box).plainRow(22) }
             if here.contains(control.id) {
                 let title = title(control)
                 if title == nil, control.detail != nil || control.note != nil {

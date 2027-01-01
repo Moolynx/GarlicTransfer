@@ -105,7 +105,7 @@ struct GamesList:View {
         .onTapGesture(coordinateSpace:.global) {place in
             if picking {toggle()} else {leave(game.id,place);actions.go(.game(game.id))}
         }
-        .contextMenu {if !picking {PanelMenuLines(lines:gameLines(model,game,actions,page:false))}}
+        .contextMenu {if !picking {PanelMenuLines(lines:gameLines(model,game,actions))}}
         .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(picking ? [] : .isButton)
     }
 

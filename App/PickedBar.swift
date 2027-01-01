@@ -116,12 +116,11 @@ struct PickedBar:View {
         Button(action:action) {mark(name,symbol)}.buttonStyle(.plain).foregroundStyle(off ? Color.secondary : Color.primary).disabled(off)
     }
     private var export:some View {
-        Menu {
-            let originals=Set(entries.compactMap{$0.original?.id}),copies=Set(entries.compactMap{$0.editable?.id})
-            Button("Originals from PS5 (\(originals.count))") {model.exportOriginals(originals,name:"Saves")}.disabled(originals.isEmpty)
-            Button("Decrypted Files (\(copies.count))") {model.exportDecrypted(Array(copies),name:"Saves")}
-                .disabled(copies.isEmpty || model.busy || model.shelving)
-        } label:{mark("Export","square.and.arrow.up")}.foregroundStyle(Color.primary)
+        PanelButton(look:look,lines:{
+            let originals=Set(entries.compactMap{$0.original?.id}),copies=entries.compactMap{$0.editable?.id}
+            return [PanelLine("Originals from PS5 (\(originals.count))",off:originals.isEmpty ? "" : nil) {model.exportOriginals(originals,name:"Saves")},
+                    PanelLine("Decrypted Files (\(copies.count))",off:copies.isEmpty ? "" : model.busyWords) {model.exportDecrypted(copies,name:"Saves")}]
+        }) {_ in mark("Export","square.and.arrow.up")}.foregroundStyle(Color.primary)
     }
     private func decrypts(_ locked:Set<UUID>)->LocalizedStringKey {locked.count==1 ? "Decrypt 1 Save" : "Decrypt \(locked.count) Saves"}
     private func exportFiles() {

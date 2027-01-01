@@ -210,6 +210,12 @@ public enum SharedSaves {
             a.bytes==b.bytes ? a.id<b.id : a.bytes>b.bytes
         }
     }
+    /// What a shared save says about its version of the game.
+    public static func sample(_ slot:SharedSlot)throws->RegionChange.Sample {
+        let key=try Data(contentsOf:slot.folder.appendingPathComponent(SaveFolder.key))
+        guard let game=try ParamSFO(at:slot.folder.appendingPathComponent(SaveFolder.facts)).game,RegionChange.isKey(key) else{throw GarlicError.told("The key of this save is damaged.")}
+        return .init(game:game,key:key)
+    }
     /// One slot as GarlicSaves wants it, with the new owner already filled in, so
     /// the account of the person who shared it is never sent on.
     /// - Parameters:

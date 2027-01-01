@@ -133,14 +133,16 @@ extension Model {
     }
 
     /// Encrypts decrypted saves the way they are in their folders now.
-    /// - Parameter region: another version of the game, and the key of a save it made, when there is one.
-    func encrypt(_ ids: [UUID], for account: String, region: (game: String, key: Data?)? = nil, start: Bool? = nil) {
+    func encrypt(_ ids: [UUID], for account: String, start: Bool? = nil) {
         guard AccountID.belongsToSomebody(account) else { return }
-        each(ids, .encrypt, start: start) { [self] id in try await packed(id, for: account, region: region) }
+        each(ids, .encrypt, start: start) { [self] id in try await packed(id, for: account, region: nil) }
     }
     /// A decrypted save as the archive GarlicSaves wants.
-    /// - Parameter passing: only for one upload.
-    private func packed(_ id: UUID, for account: String, region: (game: String, key: Data?)?, passing: Bool = false) async throws -> NewSave {
+    /// - Parameters:
+    ///   - region: another version of the game, and the key its saves have.
+    ///   - from: what the result counts as a copy of, when the save was only decrypted for this.
+    ///   - passing: only for one upload.
+    private func packed(_ id: UUID, for account: String, region: (game: String, key: Data)?, from: UUID? = nil, passing: Bool = false) async throws -> NewSave {
         guard let source = line[id], source.isDone, source.operation == .decrypt else { throw GarlicError.told("One of these saves is not decrypted any more.") }
         let staging = try staging(), zip = staging.appendingPathComponent("save.zip"), plain = staging.appendingPathComponent("plain.zip")
         // One that was only decrypted for this has no folder in the Files app.
@@ -151,7 +153,7 @@ extension Model {
             try save.pack(to: plain)
             try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
         }
-        var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: id, game: region?.game ?? (passing ? nil : source.game))
+        var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: from ?? id, game: region?.game ?? (passing ? nil : source.game))
         if passing { item.passing = true }
         // A shared save keeps its place among the user's own ones.
         if source.community == true, region == nil, source.owner?.lowercased() == item.account {
@@ -164,13 +166,98 @@ extension Model {
         return NewSave(item: item, file: zip)
     }
 
-    /// Signs encrypted saves over to another account: untouched ones, or results.
-    func resign(_ ids: [UUID], for account: String, start: Bool? = nil) {
-        guard AccountID.belongsToSomebody(account) else { return }
-        each(ids, .resign, start: start) { [self] id in
-            let (file, game) = try await encrypted(id)
-            return NewSave(item: WorkItem(.resign, slot: file.lastPathComponent, input: file.lastPathComponent, account: account.lowercased(), source: id, game: game), file: file)
+    /// Whether a copy for another account can be made of this.
+    func canSign(_ id: UUID) -> Bool {
+        if let file = downloads.first(where: { $0.id == id }) { return file.size > 4096 && file.size <= UInt64(GarlicSaves.largestSave) && PS5Image.isSlot(file.name) }
+        return line[id]?.isDone == true
+    }
+    /// Whose save this is now, as far as anybody knows.
+    func signedFor(_ id: UUID) -> String? {
+        let account: String?
+        if let file = downloads.first(where: { $0.id == id }) { account = file.account ?? consoleUsers.first { $0.id == file.user }?.account }
+        else if let item = line[id] { account = item.operation == .decrypt ? item.owner ?? downloads.first { $0.id == rootSave(id) }?.account : item.account } else { account = nil }
+        return account.flatMap { AccountID.belongsToSomebody($0) ? $0.lowercased() : nil }
+    }
+    /// Makes copies of saves for another account, and with `region` for another version of their game.
+    /// What they are decides the jobs: decrypted saves are encrypted, encrypted ones signed again. For another
+    /// version, encrypted ones are decrypted first.
+    func sign(_ ids: [UUID], for account: String, region: String? = nil, key: KeySource? = nil) {
+        guard !busy, !lineLost, !ids.isEmpty, AccountID.belongsToSomebody(account) else { return }
+        let account = account.lowercased()
+        launch { [self] in
+            guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
+            var trouble: (any Error)?
+            defer { leftOut(trouble) }
+            let open = ids.filter { line[$0]?.operation == .decrypt }, shut = ids.filter { !open.contains($0) }
+            guard let region else {
+                trouble = try await gather(open, .encrypt) { [self] id in try await packed(id, for: account, region: nil) }.trouble
+                trouble = try await gather(shut, .resign) { [self] id in
+                    let (file, game) = try await encrypted(id)
+                    return NewSave(item: WorkItem(.resign, slot: file.lastPathComponent, input: file.lastPathComponent, account: account, source: id, game: game), file: file)
+                }.trouble ?? trouble
+                for operation in [GarlicCore.Operation.encrypt, .resign] where line.pending(operation).contains(where: \.isOpen) { try await run(operation) }
+                return
+            }
+            let key = try await needKey(key, for: region)
+            try await openUp(shut)
+            let used = Set(shut.compactMap { opened($0)?.id })
+            trouble = try await gather(ids, .encrypt) { [self] id in
+                guard let source = open.contains(id) ? id : opened(id)?.id else { throw GarlicError.told("One of the saves could not be decrypted.") }
+                return try await packed(source, for: account, region: (region, key), from: id)
+            }.trouble
+            try await run(.encrypt)
+            try forget(used)
         }
+    }
+    /// Said at the end, because starting the others clears the last problem.
+    private func leftOut(_ trouble: (any Error)?) {
+        guard let trouble, problem == nil else { return }
+        problem = PlainProblem(title: "Some saves were left out", advice: trouble.localizedDescription, canRetry: false, technical: trouble.localizedDescription)
+    }
+
+    // MARK: Opening saves on the way
+
+    /// The copy of an encrypted save that was decrypted on the way to something else.
+    private func opened(_ id: UUID) -> WorkItem? { items.last { $0.operation == .decrypt && $0.passing == true && $0.source == id && $0.isDone } }
+    /// Decrypts encrypted saves that only have to be open for a moment. It shows up nowhere, and is deleted afterwards.
+    private func openUp(_ ids: [UUID]) async throws {
+        let new = ids.filter { id in opened(id) == nil && !items.contains { $0.operation == .decrypt && $0.passing == true && $0.source == id && [.accepted, .sending].contains($0.state) } }
+        guard !ids.allSatisfy({ opened($0) != nil }) else { return }
+        _ = try await gather(new, .decrypt) { [self] id in
+            let file = try await encrypted(id).file
+            var item = WorkItem(.decrypt, slot: file.lastPathComponent, input: file.lastPathComponent, source: id)
+            item.passing = true
+            return NewSave(item: item, file: file)
+        }
+        try await run(.decrypt)
+    }
+    /// The key of another version of a game. When only an encrypted save has it, that one is decrypted first.
+    private func needKey(_ source: KeySource?, for game: String) async throws -> Data {
+        await findKey(game)
+        if let key = regionKeys[game] { return key }
+        let found: WorkItem?
+        switch source {
+        case .here(let id):
+            try await openUp([id])
+            found = opened(id)
+        case .file(let file):
+            let made = try await gather([UUID()], .decrypt) { [self] _ in
+                let copy = try staging().appendingPathComponent(file.lastPathComponent)
+                try await aside(.userInitiated) { try Disk.copy(file, to: copy) }
+                var item = WorkItem(.decrypt, slot: copy.lastPathComponent, input: copy.lastPathComponent)
+                item.passing = true
+                return NewSave(item: item, file: copy)
+            }
+            if let trouble = made.trouble { throw trouble }
+            try await run(.decrypt)
+            found = made.made.first.flatMap { line[$0] }
+        case nil: throw GarlicError.told("Pick a save from the other region first. Without its key, the game does not load the copy.")
+        }
+        guard let found, let archive = result(of: found) else { throw GarlicError.told("The save for the key could not be decrypted.") }
+        let sample = try await aside(.userInitiated) { try RegionChange.sample(archive, of: game) }
+        learn(sample)
+        try forget([found.id])
+        return sample.key
     }
     /// A copy of an encrypted save, from the PS5 or a result, and the game it was made for.
     private func encrypted(_ id: UUID) async throws -> (file: URL, game: String?) {
@@ -192,13 +279,14 @@ extension Model {
 
     /// Encrypts and signs everything an upload needs, in one go. What was made before stays, so
     /// it can be called again after an interruption.
-    func makeReady(_ sets: [SendSet]) {
+    /// - Parameter key: a save from the user's own region, when some saves are from another one.
+    func makeReady(_ sets: [SendSet], key: KeySource? = nil) {
         guard !busy, !lineLost, sets.accounts.count == 1, let account = sets.accounts.first, AccountID.belongsToSomebody(account) else { return }
         launch { [self] in
             guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
             defer { together = [] }
             var trouble: (any Error)?
-            defer { if let trouble, problem == nil { problem = PlainProblem(title: "Some saves were left out", advice: trouble.localizedDescription, canRetry: false, technical: trouble.localizedDescription) } }
+            defer { leftOut(trouble) }
             /// What is at GarlicSaves already is not sent once more.
             @MainActor func open(_ operation: GarlicCore.Operation, _ source: UUID, _ game: String?, passing: Bool = true) -> UUID? {
                 items.last { $0.operation == operation && $0.source == source && $0.game == game && ($0.passing == true) == passing && (operation == .decrypt || $0.account == account) && [.accepted, .sending].contains($0.state) }?.id
@@ -211,20 +299,9 @@ extension Model {
             }
             let parts = sets.flatMap { set in set.toSign.map { (part: $0, game: set.moved) } }
 
-            // For another version of the game, encrypted saves are opened first.
-            let shut = parts.filter { $0.part.need == .move && $0.part.state != .edited }
-            let opened = { [self] (id: UUID) in items.last { $0.operation == .decrypt && $0.passing == true && $0.source == id && $0.isDone } }
-            let toOpen = shut.compactMap(\.part.origin).filter { opened($0) == nil }
-            if !toOpen.isEmpty {
-                try await collect(toOpen, .decrypt) { [self] id in
-                    let file = try await self.encrypted(id).file
-                    var item = WorkItem(.decrypt, slot: file.lastPathComponent, input: file.lastPathComponent, source: id)
-                    item.passing = true
-                    return NewSave(item: item, file: file)
-                }
-                try await run(.decrypt)
-                together = []
-            }
+            // For another version of the game, its key is needed, and encrypted saves are opened first.
+            for game in Set(parts.filter { $0.part.need == .move }.compactMap(\.game)) { _ = try await needKey(key, for: game) }
+            try await openUp(parts.filter { $0.part.need == .move && $0.part.state != .edited }.compactMap(\.part.origin))
 
             try await collect(parts.filter { $0.part.need == .resign }.compactMap(\.part.origin), .resign) { [self] id in
                 let file = try await self.encrypted(id).file
@@ -236,7 +313,8 @@ extension Model {
             try await collect(Array(sets.toEncrypt), .encrypt, passing: false) { [self] id in try await self.packed(id, for: account, region: nil) }
             for (part, game) in parts where part.need == .move {
                 guard let game, let origin = part.origin, let source = part.state == .edited ? origin : opened(origin)?.id, open(.encrypt, source, game) == nil else { continue }
-                let key = await ownKey(game), done = try await gather([source], .encrypt) { [self] id in try await self.packed(id, for: account, region: (game, key), passing: true) }
+                guard let key = regionKeys[game] else { continue }
+                let done = try await gather([source], .encrypt) { [self] id in try await self.packed(id, for: account, region: (game, key), passing: true) }
                 together += done.made
                 trouble = trouble ?? done.trouble
             }
@@ -314,7 +392,8 @@ extension Model {
     /// The parts of a shared save as jobs. Each knows which of the user's own saves it takes the place of.
     private func parts(of shared: SharedImport, _ operation: GarlicCore.Operation) async throws -> [NewSave] {
         let account = shared.owner?.account, own = shared.owner?.own?.files ?? [], together = UUID(), date = Date()
-        let key = shared.moves ? await ownKey(shared.game) : nil
+        let key = shared.moves ? regionKeys[shared.game] : nil
+        guard !shared.moves || key != nil else { throw GarlicError.told("Pick a save from your own region first. Without its key, your game does not load this one.") }
         var saves: [NewSave] = []
         for slot in shared.slots {
             try Task.checkCancellation()
@@ -335,13 +414,6 @@ extension Model {
         }
         return saves
     }
-    /// The key of a save that the user's own version of the game made. Some games want it.
-    private func ownKey(_ game: String) async -> Data? {
-        let made = items.filter { $0.isDone && $0.operation == .decrypt && $0.community != true && $0.passing != true && gameID(of: $0.id) == game && cameFromConsole($0.id) }.compactMap { result(of: $0) }
-        guard let newest = made.last else { return nil }
-        guard let found = try? await aside(.userInitiated, { try RegionChange.sample(newest) }), found.game == game else { return nil }
-        return found.key
-    }
     /// The name somebody gave the save, or what the game says about each part.
     private func name(_ saves: [NewSave], from shared: SharedImport) {
         for save in saves {
@@ -352,11 +424,13 @@ extension Model {
 
     /// Encrypts a shared save for its new owner. Nothing goes to the PS5 here: the results
     /// wait for the upload window.
-    func prepareShared(_ shared: SharedImport) {
+    /// - Parameter key: a save from the user's own region, when this one is from another.
+    func prepareShared(_ shared: SharedImport, key: KeySource? = nil) {
         guard !busy, !lineLost, !shared.slots.isEmpty, shared.owner != nil else { return TempFiles.remove([shared.place]) }
         launch { [self] in
             defer { TempFiles.remove([shared.place]) }
             guard signedIn else { throw GarlicError.told("Sign in to GarlicSaves first.") }
+            if shared.moves { _ = try await needKey(key, for: shared.game) }
             workProgress.begin(.encrypt, subject: GameTitles.name(shared.game), total: shared.slots.count)
             let saves = try await parts(of: shared, .encrypt)
             TempFiles.remove([shared.place])
@@ -367,10 +441,11 @@ extension Model {
         }
     }
     /// Keeps a shared save here as a decrypted one, to be edited first.
-    func keepShared(_ shared: SharedImport, then: @escaping @MainActor () -> Void) {
+    func keepShared(_ shared: SharedImport, key: KeySource? = nil, then: @escaping @MainActor () -> Void) {
         guard !busy, !lineLost, !shared.slots.isEmpty else { return TempFiles.remove([shared.place]) }
-        launch(local: true) { [self] in
+        launch(local: key == nil) { [self] in
             defer { TempFiles.remove([shared.place]) }
+            if shared.moves { _ = try await needKey(key, for: shared.game) }
             status = "Preparing the save"
             let saves = try await parts(of: shared, .decrypt)
             try add(saves)
@@ -507,7 +582,7 @@ extension Model {
 
     // MARK: Exporting
 
-    var sharing: Bool { saveExport != nil || readyExport != nil }
+    var sharing: Bool { saveExport != nil || readyExport != nil || sharedFolder != nil }
     /// The steps of an export, for its window.
     private func exportJob(_ rows: [(save: UUID, folder: URL, paths: Set<String>?)], and locked: [UUID]) async throws -> LocalJob {
         let folders = rows.map { ($0.folder, $0.paths) }
@@ -541,6 +616,14 @@ extension Model {
         let sources = downloads.filter { ids.contains($0.id) }.map { file in
             SaveExportFiles.Source(url: url(of: file), name: file.name, group: file.userName + " - " + file.arrived.formatted(date: .abbreviated, time: .shortened))
         }
+        guard !sources.isEmpty else { return }
+        Task { await offer { folder in try await aside(.userInitiated) { try SaveExportFiles.copyOriginals(sources, title: name, into: folder) } } }
+    }
+
+    /// Encrypted saves that were made here.
+    func exportResults(_ ids: [UUID], name: String) {
+        guard !sharing else { return }
+        let sources = ids.compactMap { id in resultFile(id).map { SaveExportFiles.Source(url: $0, name: $0.lastPathComponent, group: "") } }
         guard !sources.isEmpty else { return }
         Task { await offer { folder in try await aside(.userInitiated) { try SaveExportFiles.copyOriginals(sources, title: name, into: folder) } } }
     }

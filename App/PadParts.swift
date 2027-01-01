@@ -14,10 +14,10 @@ struct PadLook {
 }
 /// What the iPad pages can ask the app to do.
 struct PadActions {
-    let library:LibraryActions
+    /// Import from the PS5.
+    let download:()->Void
     let go:(PadPage)->Void
-    /// Gets the game whose page it is, or nil for all games.
-    let resign:(String?)->Void
+    /// For another account or region. Gets the game whose page it is, or nil for all games.
     let region:(String?)->Void
     /// Take a shared save into the app: to edit it here, or straight on to the upload.
     let bring:(SharedImport,_ edit:Bool)->Void
@@ -49,8 +49,8 @@ struct PadActions {
     /// Pick a file that is added to this decrypted save.
     let newFiles:(UUID)->Void
     let details:(SaveEntry)->Void
-    /// The backups of a game.
-    let backups:(String)->Void
+    /// The backups of a game. With a save, only that one is ticked when something comes back.
+    let backups:(String,UUID?)->Void
     /// Ask before deleting.
     let ask:(AppQuestion)->Void
 }

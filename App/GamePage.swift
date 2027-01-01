@@ -132,7 +132,7 @@ struct GamePage:View {
             VStack(spacing:10) {
                 HStack(spacing:10) {
                     PanelButton(look:look,lines:{getLines(model,actions)}) {pill("Get Saves",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
-                    PanelButton(look:look,lines:{gameLines(model,game,actions,page:true) {opened=nil;picking=true;picks=GamePicks()}}) {pill("Manage",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
+                    PanelButton(look:look,lines:{gameLines(model,game,actions) {opened=nil;picking=true;picks=GamePicks()}}) {pill("Manage",$0,wide:narrow)}.fixedSize(horizontal:!narrow,vertical:true)
                     if !narrow {upload}
                 }
                 if narrow {upload}
@@ -196,11 +196,6 @@ struct GamePage:View {
         case .decrypt,.edit:return Text(verbatim:words)
         }
     }
-    /// The save has files that the editor of its game knows.
-    private func hasEditor(_ entry:SaveEntry)->Bool {
-        guard let info=editors.info(for:gameID),let copy=entry.editable?.id else{return false}
-        return library.files[copy]==nil || library.present(copy).contains{info.fits($0.name)}
-    }
     private func showFiles(_ entry:SaveEntry) {
         stopPicking();search="";searching=false;library.chosen[gameID]=entry.id
         if let copy=entry.editable?.id {model.listFiles(copy)}
@@ -208,7 +203,7 @@ struct GamePage:View {
     }
     private func menu(_ entry:SaveEntry,_ version:GameVersion,_ work:EntryWork?,files:Bool=true)->[PanelLine] {
         if let work {return workLines(model,entry,work,actions)}
-        return saveLines(model,entry,version,actions,editor:hasEditor(entry),files:files ? {showFiles(entry)} : nil)
+        return saveLines(model,entry,version,actions,files:files ? {showFiles(entry)} : nil)
     }
     private func saveRow(_ entry:SaveEntry,_ version:GameVersion,_ work:EntryWork?)->some View {
         HStack(spacing:14) {
@@ -341,7 +336,7 @@ struct GamePage:View {
                 if let game {content(game)}
                 else {
                     ContentUnavailableView {Label("No saves for this game",systemImage:"gamecontroller")} actions:{
-                        PillButton(title:"Import from PS5",look:look,style:.filled,action:actions.library.download).disabled(!model.canDownload)
+                        PillButton(title:"Import from PS5",look:look,style:.filled,action:actions.download).disabled(!model.canDownload)
                     }.frame(maxHeight:.infinity)
                 }
             }
@@ -447,10 +442,7 @@ private struct FilesPanel:View {
                 Button {leaving();actions.ask(model.exportQuestion(entry,actions))} label:{pill("Export")}.buttonStyle(.plain).hoverEffect(.highlight).disabled(model.busy)
             }
             if picks==nil {
-                PanelButton(look:look,lines:{
-                    let all=menu(),end=all.lastIndex{$0.apart} ?? all.count
-                    return all[..<end]+[PanelLine("Select Files","To export or delete several","checkmark.circle") {select()}]+all[end...]
-                }) {open in DotsLabel().background(Circle().fill(open ? Color.primary.opacity(0.18) : look.soft))}.accessibilityLabel(Text("More"))
+                PanelButton(look:look,lines:{[PanelLine("Select Files","","checkmark.circle") {select()}]+menu()}) {open in DotsLabel().background(Circle().fill(open ? Color.primary.opacity(0.18) : look.soft))}.accessibilityLabel(Text("More"))
             }
         }.fixedSize()
     }

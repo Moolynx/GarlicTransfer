@@ -59,8 +59,7 @@ struct RowSwipes {
     /// All saves of one date.
     init(_ version:GameVersion,model:Model,actions:PadActions) {
         self.init(delete:version.entries,model.question(deleting:version),model:model,actions:actions)
-        let originals=Set(version.entries.compactMap{$0.original?.id})
-        if !originals.isEmpty {right=[Choice(id:"Export",kind:.second) {model.exportOriginals(originals,name:GameTitles.name(version.game))}]}
+        if !model.busy {right=[Choice(id:"Export",kind:.second) {actions.ask(model.exportQuestion(version,actions))}]}
     }
     /// One file inside a decrypted save.
     init(_ file:SaveFile,of copy:UUID,model:Model,actions:PadActions) {

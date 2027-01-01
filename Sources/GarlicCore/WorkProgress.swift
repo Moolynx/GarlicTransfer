@@ -58,14 +58,16 @@ public struct TransferSpeed:Sendable {
 /// The line every transfer has, in its window, at the bottom and in the activity.
 public enum TransferWords {
     /// "309 of 498 MB, 7 MB/s, about 30 seconds left"
-    public static func line(_ done:Int64,_ total:Int64,speed:Double?,left seconds:Int?,_ size:(Int64)->String)->String {
+    /// - Parameter short: "309 of 498 MB, 7 MB/s, 30 s left"
+    public static func line(_ done:Int64,_ total:Int64,speed:Double?,left seconds:Int?,short:Bool=false,_ size:(Int64)->String)->String {
         var parts=[total>0 ? WorkTrace.Step.amount(min(done,total),total,size) : size(done)]
         if let speed {parts.append(size(Int64(speed))+"/s")}
-        if let seconds {parts.append(left(seconds))}
+        if let seconds {parts.append(left(seconds,short:short))}
         return parts.joined(separator:", ")
     }
     /// "about 30 seconds left", "about 6 minutes left". Rounded, so the words do not change all the time.
-    public static func left(_ seconds:Int)->String {
+    public static func left(_ seconds:Int,short:Bool=false)->String {
+        if short {return seconds<90 ? "\(seconds<12 ? max(1,seconds) : (seconds+2)/5*5) s left" : seconds<5400 ? "\((seconds+30)/60) min left" : "\((seconds+1800)/3600) h left"}
         if seconds<=1 {return "about 1 second left"}
         if seconds<90 {return "about \(seconds<12 ? seconds : (seconds+2)/5*5) seconds left"}
         if seconds<5400 {return "about \((seconds+30)/60) minutes left"}

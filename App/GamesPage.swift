@@ -98,40 +98,31 @@ struct GamesPage:View {
         // The same one again turns the order around.
         if sort==value {turned.toggle()} else {sort=value;turned=false}
     }
-    @ViewBuilder private var sortLines:some View {
-        Section {
-            ForEach(GameSort.allCases,id:\.self) {value in
-                Button {choose(value)} label:{
-                    Text(value.title);Text(value.detail(sort==value && turned))
-                    if sort==value {Image(systemName:"checkmark")}
-                }
-            }
-        }
+    private var sortLines:[PanelLine] {
+        // The same one again turns the order around, so the arrow says which way it goes.
+        var lines=GameSort.allCases.map {value in PanelLine(value.title,mark:sort==value ? turned ? .up : .down : nil) {choose(value)}}
         if !asList {
-            Section {
-                Button {resize(1)} label:{Label("Smaller Covers",systemImage:"minus.magnifyingglass")}.disabled(!canResize(1))
-                Button {resize(-1)} label:{Label("Bigger Covers",systemImage:"plus.magnifyingglass")}.disabled(!canResize(-1))
-            }
+            lines.append(PanelLine("Smaller Covers",off:canResize(1) ? nil : "",apart:true,stays:true) {resize(1)})
+            lines.append(PanelLine("Bigger Covers",off:canResize(-1) ? nil : "",stays:true) {resize(-1)})
         }
+        return lines
     }
-    private var sortMenu:some View {
-        Menu {sortLines} label:{
+    /// - Parameter short: without the word.
+    private func sortMenu(short:Bool=false)->some View {
+        PanelButton(look:look,lines:{sortLines}) {open in
             HStack(spacing:8) {
-                Image(systemName:"arrow.up.arrow.down").font(.system(size:13,weight:.medium))
-                Text(sort.title).font(.footnote).lineLimit(1)
-            }.foregroundStyle(Color.secondary).padding(.horizontal,8).frame(minHeight:44).contentShape(Rectangle())
-        }.accessibilityLabel(Text("Sort")).fixedSize()
+                Image(systemName:"arrow.up.arrow.down").font(.system(size:short ? 16 : 13,weight:.medium))
+                if !short {
+                    Text(verbatim:sort.title).font(.footnote).lineLimit(1)
+                    Image(systemName:"chevron.down").font(.system(size:10,weight:.semibold))
+                }
+            }.foregroundStyle(open ? Color.primary : Color.secondary).padding(.horizontal,8).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+        }.accessibilityLabel(Text("Sort")).accessibilityValue(Text(verbatim:sort.title)).fixedSize()
     }
     /// How the games are shown. Only in the menu when the top of the page has no room for it.
-    private var viewLines:some View {
-        Section {
-            Picker("View",selection:Binding<Bool>(get:{asList},set:{show(list:$0)})) {
-                Label("Covers",systemImage:"square.grid.2x2").tag(false)
-                Label("List",systemImage:"list.bullet").tag(true)
-            }.pickerStyle(.inline).labelsHidden()
-            Menu {sortLines} label:{Label("Sort",systemImage:"arrow.up.arrow.down")}
-            Button(action:select) {Label("Select",systemImage:"checkmark.circle")}
-        }
+    private var viewLines:[PanelLine] {
+        [PanelLine("Covers","","square.grid.2x2",mark:asList ? nil : .tick) {show(list:false)},PanelLine("List","","list.bullet",mark:asList ? .tick : nil) {show(list:true)},
+         PanelLine("Select","","checkmark.circle",apart:true) {select()}]
     }
     private func select() {picking=true;picked=[]}
     private var selectButton:some View {
@@ -150,10 +141,10 @@ struct GamesPage:View {
         SearchField(text:$search,focus:$searching,look:look).frame(minWidth:150,idealWidth:150,maxWidth:.infinity)
     }
     /// Everything in one row.
-    private func wideHeader(empty:Bool,all:Set<UUID>,console:TopButtons<EmptyView>.Console)->some View {
+    private func wideHeader(empty:Bool,all:Set<UUID>,console:TopButtons.Console)->some View {
         HStack(spacing:6) {
             title.fixedSize().padding(.trailing,10);toggle
-            if !empty {sortMenu}
+            if !empty {sortMenu()}
             if picking {Spacer(minLength:10);pickButtons(all)}
             else {
                 if !empty {selectButton}
@@ -163,7 +154,7 @@ struct GamesPage:View {
             }
         }
     }
-    private func twoRows(empty:Bool,all:Set<UUID>,console:TopButtons<EmptyView>.Console,short:Bool)->some View {
+    private func twoRows(empty:Bool,all:Set<UUID>,console:TopButtons.Console,short:Bool)->some View {
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:6) {
                 title.fixedSize().padding(.trailing,8);toggle
@@ -172,7 +163,7 @@ struct GamesPage:View {
             }
             if !empty {
                 HStack(spacing:6) {
-                    searchField;sortMenu
+                    searchField;sortMenu()
                     if !picking {selectButton}
                 }
             }
@@ -185,9 +176,9 @@ struct GamesPage:View {
                 title.minimumScaleFactor(0.6)
                 Spacer(minLength:0)
                 if picking {pickButtons(all)}
-                else {TopButtons(model:model,look:look,actions:actions,console:.icon,short:true,packed:true) {if !empty {viewLines}}}
+                else {TopButtons(model:model,look:look,actions:actions,console:.icon,short:true,packed:true,lines:{empty ? [] : viewLines})}
             }
-            if !empty {searchField}
+            if !empty {HStack(spacing:4) {searchField;sortMenu(short:true)}}
         }
     }
     private func header(empty:Bool,all:Set<UUID>)->some View {
@@ -390,7 +381,7 @@ private struct GameTile:View {
     var body:some View {
         Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
             .buttonStyle(.plain).hoverEffect(.lift)
-            .contextMenu {if ticked==nil {PanelMenuLines(lines:gameLines(model,game,actions,page:false))}}
+            .contextMenu {if ticked==nil {PanelMenuLines(lines:gameLines(model,game,actions))}}
             .accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:spoken))
             .accessibilityAddTraits(isOn ? [.isButton,.isSelected] : .isButton).accessibilityValue(ticked.map{Text(TickMark.words($0))} ?? Text(verbatim:""))
     }
@@ -451,7 +442,7 @@ private struct StartPage:View {
                 PadNotices(model:model,look:look,style:style,actions:actions)
                 step(1,"Pair Your PS5","Required to transfer saves between your PS5 and this \(Here.device).",done:model.isPaired,next:!model.isPaired,"Pair") {actions.go(.console)}
                 step(2,"Sign in to GarlicSaves","GarlicSaves decrypts and encrypts your saves.",done:model.signedIn,next:model.isPaired && !model.signedIn,"Sign In",actions.signIn)
-                step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.canDownload,actions.library.download)
+                step(3,"Import Your Saves","Your PS5 keeps its own copy.",done:false,next:model.isPaired && model.signedIn,"Import",enabled:model.canDownload,actions.download)
                 Text("Already have save files? Drop them anywhere on this page.").font(.subheadline).foregroundStyle(.secondary).padding(.top,6)
             }.frame(maxWidth:760).padding(narrow ? 20 : 40).frame(maxWidth:.infinity).animation(Motion.glide,value:PadNotices.shown(model))
         }

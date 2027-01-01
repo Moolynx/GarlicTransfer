@@ -16,6 +16,16 @@ struct AppQuestion: Identifiable {
         let id: String
         let title: String
         var detail = ""
+        /// Somebody changed it, so its words are gold.
+        var gold = false
+    }
+    /// Several that can be ticked before going on.
+    struct Ticks {
+        let list: [Choice]
+        let on: Set<String>
+        /// What the button says, for this many.
+        let button: (Int) -> String
+        let go: (Set<String>) -> Void
     }
     var id = UUID()
     let title: String
@@ -24,6 +34,7 @@ struct AppQuestion: Identifiable {
     var choices: [Choice] = []
     /// Gets the choice.
     var go: (String) -> Void = { _ in }
+    var ticks: Ticks?
     var cancel = "Cancel"
     var cancelled: () -> Void = {}
 
@@ -36,6 +47,7 @@ struct QuestionWindow: View {
     let look: PadLook
     let close: () -> Void
     @State private var chosen: String?
+    @State private var ticked: Set<String>?
     /// It grows a little while it comes.
     @State private var grown = false
     /// It takes a moment to go, and nobody can answer twice meanwhile.
@@ -67,6 +79,20 @@ struct QuestionWindow: View {
             }
         }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
     }
+    private var on: Set<String> { ticked ?? question.ticks?.on ?? [] }
+    private func tick(_ choice: AppQuestion.Choice) -> some View {
+        let state = on.contains(choice.id)
+        return Button { ticked = state ? on.subtracting([choice.id]) : on.union([choice.id]) } label: {
+            HStack(spacing: 14) {
+                TickMark(state: state ? .on : .off, look: look, size: 22).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: choice.title).font(.callout.weight(.medium))
+                    if !choice.detail.isEmpty { Text(verbatim: choice.detail).font(.footnote).foregroundStyle(choice.gold ? look.accent : Color.secondary) }
+                }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }.padding(.vertical, 8).frame(minHeight: 54).contentShape(Rectangle())
+        }.buttonStyle(.plain).overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }.accessibilityAddTraits(state ? .isSelected : [])
+    }
     private var list: some View {
         VStack(spacing: 8) {
             ForEach(question.choices) { choice($0) }
@@ -76,9 +102,15 @@ struct QuestionWindow: View {
         }
     }
     /// With one answer there are two buttons, and what it does is said above them.
-    private var only: AppQuestion.Answer? { question.choices.isEmpty && question.answers.count == 1 ? question.answers[0] : nil }
+    private var only: AppQuestion.Answer? { question.choices.isEmpty && question.ticks == nil && question.answers.count == 1 ? question.answers[0] : nil }
     @ViewBuilder private var buttons: some View {
-        if let only {
+        if let ticks = question.ticks {
+            let on = on
+            HStack(spacing: 10) {
+                PillButton(title: LocalizedStringKey(question.cancel), look: look, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
+                PillButton(title: LocalizedStringKey(ticks.button(on.count)), look: look, style: .filled, height: ButtonHeight.main, wide: true) { answer { ticks.go(on) } }.disabled(on.isEmpty)
+            }.padding(.top, 14).padding(.bottom, 14)
+        } else if let only {
             HStack(spacing: 10) {
                 PillButton(title: LocalizedStringKey(question.cancel), look: look, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
                 if only.final { RedButton(title: LocalizedStringKey(only.title), height: ButtonHeight.main, sides: 10, wide: true) { answer(only.action) } } else {
@@ -105,6 +137,9 @@ struct QuestionWindow: View {
                 if !question.message.isEmpty { Text(verbatim: question.message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8) }
                 if let only, !only.detail.isEmpty {
                     Text(verbatim: only.detail + (only.detail.hasSuffix(".") ? "" : ".")).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                }
+                if let ticks = question.ticks {
+                    ScrollView { VStack(spacing: 0) { ForEach(ticks.list) { tick($0) } } }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: ticks.list.count < 7).padding(.top, 14)
                 }
                 // Many users, or a small window with large text.
                 if only == nil, !question.choices.isEmpty || !question.answers.isEmpty { ScrollView { list }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: question.choices.count < 7).padding(.top, 18) }

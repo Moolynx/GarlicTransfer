@@ -108,14 +108,15 @@ import GarlicCore
     /// How far one job is, for its own row.
     func step(_ id:UUID)->WorkStep? {entries[id]?.step}
     /// The same in a few words: "309 of 498 MB, 7 MB/s, about 30 seconds left".
-    func brief(_ id:UUID)->String? {entries[id].map(brief)}
-    private func brief(_ entry:Entry)->String {
+    /// - Parameter short: "30 s left", where there is less room.
+    func brief(_ id:UUID,short:Bool=false)->String? {entries[id].map {brief($0,short:short)}}
+    private func brief(_ entry:Entry,short:Bool=false)->String {
         let step=entry.step
         switch step.stage {
         case .preparing:return "Preparing"
         case .waiting:return entry.note.isEmpty ? "In the queue" : entry.note
         case .processing:return "Processing on GarlicSaves"
-        case .uploading,.downloading:return line(entry)
+        case .uploading,.downloading:return line(entry,short:short)
         }
     }
     /// A save is being packed, maybe together with others that wait.
@@ -134,10 +135,10 @@ import GarlicCore
     private func text(_ value:String)->String {localize?(value) ?? value}
     private func size(_ bytes:Int64)->String {ByteCountFormatter.string(fromByteCount:bytes,countStyle:.binary)}
 
-    private func line(_ entry:Entry)->String {
+    private func line(_ entry:Entry,short:Bool=false)->String {
         let step=entry.step
         guard step.total>0 else{return step.stage == .uploading ? "Uploading" : "Downloading"}
-        return TransferWords.line(step.done,step.total,speed:entry.speed.bytesPerSecond,left:entry.speed.secondsRemaining(total:step.total),size)
+        return TransferWords.line(step.done,step.total,speed:entry.speed.bytesPerSecond,left:entry.speed.secondsRemaining(total:step.total),short:short,size)
     }
     /// Prefer a save whose data is moving, because that is what has numbers.
     private var shown:Entry? {

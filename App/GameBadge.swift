@@ -14,6 +14,16 @@ extension RegionNames.Region {
         case .asia: return "Asian version"
         }
     }
+    /// "Europe"
+    var placeName: String {
+        switch self {
+        case .us: return "America"
+        case .eu: return "Europe"
+        case .jp: return "Japan"
+        case .asia: return "Asia"
+        case .kr: return "Korea"
+        }
+    }
 }
 
 /// Which region a game ID belongs to. The list behind it is long, so it is read

@@ -19,6 +19,10 @@ struct EditorPage: View {
     @ObservedObject var store: EditorStore
     let request: EditorRequest
     let look: PadLook
+    /// Opens the upload window in place of the editor.
+    let upload: (SendChoice) -> Void
+    /// The save has to be encrypted before it can be exported, which the pages of the app show.
+    let encrypt: (SaveEntry) -> Void
     let close: () -> Void
     @StateObject private var hex: EditorModel
     @StateObject private var session = EditorSession()
@@ -42,19 +46,23 @@ struct EditorPage: View {
     @State private var width: CGFloat = 1194
     @State private var height: CGFloat = 834
     @State private var keyboard = false
+    /// What was exported, for the share window.
+    @State private var share: SaveExportRequest?
 
-    init(model: Model, library: SaveLibraryStore, store: EditorStore, request: EditorRequest, look: PadLook, close: @escaping () -> Void) {
+    init(model: Model, library: SaveLibraryStore, store: EditorStore, request: EditorRequest, look: PadLook, upload: @escaping (SendChoice) -> Void, encrypt: @escaping (SaveEntry) -> Void, close: @escaping () -> Void) {
         self.model = model
         self.library = library
         self.store = store
         self.request = request
         self.look = look
+        self.upload = upload
+        self.encrypt = encrypt
         self.close = close
         _copy = State(initialValue: request.copy)
         _hex = StateObject(wrappedValue: EditorModel(copy: request.copy))
     }
     private var padding: CGFloat { width < 700 ? 20 : 40 }
-    private var roomy: Bool { width >= 900 }
+    private var roomy: Bool { width >= 1000 }
 
     // MARK: What is open
 
@@ -165,6 +173,26 @@ struct EditorPage: View {
             .init(title: "Discard", detail: "The changes are lost.", final: true) { Task { await session.takeDraft(false) } }])
     }
 
+    // MARK: Uploading and exporting
+
+    /// The save with its edits, as long as they are not on the PS5.
+    private var unsent: (entry: SaveEntry, version: GameVersion)? {
+        guard !dirty, ready, problem == nil, let entry = entry(copy), entry.waiting, let version = game?.versions.first(where: { $0.entries.contains { $0.id == entry.id } }) else { return nil }
+        return (entry, version)
+    }
+    private var exportLines: [PanelLine] {
+        var lines = [PanelLine("Export This File", "", "doc") { leave { model.exportFile(path, of: copy) } }]
+        // The save has the name its page has. It can have many files.
+        if let entry = entry(copy) { lines.append(PanelLine("Export \(entry.title)", "", "folder", off: model.busyWords) { leave { question = model.exportQuestion(entry) { encrypt($0) } } }) }
+        return lines
+    }
+    private func offerExport() {
+        guard share == nil, question == nil, let made = model.readyExport else { return }
+        model.readyExport = nil
+        model.sharedFolder = made.folder
+        share = made
+    }
+
     // MARK: Top
 
     private var back: some View {
@@ -189,10 +217,10 @@ struct EditorPage: View {
         return session.changes == 1 ? "Save 1 Change" : "Save \(session.changes) Changes"
     }
     private func step(forward: Bool) { Task { await place.typing.settle(); await session.undo(forward: forward) } }
-    /// Undo, Redo and Save are only there when there is something for them to do.
+    /// Undo and Redo are only there when there is something for them to do. Save is, too. Once everything is saved, the upload takes its place.
     private var buttons: some View {
         let undo = session.sheet?.undo ?? 0, redo = session.sheet?.redo ?? 0
-        return HStack(spacing: 10) {
+        return HStack(spacing: width < 500 ? 4 : 10) {
             if tab == .editor {
                 if undo > 0 || redo > 0 || dirty {
                     HStack(spacing: 18) {
@@ -213,7 +241,13 @@ struct EditorPage: View {
                 }
             }
             if dirty { PillButton(title: saveWords, look: look, style: .filled) { save() }.keyboardShortcut("s", modifiers: .command).disabled(model.busy || session.working) }
-        }.comes(dirty)
+            else if let unsent { PillButton(title: "Upload to PS5", look: look, style: .filled) { upload(model.sending(unsent.entry, unsent.version)) }.disabled(model.uploadObstacle != nil) }
+            PanelButton(look: look, lines: { exportLines }) { open in
+                ZStack {
+                    if model.exporting || model.offering > 0 { ProgressView() } else { Image(systemName: "square.and.arrow.up").font(.system(size: 17)).foregroundStyle(.secondary) }
+                }.frame(width: 44, height: 44).background(Circle().fill(open ? look.soft : .clear)).contentShape(Circle()).accessibilityLabel(Text("Export"))
+            }.disabled(!ready || problem != nil || model.sharing || model.offering > 0).padding(.trailing, -8)
+        }.comes(dirty).comes(unsent == nil)
     }
     private var top: some View {
         VStack(spacing: 10) {
@@ -288,20 +322,12 @@ struct EditorPage: View {
     /// Without room for the list, the groups are a menu.
     private func menu(_ groups: [EditorSheet.Group]) -> some View {
         HStack(spacing: 14) {
-            Menu {
-                ForEach(Array(EditorIcon.areas(groups).enumerated()), id: \.offset) { _, area in
-                    Picker(selection: Binding(get: { current?.name ?? "" }, set: { name in if let group = groups.first(where: { $0.name == name }) { choose(group) } })) {
-                        ForEach(area.groups) { group in
-                            Group { if let symbol = EditorIcon.symbol(group.icon) { Label { Text(verbatim: group.name) } icon: { Image(systemName: symbol) } } else { Text(verbatim: group.name) } }.tag(group.name)
-                        }
-                    } label: { Text(verbatim: area.name) }.pickerStyle(.inline)
+            PanelButton(look: look, lines: {
+                groups.enumerated().map { index, group in
+                    // Without a symbol it stays in line with the others.
+                    PanelLine(group.name, "", groups.contains { $0.icon != nil } ? EditorIcon.symbol(group.icon) ?? "circle" : nil, apart: index > 0 && (groups[index - 1].area ?? "") != (group.area ?? ""), mark: group.name == current?.name ? .tick : nil) { choose(group) }
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(verbatim: current?.name ?? "").font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondary)
-                }.padding(.horizontal, 18).frame(minHeight: 44).background(Capsule().fill(look.raised)).contentShape(Capsule())
-            }
+            }) { open in PickLabel(title: current?.name ?? "", open: open, look: look, height: 44) }
             Spacer(minLength: 0)
             version
         }
@@ -353,6 +379,13 @@ struct EditorPage: View {
         .onChange(of: session.notice) { _, notice in if let notice { question = .notice("Editor", notice); session.notice = nil } }
         .onChange(of: session.draft != nil) { _, there in if there, let draft = session.draft { offer(draft) } }
         .asks($question, look)
+        .onChange(of: model.readyExport?.id, initial: true) { _, id in if id != nil { offerExport() } }
+        .onChange(of: question == nil) { _, free in if free { offerExport() } }
+        // The pages of the app lie below the editor and cannot show a window now.
+        .sheet(item: $share, onDismiss: { model.cleanUp() }) { request in
+            ShareWindow(file: request.file) { done in share = nil; model.sharedFolder = nil; model.finishExport(request, done: done) }.presentationDetents([.medium, .large]).ignoresSafeArea()
+        }
+        .asks(Binding(get: { model.fileNotice.map { .notice($0.title, $0.message, id: $0.id) } }, set: { if $0 == nil { model.fileNotice = nil } }), look)
     }
 }
 
@@ -368,12 +401,6 @@ enum EditorIcon {
     /// The ones this system does not have. A test looks at them.
     static var missing: [String] { all.values.filter { UIImage(systemName: $0) == nil } }
     #endif
-    /// Groups that stand together under one heading.
-    static func areas(_ groups: [EditorSheet.Group]) -> [(name: String, groups: [EditorSheet.Group])] {
-        groups.reduce(into: []) { list, group in
-            if let last = list.last, last.name == group.area ?? "" { list[list.count - 1].groups.append(group) } else { list.append((group.area ?? "", [group])) }
-        }
-    }
 }
 
 /// The files of the save, the newest first, and the other saves that came with it.

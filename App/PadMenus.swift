@@ -50,6 +50,16 @@ extension Model {
         return AppQuestion(title:"Delete \(name)?",message:(count==1 ? "1 save, \(bytes) on this \(Here.device)." : "\(count) saves, \(bytes) on this \(Here.device).")+note+" "+kept,answers:[
             .init(title:"Delete",detail:"The untouched copies are deleted permanently, too"+words(lost),final:true) {[weak self] in self?.remove(ids,lost)}])
     }
+    /// The whole game, or only its earlier copies.
+    func question(deletingAllOf game:GameEntries)->AppQuestion {
+        let older=earlierCopies(game),current=game.tops.count
+        guard !older.free.isEmpty,canDelete(older.free) else{return question(deleting:game.entries,named:game.name)}
+        let stay=older.needed.isEmpty ? "" : older.needed.count==1 ? ", and 1 earlier copy that your backups need" : ", and \(older.needed.count) earlier copies that your backups need"
+        let some=deletable(older.free),all=deletable(game.entries),lost=backups(goingWith:older.free),gone=backups(goingWith:game.entries)
+        return AppQuestion(title:"What Do You Want to Delete?",message:kept,answers:[
+            .init(title:"Earlier Copies",detail:(current==1 ? "Your current save stays" : "Your \(current) current saves stay")+stay,final:true) {[weak self] in self?.remove(some,lost)},
+            .init(title:"This Game",detail:"All its saves, edits and backups on this \(Here.device)",final:true) {[weak self] in self?.remove(all,gone)}])
+    }
     func question(deleting file:SaveFile,of copy:UUID)->AppQuestion {
         let back=file.state != .added
         return AppQuestion(title:"Delete \(file.name)?",message:(back ? "The save may not load without it. Undo Changes brings it back." : "You added this file. It cannot be brought back."),answers:[
@@ -103,7 +113,7 @@ struct FileMenu:View {
                 MenuLine("Export",symbol:"square.and.arrow.up") {model.exportFile(file.path,of:copy)}
             }
             Section {
-                MenuLine("Replace",Text("Pick another file. The name stays."),symbol:"arrow.left.arrow.right") {actions.replace(copy,file)}.disabled(blocked)
+                MenuLine("Replace",symbol:"arrow.left.arrow.right") {actions.replace(copy,file)}.disabled(blocked)
                 if file.state != .same {MenuLine("Undo Changes",symbol:"arrow.uturn.backward") {model.undoFile(file.path,of:copy)}.disabled(blocked)}
             }
             Section {

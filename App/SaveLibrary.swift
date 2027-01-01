@@ -260,12 +260,8 @@ enum LibraryDrag {
         return await withCheckedContinuation {result in
             _=provider.loadFileRepresentation(forTypeIdentifier:type) {url,_ in
                 guard let url else{result.resume(returning:nil);return}
-                let target=folder.appendingPathComponent(url.lastPathComponent)
-                do {
-                    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                    try FileManager.default.copyItem(at:url,to:target)
-                    result.resume(returning:target)
-                } catch {result.resume(returning:nil)}
+                // It is gone again when this is over, so a folder is packed here, too.
+                result.resume(returning:try? SaveImport.take(url,to:folder))
             }
         }
     }
@@ -497,14 +493,8 @@ extension Model {
             let copies=try? await aside(.userInitiated) {()->[URL] in
                 try Disk.$counter.withValue(counter) {
                 try urls.enumerated().compactMap {(index:Int,url:URL)->URL? in
-                    let access=url.startAccessingSecurityScopedResource()
-                    defer{if access {url.stopAccessingSecurityScopedResource()}}
-                    let place=folder.appendingPathComponent("\(index)",isDirectory:true),target=place.appendingPathComponent(url.lastPathComponent)
-                    do {
-                        try FileManager.default.createDirectory(at:place,withIntermediateDirectories:true)
-                        try Disk.copy(url,to:target)
-                        return target
-                    } catch is CancellationError {throw CancellationError()} catch {return nil}
+                    do {return try PickedFile.take(url,to:folder.appendingPathComponent("\(index)",isDirectory:true))}
+                    catch is CancellationError {throw CancellationError()} catch {return nil}
                 }
                 }
             }
@@ -523,7 +513,7 @@ extension Model {
         files.reduce(Int64(0)) {sum,file in
             let open=file.startAccessingSecurityScopedResource()
             defer{if open {file.stopAccessingSecurityScopedResource()}}
-            return sum+Int64((try? file.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0)
+            return sum+SaveImport.bytes(of:file)
         }
     }
     func stopLocalJob() {importTask?.cancel();task?.cancel()}
@@ -533,20 +523,17 @@ extension Model {
                 try? FileManager.default.removeItem(at:folder)
                 fileNotice=FileNotice(title:title,message:message)
             }
-            let folders=files.filter{(try? $0.resourceValues(forKeys:[.isDirectoryKey]))?.isDirectory == true}
-            if files.isEmpty || !folders.isEmpty {
-                stop("Could not use what you dropped","Drop save files or ZIPs. To use a folder, compress it in Files first.");return
-            }
+            if files.isEmpty {stop("Could not read that","Use save files, ZIPs, or folders with saves in them.");return}
             let dropped=files
             let kinds=await Task.detached(priority:.userInitiated) {dropped.map{SharedSaves.isDecrypted($0)}}.value
             let op:GarlicCore.Operation
             if let wanted {op=wanted}
             else if Set(kinds).count>1 {
-                stop("Two kinds of save","Drop encrypted and decrypted saves separately.");return
+                stop("Two kinds of save","Add encrypted and decrypted saves separately.");return
             } else {op=kinds.first == true ? .encrypt : .decrypt}
             let standard=accounts[accounts.defaultID]?.accountID
             if op != .decrypt && standard==nil {
-                stop("Save an account first","Add your PSN account in Settings, then drop the save again.");return
+                stop("Save an account first","Add your PSN account in Settings, then add the save again.");return
             }
             let question=ImportQuestion(files:files,folder:folder)
             // Only the person knows whether an encrypted save is meant to stay like that.

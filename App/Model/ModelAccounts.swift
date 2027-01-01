@@ -38,12 +38,8 @@ extension Model {
     }
 
     func saveAccount(id: UUID?, name: String, accountID: String) throws { try change { try $0.save(id: id, name: name, accountID: accountID) } }
-    func selectAccount(_ id: UUID?) { tryToChange { $0.select(id) } }
     func setDefaultAccount(_ id: UUID) { tryToChange { $0.setDefault(id) } }
     func removeAccount(_ id: UUID) { tryToChange { $0.remove(id) } }
-
-    /// The account to use: the chosen one, or the number that was typed.
-    func targetAccount() throws -> String { try accounts.target(typed: typedAccount) }
 
     /// What to call an account on the screen.
     func name(of account: PSNAccount, privacy: Bool) -> String {

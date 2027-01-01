@@ -14,6 +14,8 @@ public struct GameBackup: Codable, Identifiable, Equatable, Sendable {
         public let bytes: Int64
         let sum: String
         let folder: String
+        /// Their names. Backups from before 1.7.0 only have the number.
+        public var edited: [String]?
     }
 
     public let id: UUID
@@ -100,7 +102,8 @@ public actor GameBackups {
             var name = plain, number = 1
             while !names.insert(name.lowercased()).inserted { number += 1; name = "\(plain) \(number)" }
             edited.append((source, .init(id: source.id, name: source.name, files: changes.count, bytes: changes.reduce(0) { $0 + Int64($1.after) },
-                                         sum: try SaveChanges.sum(changes, in: source.folder), folder: name)))
+                                         sum: try SaveChanges.sum(changes, in: source.folder), folder: name,
+                                         edited: changes.map { $0.path.split(separator: "/").last.map(String.init) ?? $0.path })))
         }
         guard !edited.isEmpty else { return .nothingEdited }
         let mine = all().filter { $0.game == game }, wanted = Dictionary(uniqueKeysWithValues: edited.map { ($0.source.id, $0.save.sum) })

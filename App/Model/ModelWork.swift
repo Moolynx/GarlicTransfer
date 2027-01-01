@@ -98,6 +98,7 @@ extension Model: WorkHost {
         let all = workRun?.items ?? [], done = items.filter { all.contains($0.id) && $0.isDone }.count
         workProgress.count(finished: done, total: max(1, all.count))
         for item in items where ids.contains(item.id) && item.passing != true { await shelve(item, folder: folders[item.id]) }
+        await learnKeys(from: ids)
     }
 
     // MARK: Starting

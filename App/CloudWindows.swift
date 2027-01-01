@@ -283,56 +283,41 @@ struct CloudTab: View {
     let showJob: () -> Void
     @Environment(\.ask) private var ask
 
-    private func title(_ words: LocalizedStringKey) -> some View { Text(words).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 20).padding(.bottom, 8).accessibilityAddTraits(.isHeader) }
-    private func texts(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title).font(.callout.weight(.medium)).lineLimit(1)
-            Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-        }
-    }
-    private func card<Content: View>(_ trailing: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }.padding(.leading, 20).padding(.trailing, trailing).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6)))
-    }
-    private func rule(_ first: Bool) -> some View { Rectangle().fill(first ? Color.clear : look.line).frame(height: 1) }
+    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 164
+
     private func here(_ entries: GameEntries, _ version: GameVersion, _ first: Bool) -> some View {
-        let count = version.entries.count, edited = version.entries.filter { $0.edited != nil }.count, there = cloud.has(version, edits: model.isEdited(entries, version))
-        let from = version.source == .console && !version.cloud ? "From your PS5" : model.origin(of: version, user: false)
-        let words = [from, count == 1 ? "1 save" : "\(count) saves", edited == 0 ? "no edits" : "\(edited) edited", model.size(version.bytes)].compactMap { $0 }.joined(separator: ", ")
-        return HStack(spacing: 16) {
-            texts(model.moment(version.date), words)
-            Spacer(minLength: 0)
-            PillButton(title: there ? "Backed Up" : "Back Up to Cloud", look: look, style: first ? .filled : .soft, height: ButtonHeight.row) { model.backUp(entries, version, ask: ask, then: showJob) }
-                .fixedSize().disabled(there || cloud.isBusy)
-        }.frame(minHeight: 64).overlay(alignment: .top) { rule(first) }
+        let edited = version.entries.filter { $0.edited != nil }.count, there = cloud.has(version, edits: model.isEdited(entries, version))
+        return ActionRow(title: model.setName(version), detail: BackupsWindow.words(version.entries.count, edited: edited) + ", " + model.size(version.bytes), look: look, first: first) {
+            PillButton(title: there ? "Backed Up" : "Back Up to Cloud", look: look, style: first ? .filled : .soft, height: ButtonHeight.row, wide: true) { model.backUp(entries, version, ask: ask, then: showJob) }
+                .frame(width: width).disabled(there || cloud.isBusy)
+        } more: { Color.clear.frame(height: 1) }
     }
     private func there(_ backup: CloudBackup, _ first: Bool) -> some View {
-        HStack(spacing: 4) {
-            texts(model.moment(backup.date), backup.words + ", " + model.size(backup.bytes))
-            Spacer(minLength: 0)
-            PillButton(title: "Import", look: look, height: ButtonHeight.row) { model.bring(backup, ask: ask, then: showJob) }.fixedSize().disabled(cloud.isBusy)
-            IconButton(symbol: "trash", name: "Delete") { ask(model.question(deleting: backup)) }
-        }.frame(minHeight: 64).overlay(alignment: .top) { rule(first) }
+        ActionRow(title: model.moment(backup.date), detail: backup.words + ", " + model.size(backup.bytes), look: look, first: first) {
+            PillButton(title: "Import", look: look, height: ButtonHeight.row, wide: true) { model.bring(backup, ask: ask, then: showJob) }.frame(width: width).disabled(cloud.isBusy)
+        } more: {
+            PanelButton(look: look, inside: true, lines: { [PanelLine("Delete", "", "trash", final: true) { ask(model.question(deleting: backup)) }] }) { _ in DotsLabel() }.accessibilityLabel(Text("More"))
+        }
     }
 
     var body: some View {
         let entries = model.gameEntries().first { $0.id == game }, backups = cloud.backups?.filter { $0.game == game } ?? []
-        VStack(alignment: .leading, spacing: 0) {
-            if cloud.isBusy { WindowNote(text: Text("Another cloud backup is running. The next one can start after it."), look: look).padding(.bottom, 16) }
+        VStack(alignment: .leading, spacing: 18) {
+            if cloud.isBusy { WindowNote(text: Text("Another cloud backup is running. The next one can start after it."), look: look) }
             if let entries, !entries.versions.isEmpty {
-                title("Versions on This \(Here.device)")
-                card(20) { ForEach(Array(entries.versions.enumerated()), id: \.element.id) { index, version in here(entries, version, index == 0) } }.padding(.bottom, 20)
+                ActionCard(title: "Now", look: look) { ForEach(Array(entries.versions.enumerated()), id: \.element.id) { index, version in here(entries, version, index == 0) } }
             }
-            title("Backups in the Cloud")
             if let problem = cloud.problem {
-                WindowNote(text: Text(verbatim: problem), look: look).padding(.bottom, 12)
+                WindowNote(text: Text(verbatim: problem), look: look)
                 PillButton(title: "Try Again", look: look) { cloud.refresh() }.fixedSize()
-            } else if !backups.isEmpty {
-                card(8) { ForEach(Array(backups.enumerated()), id: \.element.id) { index, backup in there(backup, index == 0) } }
-                Text("Import brings a backup back as a version of its own. Nothing on this \(Here.device) is replaced.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 14)
             } else {
-                card(20) {
-                    if cloud.loading { ProgressView().frame(maxWidth: .infinity, minHeight: 64) } else { Text("There is no backup of this game yet.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading) }
+                ActionCard(title: "Backups in the Cloud", look: look) {
+                    ForEach(Array(backups.enumerated()), id: \.element.id) { index, backup in there(backup, index == 0) }
+                    if backups.isEmpty {
+                        if cloud.loading { ProgressView().frame(maxWidth: .infinity, minHeight: 64) } else { Text("There is no backup of this game yet.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading) }
+                    }
                 }
+                if !backups.isEmpty { Text("Import adds a backup to your saves as a version of its own. It replaces nothing on this \(Here.device).").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20) }
             }
         }.onAppear { cloud.refresh() }
     }

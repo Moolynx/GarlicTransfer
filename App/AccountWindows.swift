@@ -273,50 +273,13 @@ struct AccountDraft: Identifiable {
     }
 }
 
-// MARK: - Before picking files
-
-/// Who the picked files are for. The Files window opens after this one is closed.
-@MainActor struct ImportAccountWindow: View {
-    @ObservedObject var model: Model
-    let look: PadLook
-    let title: LocalizedStringKey
-    /// Called just before the window closes.
-    let choose: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    private var ready: Bool { (try? model.targetAccount()) != nil }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            WindowTitle(title: title, close: { dismiss() }) { EmptyView() }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    WindowLabel("Who Is It For?")
-                    AccountChoices(model: model, look: look,
-                                   chosen: Binding(get: { model.accounts.selectedID }, set: { model.selectAccount($0) }), typed: $model.typedAccount)
-                    if let error = model.accountsProblem { WindowNote(text: Text(verbatim: error), look: look) }
-                }.padding(.horizontal, 26).padding(.vertical, 8)
-            }
-            WindowButton(title: "Choose Files", detail: "The saves will only load on this account.", look: look) {
-                choose()
-                dismiss()
-            }.disabled(!ready)
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
-    }
-}
-
 // MARK: - Who saves are for
 
-/// Saves that need an account before they can be encrypted or re-signed.
+/// Saves that need an account before they can be encrypted.
 struct HandoffDraft: Identifiable {
     let id = UUID()
-    let operation: GarlicCore.Operation
-    /// The one save that is ticked at first.
-    var initial: UUID?
-    /// Only these can be chosen, and all of them are ticked at first.
-    var scopedIDs: Set<UUID>? = nil
-    /// Opened on the page of this game, so only its saves are listed.
-    var game: String?
+    /// The decrypted saves. All of them are ticked at first.
+    let saves: Set<UUID>
     /// Open the upload window when the encrypted saves are ready.
     var thenUpload = false
     /// Part of a longer list of work that goes on afterwards.
@@ -350,7 +313,7 @@ private struct HandoffGroup: Identifiable {
     var mixed: Bool { Set(saves.compactMap(\.account)).count > 1 }
 }
 
-/// Finds the saves that can be encrypted, re-signed or decrypted again.
+/// Finds the saves the window is about.
 @MainActor private struct HandoffList {
     let model: Model
     let draft: HandoffDraft
@@ -362,29 +325,17 @@ private struct HandoffGroup: Identifiable {
         originals = Dictionary(model.downloads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private func included(_ id: UUID) -> Bool { draft.scopedIDs?.contains(id) ?? true }
-    private func fits(_ item: WorkItem) -> Bool { item.isDone && included(item.id) && (item.operation == .decrypt) == (draft.operation == .encrypt) }
-    private func fits(_ file: PS5File) -> Bool { included(file.id) && file.size > 4096 && file.size <= UInt64(GarlicSaves.largestSave) && PS5Image.isSlot(file.name) }
     private func original(of item: WorkItem) -> PS5File? { originals[model.rootSave(item.id)] }
     private func fileDate(_ url: URL?) -> Date? {
         (try? url?.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
-    private func kind(_ item: WorkItem) -> String {
-        if item.cameEncrypted { return "Encrypted, from Files" }
-        switch item.operation {
-        case .decrypt: return "Decrypted"
-        case .encrypt: return "Encrypted"
-        case .resign: return "Re-signed"
-        }
-    }
 
     private func save(_ item: WorkItem) -> HandoffSave {
         let source = original(of: item)
-        let known: String? = item.operation == .decrypt ? item.owner : item.account
         var account: String?
-        if let known, AccountID.belongsToSomebody(known) { account = known.lowercased() }
+        if let known = item.owner, AccountID.belongsToSomebody(known) { account = known.lowercased() }
         let ownerKey: String, owner: String
-        if item.operation == .decrypt, let source {
+        if let source {
             ownerKey = "console:" + source.user
             owner = source.userName
         } else if let account {
@@ -396,22 +347,13 @@ private struct HandoffGroup: Identifiable {
         }
         let gameID = model.gameID(of: item.id)
         let together = item.batch.uuidString + ":" + (source.map(\.session.uuidString) ?? "imported")
-        return HandoffSave(id: item.id, file: item.slot, kind: kind(item),
+        return HandoffSave(id: item.id, file: item.slot, kind: "Decrypted",
                            game: gameID.map { GameTitles.name($0) } ?? "Saves from Files", gameID: gameID ?? "imported", ownerKey: ownerKey, owner: owner,
                            account: account, batch: together, date: item.finished ?? fileDate(model.result(of: item)))
     }
-    private func save(_ file: PS5File) -> HandoffSave {
-        HandoffSave(id: file.id, file: file.name, kind: "From your PS5", game: file.gameName, gameID: file.game, ownerKey: "console:" + file.user,
-                    owner: file.userName, account: nil, batch: file.session.uuidString, date: file.arrived)
-    }
-    var saves: [HandoffSave] {
-        var list = model.items.filter { fits($0) }.map { save($0) }
-        if draft.operation == .resign { list += model.downloads.filter { fits($0) }.map { save($0) } }
-        return draft.game.map { game in list.filter { $0.gameID == game } } ?? list
-    }
+    var saves: [HandoffSave] { model.items.filter { $0.isDone && $0.operation == .decrypt && draft.saves.contains($0.id) }.map { save($0) } }
 
-    /// - Parameter newest: for the saves of one game, where only the date tells them apart.
-    static func groups(_ saves: [HandoffSave], newest: Bool = false) -> [HandoffGroup] {
+    static func groups(_ saves: [HandoffSave]) -> [HandoffGroup] {
         let parts: [String: [HandoffSave]] = Dictionary(grouping: saves) { (save: HandoffSave) -> String in
             [save.kind, save.gameID, save.ownerKey, save.batch].joined(separator: "|")
         }
@@ -420,7 +362,6 @@ private struct HandoffGroup: Identifiable {
             return sorted.first.map { HandoffGroup(id: id, first: $0, saves: sorted) }
         }
         return groups.sorted { (a: HandoffGroup, b: HandoffGroup) -> Bool in
-            if newest, let x = a.date, let y = b.date, x != y { return x > y }
             if a.first.game != b.first.game { return a.first.game.localizedStandardCompare(b.first.game) == .orderedAscending }
             if a.first.ownerKey != b.first.ownerKey { return a.first.ownerKey < b.first.ownerKey }
             let x = a.date ?? .distantPast, y = b.date ?? .distantPast
@@ -435,7 +376,7 @@ private struct HandoffGroup: Identifiable {
     let draft: HandoffDraft
     @ObservedObject var model: Model
     let look: PadLook
-    /// The chosen saves and the Account ID they are for. The ID is empty when decrypting.
+    /// The chosen saves and the Account ID they are for.
     let submit: ([UUID], String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var ticked: Set<UUID> = []
@@ -449,15 +390,11 @@ private struct HandoffGroup: Identifiable {
     // MARK: The account
 
     private var target: String {
-        if draft.operation == .decrypt { return "" }
         if let saved = model.accounts.accounts.first(where: { $0.id == chosen }) { return saved.accountID }
         return typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
     /// The accounts the ticked saves came from, as far as the saves tell.
-    private func owners(_ saves: [HandoffSave]) -> Set<String> {
-        guard draft.operation == .encrypt else { return [] }
-        return Set(saves.filter { ticked.contains($0.id) }.compactMap(\.account))
-    }
+    private func owners(_ saves: [HandoffSave]) -> Set<String> { Set(saves.filter { ticked.contains($0.id) }.compactMap(\.account)) }
     private func suggest(_ id: UUID?, _ text: String = "") {
         chosen = id
         suggested = text
@@ -498,25 +435,23 @@ private struct HandoffGroup: Identifiable {
     }
     private func about(_ group: HandoffGroup, user: Int) -> String {
         let owner = privacyMode ? "User \(user)" : group.first.owner
-        return [group.first.kind, owner, draft.game == nil ? date(group) ?? "" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        return [group.first.kind, owner, date(group) ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
     private func date(_ group: HandoffGroup) -> String? { group.date.map { model.when($0) } }
-    /// On the page of a game, everything has the same name.
-    private func title(_ group: HandoffGroup) -> String { draft.game == nil ? group.first.game : date(group) ?? group.first.game }
     private func head(_ group: HandoffGroup, user: Int) -> some View {
         let state = SaveTicks.state(group.ids, ticked: ticked, available: group.ids), open = !closed.contains(group.id)
         return HStack(spacing: 10) {
-            SaveTickButton(state: state, name: title(group), look: look) { toggle(group.ids) }
+            SaveTickButton(state: state, name: group.first.game, look: look) { toggle(group.ids) }
             CoverPicture(titleID: group.first.gameID, accent: look.accent, enabled: look.covers, width: 34, height: 42, corner: Corner.small,
                                picture: model.library.pictures[group.first.gameID])
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: title(group)).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(verbatim: group.first.game).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(verbatim: about(group, user: user)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 4)
             Text(verbatim: "\(group.ids.intersection(ticked).count)/\(group.saves.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
                 .accessibilityLabel(Text("\(group.ids.intersection(ticked).count) of \(group.saves.count) selected"))
-            OpenArrow(open: open, name: title(group)) {
+            OpenArrow(open: open, name: group.first.game) {
                 if open { closed.insert(group.id) } else { closed.remove(group.id) }
             }
         }
@@ -550,65 +485,33 @@ private struct HandoffGroup: Identifiable {
                 PillButton(title: full ? "Select None" : "Select All", look: look, style: .plain, height: ButtonHeight.row) { ticked = full ? [] : all }
             }
         }.padding(.top, 8)
-        if saves.isEmpty {
-            Text(draft.operation == .encrypt ? "There is no decrypted save yet." : "There is no encrypted save yet.").font(.callout).foregroundStyle(.secondary)
-        }
-        ForEach(HandoffList.groups(saves, newest: draft.game != nil)) { group in card(group, user: (keys.firstIndex(of: group.first.ownerKey) ?? 0) + 1) }
+        ForEach(HandoffList.groups(saves)) { group in card(group, user: (keys.firstIndex(of: group.first.ownerKey) ?? 0) + 1) }
     }
 
     // MARK: The window
 
-    private var title: LocalizedStringKey {
-        switch draft.operation {
-        case .decrypt: return "Decrypt Saves"
-        case .encrypt: return draft.thenUpload ? "Encrypt and Upload for…" : "Encrypt for…"
-        case .resign: return "Re-sign for…"
-        }
-    }
-    private func action(_ count: Int) -> LocalizedStringKey {
-        switch draft.operation {
-        case .decrypt: return count == 1 ? "Decrypt 1 Save" : "Decrypt \(count) Saves"
-        case .encrypt: return count == 1 ? "Encrypt 1 Save" : "Encrypt \(count) Saves"
-        case .resign: return count == 1 ? "Re-sign 1 Save" : "Re-sign \(count) Saves"
-        }
-    }
     private var note: LocalizedStringKey {
-        if !draft.thenUpload, !model.startsAtOnce { return "They wait in Activity until you start them." }
-        switch draft.operation {
-        case .decrypt: return "This makes a new copy. Your saves stay unchanged."
-        case .encrypt: return "Your edits are included. The untouched copies stay unchanged."
-        case .resign: return "This makes a new copy for that account. Your saves stay unchanged."
-        }
+        !draft.thenUpload && !model.startsAtOnce ? "They wait in Activity until you start them." : "Your edits are included. The untouched copies stay unchanged."
     }
 
     var body: some View {
         let saves = HandoffList(model, draft).saves, all = Set(saves.map(\.id)), count = all.intersection(ticked).count
-        let ready = count > 0 && (draft.operation == .decrypt || AccountID.valid(target)) && model.canManageSaves
+        let ready = count > 0 && AccountID.valid(target) && model.canManageSaves
         VStack(spacing: 0) {
-            WindowTitle(title: title, close: { dismiss() }) { EmptyView() }
+            WindowTitle(title: draft.thenUpload ? "Encrypt and Upload for…" : "Encrypt for…", close: { dismiss() }) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if draft.operation != .decrypt { account(saves) }
+                    account(saves)
                     list(saves)
                 }.padding(.horizontal, 26).padding(.vertical, 8)
             }
-            WindowButton(title: action(count), detail: note, look: look) {
+            WindowButton(title: count == 1 ? "Encrypt 1 Save" : "Encrypt \(count) Saves", detail: note, look: look) {
                 submit(saves.filter { ticked.contains($0.id) }.map(\.id), target)
                 dismiss()
             }.disabled(!ready)
         }
-        // A list of saves needs more room than a question about one.
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: draft.scopedIDs == nil))
-        .onAppear {
-            ticked = draft.initial.map { [$0] } ?? (draft.scopedIDs == nil ? [] : all)
-            ticked.formIntersection(all)
-            if draft.game != nil {
-                // The newest saves are most likely the ones. Earlier copies stay closed.
-                closed = Set(HandoffList.groups(saves, newest: true).dropFirst().map(\.id))
-                if saves.count == 1 { ticked = all }
-            }
-            suggestAccount(saves)
-        }
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .onAppear { ticked = all; suggestAccount(saves) }
         .onChange(of: ticked) { _, _ in suggestAccount(saves) }
         .onChange(of: typed) { _, text in if text != suggested { decided = true } }
     }

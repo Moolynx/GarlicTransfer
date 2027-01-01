@@ -28,7 +28,7 @@ import GarlicCore
         var bytes: Int64 = 0
         var item: UUID?
     }
-    private var side: CGFloat { hangs ? 22 : 26 }
+    private var side: CGFloat { hangs ? 18 : 26 }
 
     // MARK: What is there
 
@@ -62,7 +62,7 @@ import GarlicCore
         }
         for save in saves {
             guard let date = library.uploaded(save.id), date > cleared else { continue }
-            list.append(Done(id: "sent-" + save.id.uuidString, gameID: save.gameID, title: model.title(of: save), text: "Uploaded to PS5 " + model.when(date, inside: true), date: date, bytes: save.bytes))
+            list.append(Done(id: "sent-" + save.id.uuidString, gameID: save.gameID, title: model.title(of: save), text: "Uploaded " + model.when(date, inside: true), date: date, bytes: save.bytes))
         }
         for one in cloud.made where one.date > cleared {
             list.append(Done(id: "cloud-" + one.id.uuidString, gameID: one.game, title: privacyMode ? "Game" : GameTitles.name(one.game), text: "Backed up to cloud " + model.when(one.date, inside: true), date: one.date, bytes: one.bytes))
@@ -70,7 +70,7 @@ import GarlicCore
         let away = Set(model.downloads.lazy.filter { $0.cloud == true }.map(\.id))
         for (key, group) in Dictionary(grouping: saves.filter { $0.kind == .original && $0.date > cleared }, by: { $0.session + $0.gameID }) {
             guard let first = group.first else { continue }
-            list.append(Done(id: "got-" + key, gameID: first.gameID, title: first.game + ", " + (group.count == 1 ? "1 save" : "\(group.count) saves"), text: (away.contains(first.id) ? "Imported from cloud " : "Imported from PS5 ") + model.when(first.date, inside: true),
+            list.append(Done(id: "got-" + key, gameID: first.gameID, title: first.game + ", " + (group.count == 1 ? "1 save" : "\(group.count) saves"), text: (away.contains(first.id) ? "Imported from cloud " : "Imported ") + model.when(first.date, inside: true),
                              date: first.date, bytes: group.reduce(Int64(0)) { $0 + $1.bytes }))
         }
         return Array(list.filter { !hidden.contains($0.id) }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }.prefix(80))
@@ -109,7 +109,7 @@ import GarlicCore
                 HStack(spacing: 14) {
                     cover(facts.game)
                     VStack(alignment: .leading, spacing: 5) {
-                        words(verb(item.operation).now + " " + facts.title, progress.brief(job) ?? "Preparing")
+                        words(verb(item.operation).now + " " + facts.title, progress.brief(job, short: true) ?? "Preparing")
                         ProgressView(value: min(1, max(0, progress.step(job)?.jobShare ?? 0))).tint(look.accent)
                     }
                     Spacer(minLength: 0)
@@ -209,7 +209,7 @@ import GarlicCore
             PillButton(title: "Show Log", look: look, height: ButtonHeight.main, wide: true) { close(); actions.go(.log) }.padding(.horizontal, side).padding(.top, 14).padding(.bottom, hangs ? 20 : 22)
         }
         .padding(.top, hangs ? 10 : 0)
-        .frame(width: hangs ? 420 : nil, height: hangs ? min(660, height) : nil)
+        .frame(width: hangs ? 360 : nil, height: hangs ? min(660, height) : nil)
         .background { if !hangs { look.raised.ignoresSafeArea() } }
     }
 }

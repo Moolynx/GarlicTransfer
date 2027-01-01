@@ -1,276 +1,290 @@
 import SwiftUI
 import GarlicCore
 
-/// Make a copy of a save for the same game from another region.
-struct RegionWindow:View {
-    @AppStorage("privacyMode") private var privacyMode=false
-    @ObservedObject var model:Model
-    let look:PadLook
+/// Makes copies of saves for another account, for another region of their game, or both.
+@MainActor struct RegionWindow: View {
+    @AppStorage("privacyMode") private var privacyMode = false
+    @ObservedObject var model: Model
+    let look: PadLook
     /// Opened on the page of this game, so the window starts with it.
-    var start:String?
-    let onQueued:()->Void
+    var start: String?
+    /// The work began.
+    let begun: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var check=RegionCheck()
-    @State private var gameID=""
-    @State private var picked:Set<UUID>=[]
-    @State private var target=""
-    @State private var typing=false
-    @State private var typed=""
-    @State private var sure=false
-    @State private var account:UUID?
-    @State private var manual=""
-    @State private var chosenAccount=false
-    @State private var helping=false
-    @State private var sample:UUID?
-    @State private var working=false
-    @State private var problem=""
+    @StateObject private var check = RegionCheck()
+    @State private var gameID = ""
+    @State private var picked: Set<UUID> = []
 
-    /// Only decrypted saves can be changed. Earlier copies are left out.
-    private var games:[GameEntries] {
-        model.gameEntries().filter{$0.id != "imported" && !saves($0).isEmpty}
+    private enum Target: Equatable { case same, version(String), typed }
+    @State private var target = Target.same
+    @State private var typed = ""
+    @State private var sure = false
+    @State private var key: KeySource?
+
+    /// Nil stands for an ID that is typed.
+    @State private var account: UUID?
+    @State private var manual = ""
+    /// Somebody picked the account, so the app stops suggesting one.
+    @State private var decided = false
+
+    // MARK: What there is
+
+    /// A save that can be copied, and what the copy is made from.
+    private struct Row: Identifiable {
+        let entry: SaveEntry
+        let version: GameVersion
+        /// The decrypted save with its edits, or else the encrypted one.
+        let source: UUID
+        /// Whose it is now. Nil when nobody knows.
+        let owner: String?
+        let foreign: Bool
+        var id: UUID { entry.id }
     }
-    private func saves(_ game:GameEntries)->[SaveEntry] {game.tops.filter{$0.editable != nil}}
-    private var game:GameEntries? {games.first{$0.id==gameID} ?? games.first}
-    private var copies:Set<UUID> {Set((game.map(saves) ?? []).filter{picked.contains($0.id)}.compactMap{$0.editable?.id})}
-    private var versions:[RegionNames.Entry] {game.map{GameTitles.regions.alternatives(for:$0.id)} ?? []}
-    private var destination:String {typing ? typed.trimmingCharacters(in:.whitespacesAndNewlines).uppercased() : target}
-    private var match:RegionMatch? {
-        guard let game,GameID.isPS5(destination) else{return nil}
-        return GameTitles.compare(destination,with:game.id)
-    }
-    private var from:String? {model.originalAccount(of:copies)}
-    private var accountID:String {
-        if let account,let saved=model.accounts.accounts.first(where:{$0.id==account}) {return saved.accountID}
-        return manual.trimmingCharacters(in:.whitespacesAndNewlines)
-    }
-    private var ready:Bool {
-        !copies.isEmpty && GameID.isPS5(destination) && destination != game?.id && AccountID.belongsToSomebody(accountID)
-            && model.canDecrypt && model.signedIn && !working && (!typing || match == .matching || sure)
-    }
-    private func region(_ region:RegionNames.Region)->LocalizedStringKey {
-        switch region {
-        case .us:return "America"
-        case .eu:return "Europe"
-        case .jp:return "Japan"
-        case .asia:return "Asia"
-        case .kr:return "Korea"
+    /// Earlier copies are left out.
+    private var games: [GameEntries] { model.gameEntries().filter { !rows($0).isEmpty } }
+    private func rows(_ game: GameEntries) -> [Row] {
+        let work = model.entryWork()
+        return game.current.flatMap { version in
+            version.ordered.compactMap { entry -> Row? in
+                guard work[entry.id] == nil, let source = entry.editable?.id ?? entry.original?.id ?? entry.result?.id, model.canSign(source) else { return nil }
+                return Row(entry: entry, version: version, source: source, owner: model.signedFor(source), foreign: model.isForeign(version))
+            }
         }
     }
-    private func version(_ region:RegionNames.Region)->LocalizedStringKey {
-        switch region {
-        case .us:return "American version"
-        case .eu:return "European version"
-        case .jp:return "Japanese version"
-        case .asia:return "Asian version"
-        case .kr:return "Korean version"
+    private var game: GameEntries? { games.first { $0.id == gameID } ?? games.first }
+    private var chosen: [Row] { (game.map(rows) ?? []).filter { picked.contains($0.id) } }
+    private var versions: [RegionNames.Entry] { game.map { GameTitles.regions.alternatives(for: $0.id) } ?? [] }
+
+    // MARK: What was chosen
+
+    /// The other version of the game. Nil for the same region.
+    private var destination: String? {
+        switch target {
+        case .same: return nil
+        case .version(let id): return id
+        case .typed: return typed.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }
     }
-    private func label(_ text:LocalizedStringKey)->some View {
-        Text(text).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+    private var match: RegionMatch? {
+        guard let game, let destination, GameID.isPS5(destination) else { return nil }
+        return GameTitles.compare(destination, with: game.id)
     }
+    private var accountID: String { (model.accounts.accounts.first { $0.id == account }?.accountID ?? manual.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased() }
+    /// The owner of the chosen saves, when it is the same one for all.
+    private var owner: String? {
+        let owners = Set(chosen.map(\.owner))
+        return owners.count == 1 ? owners.first ?? nil : nil
+    }
+    /// Nothing about the copies would be different.
+    private var pointless: Bool { target == .same && owner != nil && owner == accountID }
+    private var ready: Bool {
+        guard !chosen.isEmpty, AccountID.belongsToSomebody(accountID), model.canDecrypt, model.signedIn, !pointless else { return false }
+        guard let destination else { return true }
+        return GameID.isPS5(destination) && destination != game?.id && (target != .typed || match == .matching || sure) && (key != nil || model.regionKeys[destination] != nil)
+    }
+    private func choose(_ game: GameEntries) {
+        let rows = rows(game)
+        gameID = game.id
+        target = .same
+        typed = ""
+        sure = false
+        key = nil
+        // Somebody else's save is what this is for most of the time. Otherwise the one that was edited last is the likely one.
+        let likely = rows.first(where: \.foreign) ?? rows.filter { $0.entry.edited != nil }.max { ($0.entry.edited ?? .distantPast) < ($1.entry.edited ?? .distantPast) } ?? rows.first
+        picked = Set([likely?.id].compactMap { $0 })
+        suggest()
+    }
+    /// Starts with the user the saves belong to, or with the own account for saves of somebody else.
+    private func suggest() {
+        guard !decided else { return }
+        if let owner, !chosen.contains(where: \.foreign) {
+            if let saved = model.accounts.accounts.first(where: { $0.accountID.lowercased() == owner }) { account = saved.id } else { account = nil; manual = owner }
+        } else { account = model.accounts.defaultID; manual = "" }
+    }
+
     // MARK: Which saves
-    private func head(_ game:GameEntries)->some View {
-        HStack(spacing:14) {
-            CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:36,height:45,corner:Corner.small,picture:model.library.pictures[game.id])
-            VStack(alignment:.leading,spacing:4) {
-                Text(verbatim:game.name).font(.callout.weight(.semibold)).lineLimit(1)
-                Group {
-                    if let entry=GameTitles.regions.entry(for:game.id) {Text(version(entry.region))+Text(verbatim:", "+game.id)} else {Text(verbatim:game.id)}
-                }.font(.footnote).foregroundStyle(.secondary)
+
+    private func heading(_ text: LocalizedStringKey) -> some View { Text(text).font(.footnote.weight(.medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader) }
+    private func head(_ game: GameEntries) -> some View {
+        HStack(spacing: 14) {
+            CoverPicture(titleID: game.id, accent: look.accent, enabled: look.covers, width: 36, height: 45, corner: Corner.small, picture: model.library.pictures[game.id])
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: game.name).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(verbatim: about(game)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength:8)
-            if games.count>1 {
-                Menu {
-                    ForEach(games) {other in Button {choose(other)} label:{Text(verbatim:other.name);Text(verbatim:other.id)}}
-                } label:{
-                    HStack(spacing:6) {Text("Other Game").font(.subheadline);Image(systemName:"chevron.down").font(.system(size:12,weight:.semibold))}
-                        .foregroundStyle(.secondary).frame(minHeight:44).contentShape(Rectangle())
-                }.tint(.primary)
+            Spacer(minLength: 8)
+            if games.count > 1 {
+                PanelButton(look: look, inside: true, lines: { games.map { other in PanelLine(other.name, about(other), id: other.id, mark: other.id == game.id ? .tick : nil) { choose(other) } } }) { open in
+                    PickLabel(title: "Other Game", open: open, filled: false, look: look, height: 44)
+                }.fixedSize()
             }
         }
     }
-    private func detail(_ entry:SaveEntry)->String {
-        if let edited=entry.edited {return "Edited \(model.when(edited,inside:true))"}
-        return "Decrypted \(model.when(entry.editable?.date ?? entry.downloaded,inside:true))"
+    private func about(_ game: GameEntries) -> String {
+        guard GameID.isPS5(game.id) else { return "From Files, encrypted" }
+        return GameTitles.regions.entry(for: game.id).map { $0.region.versionName + ", " + game.id } ?? game.id
     }
-    private func saveRow(_ entry:SaveEntry)->some View {
-        Button {if picked.contains(entry.id) {picked.remove(entry.id)} else {picked.insert(entry.id)}} label:{
-            HStack(spacing:14) {
-                TickMark(state:picked.contains(entry.id) ? .on : .off,look:look,size:22).accessibilityHidden(true)
-                Text(verbatim:entry.title).font(.callout).lineLimit(1).truncationMode(.middle)
-                if entry.isBackup {BackupTag(look:look)}
-                Spacer(minLength:8)
-                Text(verbatim:detail(entry)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            }.frame(minHeight:48).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(picked.contains(entry.id) ? .isSelected : [])
+    private func detail(_ row: Row) -> String {
+        if let edited = row.entry.edited { return "Edited " + model.when(edited, inside: true) }
+        let from: String
+        switch row.version.source {
+        case .console: from = row.foreign ? "From another account" : row.version.cloud ? "From cloud" : "From your PS5"
+        case .files, .encrypted: from = row.foreign ? "From another account" : "From Files"
+        case .community: from = "Shared save"
+        case .region: from = "Region changed"
+        case .account: from = "For another account"
+        }
+        return from + ", " + model.when(row.entry.downloaded, inside: true)
     }
-    private func choose(_ game:GameEntries) {
-        gameID=game.id;target="";sample=nil;sure=false
-        let list=saves(game)
-        // One save, or the one that was edited last, is the likely one.
-        picked=Set([list.filter{$0.edited != nil}.max{($0.edited ?? .distantPast)<($1.edited ?? .distantPast)} ?? list.first].compactMap{$0?.id})
-        pickVersion();suggestAccount()
+    private func line(_ row: Row) -> some View {
+        let on = picked.contains(row.id)
+        return Button { if on { picked.remove(row.id) } else { picked.insert(row.id) } } label: {
+            HStack(spacing: 14) {
+                TickMark(state: on ? .on : .off, look: look, size: 22).accessibilityHidden(true)
+                Text(verbatim: row.entry.title).font(.callout).lineLimit(1).truncationMode(.middle)
+                if row.entry.isBackup { BackupTag(look: look) }
+                Spacer(minLength: 8)
+                Text(verbatim: detail(row)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(minHeight: 40).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
     }
-    private func pickVersion() {
-        if !versions.contains(where:{$0.id==target}) {target=versions.first?.id ?? "";typing=versions.isEmpty}
+    private func saves(_ game: GameEntries) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            head(game).padding(.bottom, 4)
+            ForEach(rows(game)) { line($0) }
+        }.padding(.horizontal, 16).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: Corner.card).fill(look.soft.opacity(0.6)))
     }
-    // MARK: Which version
-    private func option(_ title:Text,_ detail:String?,on:Bool,_ action:@escaping ()->Void)->some View {
-        Button(action:action) {
-            HStack(spacing:12) {
-                Image(systemName:on ? "largecircle.fill.circle" : "circle").font(.system(size:20)).foregroundStyle(on ? look.accent : Color.secondary)
-                VStack(alignment:.leading,spacing:2) {
-                    title.font(.subheadline.weight(.medium)).lineLimit(1)
-                    if let detail {Text(verbatim:detail).font(.caption).foregroundStyle(.secondary)}
+
+    // MARK: Who it is for
+
+    /// The user of the PS5 the saves are from, when the settings do not have the account.
+    private var unsaved: (account: String, name: String)? {
+        guard let owner, !chosen.contains(where: \.foreign), !model.accounts.accounts.contains(where: { $0.accountID.lowercased() == owner }) else { return nil }
+        let name = chosen.first?.entry.owner ?? ""
+        return (owner, privacyMode || name.isEmpty ? "The Same User as Now" : name)
+    }
+    private var accountName: String {
+        if let saved = model.accounts.accounts.first(where: { $0.id == account }) { return model.name(of: saved, privacy: privacyMode) }
+        if let unsaved, manual == unsaved.account { return unsaved.name }
+        return "Another Account"
+    }
+    private var accountLines: [PanelLine] {
+        func pick(_ id: UUID?, _ text: String) { account = id; manual = text; decided = true }
+        var lines = model.accounts.accounts.map { saved in
+            PanelLine(model.name(of: saved, privacy: privacyMode), privacyMode ? "" : saved.accountID, id: saved.id.uuidString, mark: account == saved.id ? .tick : nil) { pick(saved.id, "") }
+        }
+        if let unsaved { lines.append(PanelLine(unsaved.name, privacyMode ? "" : unsaved.account, id: "same", mark: account == nil && manual == unsaved.account ? .tick : nil) { pick(nil, unsaved.account) }) }
+        let other = account == nil && manual != unsaved?.account
+        return lines + [PanelLine("Another Account", "Type its ID", id: "other", apart: !lines.isEmpty, mark: other ? .tick : nil) { pick(nil, "") }]
+    }
+    @ViewBuilder private var people: some View {
+        heading("Who Is It For?").padding(.top, 4)
+        PanelButton(look: look, inside: true, lines: { accountLines }) { open in
+            HStack {
+                Text(verbatim: accountName).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal, 16).frame(minHeight: 52).background(RoundedRectangle(cornerRadius: Corner.row).fill(open ? Color.primary.opacity(0.18) : look.soft)).contentShape(Rectangle())
+        }
+        if account == nil, manual != unsaved?.account || manual.isEmpty {
+            PrivateField("16-character Account ID", text: accountDigits($manual)).font(.system(.callout, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 16).frame(minHeight: 50).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft))
+        }
+        if pointless {
+            Text(chosen.count == 1 ? "This save is for that account already. Choose another account or region." : "These saves are for that account already. Choose another account or region.")
+                .font(.footnote).foregroundStyle(Tone.orange).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Which region
+
+    private func option(_ title: String, _ value: Target, detail: String? = nil) -> some View {
+        let on = target == value
+        return Button { if !on { target = value; key = nil } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.system(size: 20)).foregroundStyle(on ? look.accent : Color.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
                 }
-                Spacer(minLength:0)
-            }.padding(.horizontal,16).frame(minHeight:50).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft.opacity(on ? 1.6 : 0.8))).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 16).frame(minHeight: 50).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft.opacity(on ? 1.6 : 0.8))).contentShape(Rectangle())
+        }.buttonStyle(.plain).hoverEffect(.highlight).accessibilityAddTraits(on ? .isSelected : [])
     }
-    @ViewBuilder private var checked:some View {
+    @ViewBuilder private var checked: some View {
         switch check.state {
-        case .checking:HStack(spacing:8) {ProgressView().controlSize(.mini);Text("Checking for new versions…")}
-        case .checked:Text("Regions checked just now")
-        case .offline:Text("Offline, using the saved list")
+        case .checking: HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("Checking the regions…") }
+        case .checked: Text("Regions checked just now")
+        case .offline: Text("Offline, using the saved list")
         }
     }
-    @ViewBuilder private var versionPart:some View {
-        let list=versions,counts=Dictionary(grouping:list,by:\.region).mapValues(\.count)
+    @ViewBuilder private func regions(_ game: GameEntries) -> some View {
+        let list = versions, counts = Dictionary(grouping: list, by: \.region).mapValues(\.count)
         HStack {
-            label("To Which Version?")
-            Spacer(minLength:8)
+            heading("Which Region?")
+            Spacer(minLength: 8)
             checked.font(.footnote).foregroundStyle(.secondary)
+        }.padding(.top, 4)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+            option("Same Region", .same)
+            // Some games have several IDs in one region. Only then do they matter.
+            ForEach(list) { entry in option(entry.region.placeName, .version(entry.id), detail: (counts[entry.region] ?? 0) > 1 ? entry.id : nil) }
+            option("Type an ID", .typed)
         }
-        LazyVGrid(columns:[GridItem(.adaptive(minimum:150),spacing:10)],spacing:10) {
-            ForEach(list) {entry in
-                // Some games have several IDs in one region. Only then do they matter.
-                option(Text(region(entry.region)),(counts[entry.region] ?? 0)>1 ? entry.id : nil,on:!typing && target==entry.id) {target=entry.id;typing=false;sample=nil}
-            }
-            option(Text("Type an ID"),nil,on:typing) {typing=true;sample=nil}
-        }
-        if typing {
-            TextField("Such as PPSA21881",text:$typed).font(.callout).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                .padding(.horizontal,16).frame(height:50).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).onChange(of:typed) {_,_ in sure=false}
-            if list.isEmpty {Text("No other region of this game is in the list. The ID is on the game's page in the PlayStation Store.").font(.footnote).foregroundStyle(.secondary)}
-            if destination == game?.id {
-                Text("Choose a different ID.").font(.footnote).foregroundStyle(Tone.orange)
-            } else if let match, match != .matching {
+        if target == .typed {
+            TextField("Such as PPSA21881", text: $typed).font(.callout).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .padding(.horizontal, 16).frame(height: 50).background(RoundedRectangle(cornerRadius: Corner.row).fill(look.soft)).onChange(of: typed) { _, _ in sure = false; key = nil }
+            if list.isEmpty { Text("No other region of this game is in the list. The ID is on the game's page in the PlayStation Store.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if destination == game.id { Text("This is the version you have. Choose a different ID.").font(.footnote).foregroundStyle(Tone.orange) } else if let match, match != .matching {
                 Text(match == .differentGame ? "This ID looks like another game." : "This ID is not in the list.").font(.footnote).foregroundStyle(Tone.orange)
                 Toggle("I checked this ID", isOn: $sure).font(.subheadline).tint(look.accent)
             }
         }
-    }
-    // MARK: Who for
-    private func suggestAccount() {
-        guard !chosenAccount else{return}
-        account=nil;manual=""
-        if let owner=from {
-            if let saved=model.accounts.accounts.first(where:{$0.accountID.lowercased()==owner}) {account=saved.id} else {manual=owner}
-        } else {account=model.accounts.defaultID}
-    }
-    private var accountName:String {
-        if let account,let saved=model.accounts.accounts.first(where:{$0.id==account}) {return model.name(of: saved, privacy: privacyMode)}
-        if let owner=from,manual==owner {return privacyMode ? "The same user as now" : (game.map(saves) ?? []).first{picked.contains($0.id) && !$0.owner.isEmpty}?.owner ?? "The same user as now"}
-        return "Another account"
-    }
-    @ViewBuilder private var accountPart:some View {
-        label("Who Is It For?")
-        Menu {
-            if let owner=from,!model.accounts.accounts.contains(where:{$0.accountID.lowercased()==owner}) {
-                Button("The same user as now") {account=nil;manual=owner;chosenAccount=true}
-            }
-            ForEach(model.accounts.accounts) {saved in Button(model.name(of: saved, privacy: privacyMode)) {account=saved.id;chosenAccount=true}}
-            Button("Another account") {account=nil;manual="";chosenAccount=true}
-        } label:{
-            HStack {
-                Text(verbatim:accountName).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
-                Spacer(minLength:8)
-                Image(systemName:"chevron.down").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal,16).frame(minHeight:52).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).contentShape(Rectangle())
-        }.tint(.primary)
-        if account==nil,from==nil || manual != from {
-            PrivateField("16-character Account ID",text:accountDigits($manual)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .padding(.horizontal,16).frame(minHeight:50).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft))
+        if let destination, GameID.isPS5(destination), destination != game.id, target != .typed || match == .matching || sure {
+            KeyField(model: model, look: look, game: destination, choice: $key).id(destination).padding(.top, 4)
         }
     }
-    // MARK: Help
-    private var samples:[SaveEntry] {
-        guard GameID.isPS5(destination) else{return []}
-        return model.gameEntries().first{$0.id==destination}?.entries.filter{$0.editable != nil} ?? []
-    }
-    @ViewBuilder private var helpPart:some View {
-        Button {withAnimation(Motion.glide) {helping.toggle()}} label:{
-            HStack {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("If the Game Does Not Load It").font(.callout.weight(.medium)).foregroundStyle(Color.primary)
-                    Text("Try again with a small save from the new region").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength:8)
-                Image(systemName:"chevron.right").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(helping ? 90 : 0))
-            }.frame(minHeight:52).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-        if helping {
-            Text("Some games only load saves with their own region's key. Make a save in the new game, import it from the PS5, decrypt it and pick it here. It is only used for its key.").font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            if samples.isEmpty {Text("There is no decrypted save from that region yet.").font(.footnote)}
-            else {
-                Menu {
-                    Button("Without one") {sample=nil}
-                    ForEach(samples) {entry in Button {sample=entry.id} label:{Text(verbatim:entry.title);Text(verbatim:model.when(entry.saved))}}
-                } label:{
-                    HStack {
-                        Text(verbatim:samples.first{$0.id==sample}?.title ?? "Choose a save").font(.subheadline).foregroundStyle(Color.primary).lineLimit(1)
-                        Spacer(minLength:8)
-                        Image(systemName:"chevron.down").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
-                    }.padding(.horizontal,16).frame(minHeight:48).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).contentShape(Rectangle())
-                }.tint(.primary)
-            }
-        }
-    }
+
+    // MARK: The window
+
     private func go() {
-        let ids=Array(copies),region=destination,who=accountID
-        working=true;problem=""
-        Task {
-            defer{working=false}
-            do {
-                var key:Data?
-                if let id=samples.first(where:{$0.id==sample})?.editable?.id,let url=model.resultFile(id) {
-                    let found=try await Task.detached(priority:.userInitiated){try RegionChange.sample(url)}.value
-                    guard found.game==region else{throw GarlicError.told("The save you picked for its key is not from that version of the game.")}
-                    key=found.key
-                }
-                model.encrypt(ids,for:who,region:(region,key),start:true)
-                onQueued()
-            } catch {problem=error.localizedDescription}
-        }
+        model.sign(chosen.map(\.source), for: accountID, region: destination, key: key)
+        begun()
     }
-    var body:some View {
-        VStack(spacing:0) {
-            WindowTitle(title:"Change Region",close:{dismiss()}) {EmptyView()}
+    private var button: LocalizedStringKey {
+        let count = chosen.count
+        if target == .same { return count == 1 ? "Re-sign 1 Save" : "Re-sign \(count) Saves" }
+        return count == 1 ? "Change Region of 1 Save" : "Change Region of \(count) Saves"
+    }
+    private var note: LocalizedStringKey {
+        if !model.signedIn { return "Sign in to GarlicSaves first." }
+        return target == .same ? "This makes a new copy, and yours stays unchanged. It only loads on the account you choose." : "This makes a new copy, and yours stays unchanged. Some games do not load saves from another region."
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            WindowTitle(title: "Region / Re-sign", close: { dismiss() }) { EmptyView() }
             if let game {
                 ScrollView {
-                    VStack(alignment:.leading,spacing:12) {
-                        label("Which Saves?")
-                        VStack(alignment:.leading,spacing:4) {
-                            head(game)
-                            ForEach(saves(game)) {entry in saveRow(entry)}
-                        }.padding(.horizontal,16).padding(.vertical,12).background(RoundedRectangle(cornerRadius:Corner.card).fill(look.soft.opacity(0.6)))
-                        versionPart.padding(.top,4)
-                        accountPart.padding(.top,4)
-                        helpPart
-                        Text("This creates a new save, and yours stays unchanged. It does not work for every game.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                        if !problem.isEmpty {WindowNote(text:Text(verbatim:problem),look:look)}
-                    }.padding(.horizontal,26).padding(.vertical,8)
+                    VStack(alignment: .leading, spacing: 12) {
+                        heading("Which Saves?")
+                        saves(game)
+                        people
+                        // Nobody knows which game saves from outside are for before they are decrypted.
+                        if GameID.isPS5(game.id) { regions(game) }
+                    }.padding(.horizontal, 26).padding(.vertical, 8)
                 }
-                let count=copies.count
-                PillButton(title:count==1 ? "Change Region of 1 Save" : "Change Region of \(count) Saves",look:look,style:.filled,height:ButtonHeight.main,wide:true,action:go)
-                    .disabled(!ready).padding(.horizontal,26).padding(.top,12).padding(.bottom,22)
+                VStack(spacing: 14) {
+                    PillButton(title: button, look: look, style: .filled, height: ButtonHeight.main, wide: true, action: go).disabled(!ready)
+                    Text(note).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }.padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 20)
             } else {
-                ContentUnavailableView {Label("Decrypt a save first",systemImage:"lock")} description:{Text("Only decrypted saves can move to another region.")}.frame(maxHeight:.infinity)
+                ContentUnavailableView { Label("No Saves Yet", systemImage: "arrow.left.arrow.right") } description: { Text("Import a save first. Then you can make a copy of it for another account or region.") }.frame(maxHeight: .infinity)
             }
         }
         .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
-        .onAppear {if gameID.isEmpty,let first=games.first(where:{$0.id==start}) ?? games.first {choose(first)}}
-        .onChange(of:picked) {_,_ in suggestAccount()}
-        .task {await check.run();pickVersion()}
+        .onAppear { if gameID.isEmpty, let first = games.first(where: { $0.id == start }) ?? games.first { choose(first) } }
+        .onDisappear { model.pickingFiles = false }
+        .onChange(of: picked) { _, _ in suggest() }
+        .task { await check.run() }
     }
 }

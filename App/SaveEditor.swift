@@ -528,11 +528,9 @@ private struct NarrowWindow:View {
                     step(2,"Import the save again, decrypt it and pick it here.") {
                         if saves.isEmpty {Text("There is no other decrypted save of this game yet.").font(.footnote).foregroundStyle(.secondary)}
                         else {
-                            Menu {
-                                ForEach(saves) {entry in
-                                    Button {chosen=entry.id} label:{Text(verbatim:entry.title);Text(verbatim:model.when(entry.saved))}
-                                }
-                            } label:{
+                            PanelButton(look:look,inside:true,lines:{
+                                saves.map{entry in PanelLine(entry.title,model.when(entry.saved),id:entry.id.uuidString,mark:entry.id==chosen ? .tick : nil) {chosen=entry.id}}
+                            }) {_ in
                                 HStack {
                                     let entry=saves.first{$0.id==chosen}
                                     VStack(alignment:.leading,spacing:3) {
@@ -542,7 +540,7 @@ private struct NarrowWindow:View {
                                     Spacer(minLength:8)
                                     Image(systemName:"chevron.down").font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
                                 }.padding(.horizontal,16).frame(minHeight:56).background(RoundedRectangle(cornerRadius:Corner.row).fill(look.soft)).contentShape(Rectangle())
-                            }.tint(.primary)
+                            }
                         }
                     }
                     step(3,"Type the number you see now.") {

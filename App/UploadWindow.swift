@@ -25,6 +25,8 @@ import GarlicCore
     @State private var lookingAtPS5 = false
     @State private var narrow = false
     @State private var check: AccountCheck?
+    /// A save from the user's own region, for saves of another one.
+    @State private var key: KeySource?
     @State private var looks = 0
 
     private struct AccountKey: Equatable {
@@ -93,16 +95,23 @@ import GarlicCore
     /// The first thing in the way, in words.
     private func reason(_ sets: [SendSet], _ key: AccountKey?) -> String? {
         if model.searching { return "Searching for your PS5…" }
-        guard model.selectedConsole != nil else { return "Your PS5 was not found on your network." }
+        guard model.selectedConsole != nil else { return "Your PS5 was not found on your network. Turn it on, then search again." }
         if !model.isPaired { return "Pair your PS5 first." }
         if !model.signedIn { return "Sign in to GarlicSaves first." }
         if let obstacle = obstacle(sets) { return obstacle }
         if model.working { return model.workingWords }
         if sets.severalUsers { return "These games belong to different users of your PS5. Upload them one user at a time." }
         if sets.contains(where: { $0.title == nil }) { return sets.count == 1 ? "Choose the game these saves are for." : "The game of some saves is unknown. Upload those separately." }
+        if missingKey(sets) != nil, self.key == nil { return "Pick a save from your own region first." }
         if !model.knowsPS5 { return "The app has to check your PS5 once before it can upload saves." }
         if sets.outside, sets.accounts.isEmpty { return "Choose the account these saves are for." }
         return accountProblem(key)
+    }
+
+    /// The user's version of a game that saves are changed to, while nobody knows its key.
+    private func missingKey(_ sets: [SendSet]) -> String? { sets.isReady ? nil : sets.compactMap(\.moved).first { model.regionKeys[$0] == nil } }
+    @ViewBuilder private func keyPart(_ sets: [SendSet]) -> some View {
+        if let game = missingKey(sets), !preparing, !model.working { KeyField(model: model, look: look, game: game, choice: $key).id(game).padding(.vertical, 4) }
     }
 
     // MARK: Going on
@@ -112,7 +121,7 @@ import GarlicCore
         guard !sets.isReady else { return model.startUpload(sets) }
         preparing = true
         again = 0
-        if sets.outside { model.makeReady(sets) } else { encrypt(sets.toEncrypt) }
+        if sets.outside { model.makeReady(sets, key: key) } else { encrypt(sets.toEncrypt) }
         Task {
             // If the work could not even start, do not wait for it.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -130,7 +139,7 @@ import GarlicCore
                 // It takes several kinds of job, and only one of them may have gone on after an interruption.
                 guard sets.outside, again < 3, model.interrupted == nil else { break }
                 again += 1
-                return model.makeReady(sets)
+                return model.makeReady(sets, key: key)
             }
             let key = accountKey(sets)
             if !checking(key) {
@@ -350,6 +359,7 @@ import GarlicCore
                 if let reason = reason(sets, key), !sets.tooBig {
                     Text(LocalizedStringKey(reason)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     if reason == obstacle(sets) { GetPriority(look: look) }
+                    if model.selectedConsole == nil, !model.searching { PillButton(title: "Search Again", look: look) { model.search(.again) } }
                 }
                 if model.transferProblem != nil || model.transferStopped {
                     TransferTrouble(model: model, look: look)
@@ -367,6 +377,7 @@ import GarlicCore
                 WindowNote(text: Text("These saves are more than 4 GB together. The PS5 cannot accept them at once, and uploading only some could remove the others. Nothing is uploaded."), look: look)
             }
             if let signing = signingNote([set]) { signing.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2) }
+            if choice.games.count == 1 { keyPart([set]) }
             if set.strangers {
                 WindowNote(text: Text(set.parts.count == 1 ? "It replaces your own saves of this game." : "They replace your own saves of this game."), look: look)
             } else if set.version.cloud {
@@ -431,6 +442,7 @@ import GarlicCore
                         Text("\(games.count == 2 ? "Both are" : "All are") uploaded in one transfer, so your PS5 only restarts once.\(sets.toEncrypt.isEmpty ? "" : " Your edits are encrypted first.")").fixedSize(horizontal: false, vertical: true)
                     }.font(.subheadline).foregroundStyle(.secondary)
                     if let signing = signingNote(sets) { signing.font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    keyPart(sets)
                 }
                 trouble(sets, key)
             }.padding(.top, 16)
@@ -631,6 +643,7 @@ import GarlicCore
         .onAppear { model.lookNow(); model.wantsPorch = true }
         .onChange(of: model.selectedConsole?.host) { _, _ in model.tendPorch() }
         .onDisappear {
+            model.pickingFiles = false
             let goesOn = preparing && model.busy
             if goesOn { hidWhilePreparing() } else { model.wantsPorch = false }
         }
