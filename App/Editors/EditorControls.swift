@@ -10,8 +10,11 @@ import GarlicCore
         var title: String { switch self { case .long(_, let title), .row(_, _, let title): return title } }
     }
     struct Order: Equatable { var by = ""; var turned = false }
-    @Published var group = ""
-    @Published var path: [Stop] = []
+    @Published var group = "" { didSet { if group != oldValue { way = .over } } }
+    @Published var path: [Stop] = [] { didSet { if path.count != oldValue.count { way = path.count > oldValue.count ? .into : .back } } }
+    /// Where the page on the screen came from: another group, something opened on the page before, or the way back.
+    enum Way { case over, into, back }
+    private(set) var way = Way.over
     @Published var search: [String: String] = [:]
     @Published var order: [String: Order] = [:]
     /// The rows of a tree that are open, by table. Nil as long as nobody touched it.
@@ -48,10 +51,12 @@ struct EditorKit {
     let ask: (AppQuestion) -> Void
     /// Room for two values beside a name.
     var wide: Bool { width >= 1000 }
-    /// How wide the box of a number is. All boxes of a column or a page are the same, so the longest number decides.
+    /// How long the line below a number is. All of a column or a page are the same, so the longest number decides.
     static func box(_ numbers: [String]) -> CGFloat {
-        switch numbers.map(\.count).max() ?? 0 { case ...3: return 56; case ...5: return 72; case ...9: return 96; default: return 128 }
+        switch numbers.map(\.count).max() ?? 0 { case ...3: return 48; case ...5: return 64; case ...7: return page; case ...9: return 96; default: return 128 }
     }
+    /// What the lines on a page have at least, also those below a text.
+    static let page: CGFloat = 84
 
     /// Says what can go wrong, once for each file.
     @MainActor func careful(_ warning: String?, _ key: String, _ title: String, _ go: @escaping @MainActor () -> Void) {
@@ -94,7 +99,7 @@ struct EditorHelpButton: View {
     let name: String
     private var open: Bool { place.helps.contains(key) }
     var body: some View {
-        Button { withAnimation(.snappy(duration: 0.2)) { if open { place.helps.remove(key) } else { place.helps.insert(key) } } } label: {
+        Button { withAnimation(Motion.glide) { if open { place.helps.remove(key) } else { place.helps.insert(key) } } } label: {
             Image(systemName: open ? "info.circle.fill" : "info.circle").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).padding(-12).accessibilityLabel(Text("About") + Text(verbatim: " " + name)).accessibilityValue(Text(open ? "Open" : "Closed"))
     }
@@ -261,12 +266,14 @@ struct EditorValueControl: View {
     var small = false
     /// How wide a number is, so that all of them on the page are the same.
     var box: CGFloat?
+    /// Choices that other rows have already, in a list in which each of them exists only once.
+    var without = Set<EditorValue>()
     @State private var drag: Double?
     @State private var picking = false
     @State private var picked: EditorSheet.Entry?
     @State private var limits: EditorSheet.Limits?
 
-    init(kit: EditorKit, path: [String], row: EditorValue? = nil, control: EditorSheet.Control, value: EditorValue?, shown: String? = nil, small: Bool = false, box: CGFloat? = nil) {
+    init(kit: EditorKit, path: [String], row: EditorValue? = nil, control: EditorSheet.Control, value: EditorValue?, shown: String? = nil, small: Bool = false, box: CGFloat? = nil, without: Set<EditorValue> = []) {
         self.kit = kit
         session = kit.session
         self.path = path
@@ -276,6 +283,7 @@ struct EditorValueControl: View {
         self.shown = shown
         self.small = small
         self.box = box
+        self.without = without
     }
     private var look: PadLook { kit.look }
     private var changed: Bool { session.isChanged(path, row, value) }
@@ -305,7 +313,7 @@ struct EditorValueControl: View {
                     kit.careful(control.warning, key, control.name) { Task { await session.change("set", path, row: row, value: range.value(to)); drag = nil } }
                 }.tint(look.button).frame(minWidth: 90).accessibilityLabel(Text(verbatim: control.name))
             }
-            EditorNumberField(typing: kit.place.typing, name: control.name, value: drag.map(range.value) ?? value, unit: control.unit, range: range, changed: changed || drag != nil, width: box, sides: small ? .both : .left, tight: small && kit.width < 500, look: look, begin: begin) { await session.change("set", path, row: row, value: $0) }
+            EditorNumberField(typing: kit.place.typing, name: control.name, value: drag.map(range.value) ?? value, unit: control.unit, range: range, changed: changed || drag != nil, width: box, tight: small && kit.width < 500, look: look, begin: begin) { await session.change("set", path, row: row, value: $0) }
         }
     }
 
@@ -320,7 +328,7 @@ struct EditorValueControl: View {
         }
         .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(Text(verbatim: control.name)).accessibilityValue(Text(verbatim: shown ?? control.shown ?? ""))
         .popover(isPresented: $picking) {
-            EditorPicker(kit: kit, title: control.name, list: control.list, options: control.options, now: value, load: row.map { row in { await session.cell(path, row)?.options } }) { entry in picked = entry; picking = false }
+            EditorPicker(kit: kit, title: control.name, list: control.list, options: control.options, now: value, without: without, load: row.map { row in { await session.cell(path, row)?.options } }) { entry in picked = entry; picking = false }
                 .onDisappear {
                     guard let entry = picked else { return }
                     picked = nil
@@ -336,13 +344,14 @@ struct EditorValueControl: View {
     private var time: some View {
         let seconds = Int(((value?.double ?? 0) / ticks).rounded(.down)), most = range.most.map { $0 / ticks }
         func part(_ unit: String, _ name: String, _ now: Int, _ most: Double?, _ make: @escaping (Int) -> Int) -> some View {
-            EditorNumberField(typing: kit.place.typing, name: control.name + ", " + name, value: .whole(Int64(now)), unit: unit, range: EditorRange(least: 0, most: most), changed: changed, sides: small ? .both : .left, look: look, begin: begin) { value in
+            EditorNumberField(typing: kit.place.typing, name: control.name + ", " + name, value: .whole(Int64(now)), unit: unit, range: EditorRange(least: 0, most: most), changed: changed, width: unit == "min" ? 58 : now < 100 ? 48 : 64, look: look, begin: begin) { value in
                 guard let number = value.double, number >= 0, number == number.rounded(), number < 1_000_000 else { return false }
                 let all = Double(make(Int(number))) * ticks
                 return await session.change("set", path, row: row, value: .whole(Int64(all.rounded())))
             }
         }
-        return HStack(spacing: 4) {
+        // Only one of them is open, so the plus of the hours and the minus of the minutes share a place.
+        return HStack(spacing: -EditorNumberField.spot) {
             part("h", "hours", seconds / 3600, most.map { ($0 / 3600).rounded(.down) }) { $0 * 3600 + seconds % 3600 }
             part("min", "minutes", seconds % 3600 / 60, 59) { seconds / 3600 * 3600 + $0 * 60 + seconds % 60 }
         }.fixedSize()
@@ -354,20 +363,24 @@ struct EditorValueControl: View {
             Toggle(isOn: Binding(get: { value?.isOn ?? false }, set: { set(.yes($0)) })) { Text(verbatim: control.name) }.labelsHidden().tint(look.button)
         case "number": number
         case "choice": choice
-        case "text": EditorTextField(typing: kit.place.typing, control: control, value: value?.words ?? "", changed: changed, look: look, width: small ? 168 : 260) { text in await session.change("set", path, row: row, value: .text(text)) }
+        case "text": EditorTextField(typing: kit.place.typing, control: control, value: value?.words ?? "", changed: changed, look: look, most: small ? 168 : 260) { text in await session.change("set", path, row: row, value: .text(text)) }
+            // Its line ends where those of the numbers do.
+            .padding(.trailing, small ? 0 : EditorNumberField.spot + EditorNumberField.gap)
         case "time": time
         case "info": Text(verbatim: value?.words ?? "–").font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing).textSelection(.enabled)
         default: Text("Needs a newer version of the app").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
+/// A text in the middle of its line, which grows with it.
 struct EditorTextField: View {
     let typing: EditorTyping
     let control: EditorSheet.Control
     let value: String
     let changed: Bool
     let look: PadLook
-    let width: CGFloat
+    /// Longer than this, the text moves inside its line.
+    let most: CGFloat
     let commit: (String) async -> Bool
     @State private var id = UUID()
     @State private var text = ""
@@ -390,9 +403,19 @@ struct EditorTextField: View {
         wrong = !(await commit(text))
     }
     var body: some View {
-        TextField(text: $text) { Text(verbatim: control.name) }.focused($focus).font(.subheadline.weight(.medium)).autocorrectionDisabled().submitLabel(.done)
-            .foregroundStyle(wrong ? Tone.red : changed ? look.accent : Color.primary).padding(.horizontal, 12).frame(width: width, height: 32)
-            .background(RoundedRectangle(cornerRadius: Corner.small).fill(look.soft))
+        // As wide as the text, with a little room for the next letter.
+        Text(verbatim: text.isEmpty ? control.name : text).lineLimit(1).opacity(0).accessibilityHidden(true).padding(.horizontal, 12).frame(minWidth: EditorKit.page, maxWidth: most).fixedSize(horizontal: true, vertical: false).frame(height: 32)
+            .overlay {
+                TextField(text: $text) { Text(verbatim: control.name) }.focused($focus).multilineTextAlignment(.center).autocorrectionDisabled().submitLabel(.done)
+                    .foregroundStyle(wrong ? Tone.red : changed ? look.accent : Color.primary).padding(.horizontal, 4)
+            }
+            .font(.subheadline.weight(.medium)).overlay(alignment: .bottom) { EditorLine(open: focus, wrong: wrong, look: look) }
+            // Easier to hit than it looks. All of it is selected, as in a number.
+            .padding(.vertical, 6).contentShape(Rectangle()).onTapGesture { focus = true }
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                guard let field = note.object as? UITextField, place.frame.intersects(field.convert(field.bounds, to: nil)) else { return }
+                DispatchQueue.main.async { field.selectAll(nil) }
+            }
             .onAppear { text = value; place.base = value }.onChange(of: value) { _, now in text = now; place.base = now; wrong = false }.onChange(of: text) { _, _ in wrong = false; if focus { typing.edit(id, text != place.base) } }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { now in place.frame = now; if focus { typing.frame = now } }
             .onChange(of: focus) { _, now in
@@ -469,6 +492,10 @@ struct EditorPicker: View {
     let list: String?
     let options: [EditorSheet.Entry]?
     let now: EditorValue?
+    /// What is there already and exists only once. It is not offered.
+    var without = Set<EditorValue>()
+    /// Gets everything the list shows, where each thing exists only once.
+    var addAll: (([EditorSheet.Entry]) -> Void)?
     /// Choices that depend on the row come later.
     var load: (() async -> [EditorSheet.Entry]?)?
     let choose: (EditorSheet.Entry) -> Void
@@ -477,17 +504,19 @@ struct EditorPicker: View {
     @State private var loaded: [EditorSheet.Entry]?
     @State private var order = EditorPlace.Order()
 
-    init(kit: EditorKit, title: String, list: String?, options: [EditorSheet.Entry]?, now: EditorValue?, load: (() async -> [EditorSheet.Entry]?)? = nil, choose: @escaping (EditorSheet.Entry) -> Void) {
+    init(kit: EditorKit, title: String, list: String?, options: [EditorSheet.Entry]?, now: EditorValue?, without: Set<EditorValue> = [], addAll: (([EditorSheet.Entry]) -> Void)? = nil, load: (() async -> [EditorSheet.Entry]?)? = nil, choose: @escaping (EditorSheet.Entry) -> Void) {
         self.kit = kit
         self.title = title
         self.list = list
         self.options = options
         self.now = now
+        self.without = without
+        self.addAll = addAll
         self.load = load
         self.choose = choose
         place = kit.place
     }
-    private var all: [EditorSheet.Entry]? { (options ?? list.flatMap { kit.session.lists[$0] } ?? loaded)?.filter { $0.choose != false } }
+    private var all: [EditorSheet.Entry]? { (options ?? list.flatMap { kit.session.lists[$0] } ?? loaded)?.filter { $0.choose != false && ($0.value == now || !without.contains($0.value)) } }
     private func shown(_ all: [EditorSheet.Entry]) -> [EditorSheet.Entry] {
         let tags = kit.place.hidden(kit.session.info), words = search.trimmingCharacters(in: .whitespaces)
         let found = all.filter { entry in !kit.isHidden(entry, list, tags) && (words.isEmpty || WordSearch.finds(words, in: [entry.name, entry.group ?? "", entry.detail ?? ""])) }
@@ -516,7 +545,8 @@ struct EditorPicker: View {
         let stats = (kit.session.info?.stats ?? []).filter { stat in (entries ?? []).contains { $0.stats?[stat.id] != nil } }
         VStack(spacing: 0) {
             Text(verbatim: title).font(.headline).padding(.top, 18).padding(.bottom, 10)
-            if (entries?.count ?? 0) > 12 {
+            // A filter can hide the last ones, so it has to be there.
+            if (entries?.count ?? 0) > 12 || !filters.isEmpty {
                 HStack(spacing: 8) {
                     EditorSearch(hint: "Search", text: $search, look: kit.look)
                     if !stats.isEmpty {
@@ -533,7 +563,7 @@ struct EditorPicker: View {
                 }.padding(.horizontal, 16).padding(.bottom, 10)
             }
             if entries == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if shown.isEmpty { Text("Nothing found").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if shown.isEmpty { Text(entries?.isEmpty == true && !without.isEmpty ? "Everything is here already" : "Nothing found").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
             else {
                 ScrollViewReader { scroll in
                     List {
@@ -545,9 +575,13 @@ struct EditorPicker: View {
                         }
                     }.modifier(PlainRows()).id(order.by + (order.turned ? "-" : "+")).onAppear { if let now, shown.count > 12, order.by.isEmpty { scroll.scrollTo(now, anchor: .center) } }
                 }
+                if let addAll, shown.count > 1 {
+                    PillButton(title: "Add All \(shown.count)", look: kit.look, style: .filled, height: ButtonHeight.main, wide: true) { addAll(shown) }.padding(.horizontal, 16).padding(.vertical, 12)
+                        .overlay(alignment: .top) { EditorDivider(look: kit.look) }
+                }
             }
         }
-        .frame(minWidth: 320, idealWidth: 460, minHeight: 200, idealHeight: min(600, CGFloat((entries?.count ?? 6) * 54 + 80)))
+        .frame(minWidth: 320, idealWidth: 460, minHeight: 200, idealHeight: min(600, CGFloat((entries?.count ?? 6) * 54 + (addAll == nil ? 80 : 154))))
         .presentationBackground(kit.look.raised).presentationDetents([.medium, .large])
         .task { if options == nil, list == nil, let load { loaded = await load() ?? [] } }
     }

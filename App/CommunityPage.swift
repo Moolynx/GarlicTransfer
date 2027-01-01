@@ -481,9 +481,10 @@ struct CommunityPage:View {
                     else {Text("Prepare encrypts it for your account and opens the upload. Import lets you edit it first.")}
                 }.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
-            let buttons=HStack(spacing:10) {
-                PillButton(title:"Import",look:look,wide:!wide) {go(way,edit:true)}.disabled(!ready)
-                PillButton(title:"Prepare for My PS5",look:look,style:.filled,wide:!wide) {go(way,edit:false)}.disabled(!ready || way.nobody || !model.signedIn)
+            // In a narrow window they share the whole line.
+            let side=wide ? AnyLayout(EvenRow(spacing:10)) : AnyLayout(HStackLayout(spacing:10)),buttons=side {
+                PillButton(title:"Import",look:look,wide:true) {go(way,edit:true)}.disabled(!ready)
+                PillButton(title:"Prepare for My PS5",look:look,style:.filled,wide:true) {go(way,edit:false)}.disabled(!ready || way.nobody || !model.signedIn)
             }
             Group {
                 if wide {HStack(spacing:18) {words.frame(maxWidth:.infinity,alignment:.leading);buttons.fixedSize()}}
@@ -551,9 +552,9 @@ struct CommunityPage:View {
                     if model.signedIn {SearchField(text:$search,focus:$searching,look:look,hint:"Search any PS5 game",height:44).disabled(store.fetching).opacity(store.fetching ? 0.45 : 1)}
                 }
                 trouble
-                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions)}
+                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).transition(Motion.card)}
                 panels
-            }.padding(.horizontal,padding).padding(.top,8).padding(.bottom,16)
+            }.padding(.horizontal,padding).padding(.top,8).padding(.bottom,16).animation(Motion.glide,value:PadNotices.shown(model))
         }
         .frame(minWidth:0,maxWidth:.infinity)
         .onGeometryChange(for:CGSize.self) {space in space.size} action:{value in room=value}

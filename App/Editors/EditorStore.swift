@@ -24,7 +24,18 @@ struct EditorInfo: Codable, Equatable {
 struct FileSummary: Codable, Equatable {
     let name, detail: String
     let order: Double?
+    /// When the game saved it, in a form that sorts by itself.
     let saved: String?
+}
+extension FileSummary {
+    /// An editor can also say the date as seconds since 1970, in UTC.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        name = try box.decode(String.self, forKey: .name)
+        detail = try box.decode(String.self, forKey: .detail)
+        order = try box.decodeIfPresent(Double.self, forKey: .order)
+        if let seconds = try? box.decodeIfPresent(Double.self, forKey: .saved) { saved = Date(timeIntervalSince1970: seconds).formatted(.iso8601) } else { saved = try box.decodeIfPresent(String.self, forKey: .saved) }
+    }
 }
 
 /// The editors of the folder "Editors" on GitHub. What was used once stays here, for a time without internet.
@@ -44,9 +55,12 @@ struct FileSummary: Codable, Equatable {
     /// The editor the engine has read.
     private var loaded = "", life = 0
     /// The last one it was given, also when it had to start again.
-    private var used = ""
-    /// A save is open. Its editor never changes until it is closed.
-    var held = false
+    private var used: EditorFile?
+    /// A save is open. Its editor only changes when its page says so.
+    private var held = false
+    /// Came from GitHub while a save is open.
+    @Published private(set) var newer: EditorFile?
+    private var refreshing = Set<String>()
     private var checked = Date.distantPast
     private var checking: Task<Void, Never>?
     private var preparing: [String: Task<EditorInfo?, Never>] = [:]
@@ -61,6 +75,9 @@ struct FileSummary: Codable, Equatable {
     init() {
         if let data = try? Data(contentsOf: folder.appendingPathComponent("list.json")), let value = try? JSONDecoder().decode(Kept.self, from: data) { kept = value }
         if let data = try? Data(contentsOf: notes), let value = try? JSONDecoder().decode([String: FileSummary].self, from: data) { summaries = value }
+        // Editors that were replaced since the app started last time.
+        let names = Set(kept.here.values.map { $0.sha + ".js" })
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "js" && !names.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
     }
     private func write() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -80,11 +97,10 @@ struct FileSummary: Codable, Equatable {
         games[game] = .some(found?.game)
         return found
     }
+    /// The one that is used right now. GitHub may have a newer one already.
+    private func current(_ game: String) -> EditorFile? { file(for: game).map { kept.here[$0.game] ?? $0 } }
     /// What is known about the editor of a game. Nil without one.
-    func info(for game: String) -> EditorInfo? {
-        guard let file = file(for: game) else { return nil }
-        return kept.infos[file.sha] ?? kept.here[file.game].flatMap { kept.infos[$0.sha] }
-    }
+    func info(for game: String) -> EditorInfo? { current(game).flatMap { kept.infos[$0.sha] } }
 
     // MARK: Asking GitHub
 
@@ -107,11 +123,11 @@ struct FileSummary: Codable, Equatable {
         return (data, answer)
     }
     /// Looks what is in the folder, at most once a minute. Nothing about the user or the saves is sent.
-    private func check() async {
+    private func check(wait: TimeInterval = 5) async {
         if let checking { return await checking.value }
         guard Date().timeIntervalSince(checked) > 60 else { return }
         let work = Task {
-            guard let (data, answer) = try? await ask("/contents/Editors", kind: "application/vnd.github+json", tag: kept.list.isEmpty ? nil : kept.tag, wait: 5) else { return }
+            guard let (data, answer) = try? await ask("/contents/Editors", kind: "application/vnd.github+json", tag: kept.list.isEmpty ? nil : kept.tag, wait: wait) else { return }
             if answer.statusCode == 304 { checked = Date(); return }
             guard answer.statusCode == 200, let list = try? EditorFile.list(data) else { return }
             checked = Date()
@@ -120,44 +136,82 @@ struct FileSummary: Codable, Equatable {
             kept.tag = answer.value(forHTTPHeaderField: "ETag")
             games = [:]
             let old = kept.here.values.filter { file in !list.contains { $0.game == file.game } }
-            for file in old { forget(file) }
+            for file in old { kept.here[file.game] = nil; kept.infos[file.sha] = nil }
             write()
         }
         checking = work
         await work.value
         checking = nil
     }
-    private func forget(_ file: EditorFile) {
-        kept.here[file.game] = nil
-        kept.infos[file.sha] = nil
-        try? FileManager.default.removeItem(at: place(file))
-    }
+    private func isHere(_ file: EditorFile) -> Bool { FileManager.default.fileExists(atPath: place(file).path) }
     private func fetch(_ file: EditorFile) async -> Bool {
-        if kept.here[file.game] == file, FileManager.default.fileExists(atPath: place(file).path) { return true }
+        if isHere(file) { return true }
         guard let (data, answer) = try? await ask("/git/blobs/" + file.sha, kind: "application/vnd.github.raw+json", wait: 20), answer.statusCode == 200, file.isContent(data) else { return false }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard (try? data.write(to: place(file), options: .atomic)) != nil else { return false }
-        if let old = kept.here[file.game], old != file { forget(old) }
+        return (try? data.write(to: place(file), options: .atomic)) != nil
+    }
+    /// From now on this is the editor of its game. The file of the last one goes when the app starts again, because something may still read it.
+    private func take(_ file: EditorFile) {
+        guard kept.here[file.game] != file else { return }
+        if let old = kept.here[file.game] { kept.infos[old.sha] = nil }
         kept.here[file.game] = file
         write()
-        return true
+    }
+    /// Looks for a newer editor while the one that is here works already.
+    private func refresh(_ game: String) {
+        guard refreshing.insert(game).inserted else { return }
+        Task {
+            defer { refreshing.remove(game) }
+            // Nobody waits for this one, so a slow connection gets its time.
+            await check(wait: 30)
+            guard let file = file(for: game), kept.here[file.game] != file, await fetch(file) else { return }
+            if held { newer = file } else { take(file); _ = await prepare(game) }
+        }
     }
 
-    /// Looks for a newer editor and reads it. Nil when the game has none, or none that this app can read.
+    // MARK: While a save is open
+
+    /// Reads the editor of a game for a save that opens now. It stays the same until the page takes a newer one or closes.
+    func open(_ game: String) async -> EditorInfo? {
+        let info = await prepare(game)
+        if info == nil { used = nil }
+        if !Task.isCancelled { held = true }
+        return info
+    }
+    /// Nothing was changed yet, so the page can go on with the newer one.
+    func takeNewer() {
+        guard let file = newer else { return }
+        newer = nil
+        take(file)
+        used = file
+    }
+    func close() {
+        held = false
+        guard let file = newer else { return }
+        newer = nil
+        take(file)
+        Task { _ = await prepare(file.game) }
+    }
+
+    /// Reads the editor of a game. One that is here is used at once, and GitHub is asked meanwhile.
+    /// Nil when the game has none, or none that this app can read.
     func prepare(_ game: String) async -> EditorInfo? {
         if let running = preparing[game] { return await running.value }
         let work = Task { () -> EditorInfo? in
             if held {
-                guard let file = kept.here.values.first(where: { $0.sha == used }) else { return nil }
-                return await load(file)
+                guard let used else { return nil }
+                return await load(used)
             }
+            if let file = current(game), isHere(file), let info = await load(file) { take(file); refresh(game); return info }
+            // As far as anybody knows, there is none.
+            if !kept.list.isEmpty, file(for: game) == nil { refresh(game); return nil }
             await check()
-            guard var file = file(for: game) else { return nil }
-            if !(await fetch(file)) {
-                // Without internet the one from before still works.
-                guard let old = kept.here[file.game], FileManager.default.fileExists(atPath: place(old).path) else { return nil }
-                file = old
+            guard let file = file(for: game), await fetch(file) else {
+                // A slow answer does not hold up the save. The page changes to the editor when it is here.
+                refresh(game)
+                return nil
             }
+            take(file)
             return await load(file)
         }
         preparing[game] = work
@@ -168,7 +222,7 @@ struct FileSummary: Codable, Equatable {
     private func load(_ file: EditorFile) async -> EditorInfo? {
         if loaded == file.sha, engine.running, engine.life == life, let known = kept.infos[file.sha] { return known }
         loaded = ""
-        used = file.sha
+        used = file
         do {
             let info: EditorInfo = try await engine.ask("load", try await engine.offer(place(file), editor: true))
             loaded = file.sha
@@ -187,7 +241,7 @@ struct FileSummary: Codable, Equatable {
     /// The same file in a later copy of the save has the same key, so it is read once.
     private func key(_ file: SaveFile, _ entry: SaveEntry) -> String {
         let place = file.date.map { String(Int64($0.timeIntervalSince1970 * 1000)) } ?? entry.id.uuidString
-        return [self.file(for: entry.gameID)?.sha ?? "", entry.slot, file.path, String(file.bytes), place].joined(separator: "|")
+        return [current(entry.gameID)?.sha ?? "", entry.slot, file.path, String(file.bytes), place].joined(separator: "|")
     }
     func summary(_ file: SaveFile, of entry: SaveEntry) -> FileSummary? { summaries[key(file, entry)].flatMap { $0.name.isEmpty ? nil : $0 } }
 
@@ -197,7 +251,7 @@ struct FileSummary: Codable, Equatable {
     /// again whenever something on it changes, so the answer is kept.
     func newest(_ files: [SaveFile], of entry: SaveEntry) -> SaveFile? {
         // An editor that is known but not read yet cannot say which files are its own.
-        let editor = info(for: entry.gameID) == nil ? "" : file(for: entry.gameID)?.sha ?? ""
+        let editor = info(for: entry.gameID) == nil ? "" : current(entry.gameID)?.sha ?? ""
         if let last = newest[entry.id], last.known == summaries.count, last.editor == editor, last.files == files { return last.file }
         let file = findNewest(files, of: entry)
         newest[entry.id] = Newest(files: files, editor: editor, known: summaries.count, file: file)

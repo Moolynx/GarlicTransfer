@@ -129,7 +129,7 @@ struct GamesList:View {
         ScrollViewReader {(scroll:ScrollViewProxy) in
             List {
                 PullRoom(store:pull).plainRow(0)
-                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).padding(.vertical,8).plainRow(padding)}
+                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).transition(Motion.card).padding(.vertical,8).plainRow(padding)}
                 heading.plainRow(padding)
                 ForEach(games) {game in
                     gameRow(game).overlay(alignment:.top) {Rectangle().fill(look.line).frame(height:1)}
@@ -139,7 +139,7 @@ struct GamesList:View {
                 if games.isEmpty {ContentUnavailableView("Nothing matches your search",systemImage:"magnifyingglass").padding(.top,60).frame(maxWidth:.infinity).plainRow(padding)}
                 else {ListHint(text:picking ? "Tick what you want." : "Tap a game to see its saves. Hold it for more.").plainRow(padding)}
             }
-            .modifier(PlainRows()).opacity(settled ? 1 : 0)
+            .modifier(PlainRows()).animation(Motion.glide,value:PadNotices.shown(model)).opacity(settled ? 1 : 0)
             .overlay(alignment:.top) {PullWords(store:pull,look:look)}
             .onAppear {comeBack(scroll)}
         }

@@ -2,6 +2,29 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.6.1
+
+1 January 2027, based on GarlicTransfer 0.4.38
+
+**Editors**
+- **Numbers and texts** have no box any more, only a thin line below them. It turns gold while you type.
+- **The minus is on the left and the plus on the right**, everywhere. On a page, both were on the left.
+- Groups, entries and long lists move in and out, and added and deleted rows glide.
+- **Add All** adds everything a list shows, with its search and filters, where each thing can exist only once. What is there already is not offered any more.
+- **A save opens at once.** The app looks for a newer editor meanwhile and no longer waits for the answer.
+- For editors: the date of a save can also be a number in UTC, and `tried` can be a single value.
+
+**Windows and Buttons**
+- Questions, messages and bars all come in and go the same way. With Reduce Motion, they only fade.
+- Two buttons side by side are equally wide, and **Disconnect from PS5** is now **Disconnect**.
+
+**Covers**
+- When two fingers zoom the covers, the top left corner stays where it is, with the same cover in it.
+
+**Import from PS5**
+- A game stays in **Pick Your Games** after its import, with a green check mark.
+- **Last Copied** is remembered by itself. Before, an older date could come back.
+
 ## 1.6.0
 
 1 January 2027, based on GarlicTransfer 0.4.37

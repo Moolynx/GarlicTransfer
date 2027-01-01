@@ -6,13 +6,7 @@ Everything there is to know about GarlicTransfer, in one place: what is planned,
 
 ### Next Version
 
-Collected so far, not built yet.
-
-- [ ] **Bug: the covers slide when two fingers zoom them.** The page is stretched around the place where the fingers start, and the scroll position is not kept when the number of columns changes. The top left corner should stay where it is, with the same cover in it, as in the Photos app.
-- [ ] **Bug: Last Copied in Pick Your Games is not always right.** The date comes from the imported saves that are still on the iPad, so an older one can come back. It should be remembered by itself.
-- [ ] **One Add All for a list.** A table can say that each thing exists only once. The app then does not offer what is already there, and **Add All** adds what the list shows, with its search and filters. It replaces a button for every kind, such as the six in the collection of Assassin's Creed Valhalla.
-- [ ] **Two small things for editors.** The date of a save can also be a number in UTC, and `tried` can be a single value.
-- [ ] **A save opens without waiting for GitHub.** Until now, the app first asks whether there is a newer editor. It could open right away with the one on the iPad and ask in the background. If there is a newer one, the page changes to it, unless something was changed already.
+Nothing is collected yet.
 
 ### Later
 
@@ -24,7 +18,7 @@ Collected so far, not built yet.
 These parts passed their tests on a simulated iPad with a pretend PS5 and a pretend GarlicSaves. They still have to prove themselves on real ones.
 
 - **The editors for Kingdom Come: Deliverance II and Assassin's Creed Valhalla.** Whether every change loads in the game.
-- **Smooth pinch** on a real iPad: how it feels, and whether a longer pause or a larger step is needed.
+- **Two fingers on the covers** of a real iPad: how it feels, and whether the corner really stays.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
 - Shared saves for a game without a save of one's own, or from another region.
@@ -73,7 +67,7 @@ Not tested at all yet:
 
 - Each game is one file in the folder [`Editors`](Editors), and it can be changed without a new version of the app. How one is made is in the [Editor Guide](Editors/Editor%20Guide.md), with a test tool that has the same rules as the app.
 - One game ID is enough, because the app knows the IDs of the other regions.
-- The app looks for a newer file when a game or a save is opened, at most once a minute. Without internet, it uses the last one. While a save is open, its editor stays the same.
+- A save opens at once with the editor on the iPad. Meanwhile the app looks for a newer one, at most once a minute. If there is one, the page changes to it, unless something was changed already. Then it comes with the next save.
 - Every editor has a version, which is shown on its page, such as **Editor 1.0, beta**.
 - An editor runs in a web view without a page and without access to the internet. The app draws the page, so every game looks the same.
 - An editor may offer any value the save can hold. The app warns, and the player decides.
@@ -177,7 +171,8 @@ One name for each thing. If a word is not here, look for the closest one before 
 | Upload to PS5 | Send to PS5 |
 | Uploaded to PS5 | Sent to your PS5, On its way |
 | Back Up to Cloud | Upload to Cloud |
-| Disconnect from PS5 | Finish |
+| Disconnect. Its question is **Disconnect from PS5?** | Finish |
+| Imported just now, for a game that came over in this connection | |
 
 ### Jobs
 
@@ -288,6 +283,7 @@ In the upload window: **Edited**, **Original**, **Unchanged**, **Uploaded before
 | Hex Editor, where the game has no editor | |
 | Open in Editor | Edit |
 | Max All, or what it raises, such as Max Level | Maximum, Best Values |
+| Add All, with the number of entries | A button for every kind |
 | Outside the limits of the game | Invalid |
 | Not Tested | Never tried, Beta. Beta is for a whole editor |
 
@@ -318,7 +314,7 @@ A colour always has a meaning. Nothing is coloured only to look nice.
 |---|---|---|---|
 | Gold | The main button, and what is picked, edited or shared | `#E6BE63` | `#8F6300` |
 | Orange | Needs your attention, also in the log | `#FFB04D` | `#A34F00` |
-| Red | Deletes or loses something, Stop, Disconnect from PS5, points below zero | `#FF6961` | `#C0281E` |
+| Red | Deletes or loses something, Stop, Disconnect, points below zero | `#FF6961` | `#C0281E` |
 | Green | Done | `#5BD67A` | `#1D7A36` |
 
 - Red buttons are `#B0453B` with white words.
@@ -365,7 +361,8 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 - **Soft:** other steps, such as Hide.
 - **Words only:** small steps, such as Later or Change.
 - **Red:** see Colours.
-- The main button is at the bottom right and takes the room that is left. Stop or Cancel is on its left.
+- The main button is at the bottom right. Stop or Cancel is on its left.
+- **Two buttons side by side are equally wide,** as wide as the longer one needs. The length of a word must not make one of them look more important. If both do not fit, they stand below each other.
 - A button that cannot be used yet is grey, and a line nearby says why.
 
 ### Menus
@@ -395,6 +392,25 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 - **Several answers:** one row for each, with a line below it that says what it does. Cancel is at the bottom.
 - The button has the name of the action, such as Delete or Restore. It never says Yes.
 - **Only to know:** a single OK.
+
+### Motion
+
+One set of times for everything, in `Motion` in [`App/Rules.swift`](App/Rules.swift). Movement shows where something comes from, and is over before anybody waits for it.
+
+| What | How | Seconds |
+|---|---|---|
+| A question or a notice comes | The page behind it darkens, the box fades in and grows from 94 % | 0.2 |
+| It goes | It only fades | 0.15 |
+| The bar at the bottom, the bar while selecting | From the lower edge | 0.2 |
+| Messages above the saves, the frame for dropped files | As a question | 0.2 |
+| Rows that open and close, such as dates, Details and the headings of long lists | They glide, and what is below moves along | 0.25 |
+| The minus and plus of a number | They come out of the number and go back into it | 0.2 |
+| Another group in the editor | It fades | 0.25 |
+| An entry or a long list in the editor | In from the right, back from the left | 0.25 |
+
+- Windows, the page of the editor and menus of the system come in the way iPadOS does it. Changing between whole pages has no movement.
+- **Two fingers on the covers** change their size as in the Photos app. The top left corner stays where it is, with the same cover in it. Further down the page, the row with that cover stays at the top, because the first cover of a row depends on the number of columns.
+- With **Reduce Motion** in the settings of the iPad, everything only fades.
 
 ### Long Jobs
 
@@ -430,6 +446,7 @@ Every window that lists steps uses the same signs:
 - **The search** covers the files of all dates. A file that is the same in several copies is listed once.
 - **Files** is a page of its own, with the names, dates and sizes of all files of one save.
 - **Swiping:** to the left is Delete, which asks first. To the right are Files and Export.
+- **Pick Your Games** keeps a game in the list after its import, with a green check mark and **Imported just now**. It cannot be picked again until the next connection. **Last Copied** is remembered by itself, so it stays right when the import is deleted.
 - **Long lists of the same kind are a tree.** Tapping one opens it and closes the other. One is picked, and one set of buttons is at the bottom, such as in Import from Cloud.
 - **Select Saves** is in Manage. Selecting a date takes all its saves, also when it is closed.
 - Deleting is always the last line of a menu, in red and set apart.
@@ -441,10 +458,14 @@ Every window that lists steps uses the same signs:
 - The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a menu.
 - A list with up to eight entries stands on the page of its group, and so does a longer one if it is the only list there. Other long ones get a page of their own.
 - A long list with three or more headings opens and closes them, as a tree does. With more than 60 entries, they start closed. A search opens what it finds.
-- **A number is a small box that only shows its value.** A tap opens the keyboard with the number selected, and a minus and a plus appear beside the box: on both sides in a list, and to the left on a page, where the box ends at the edge. Their place is always free, so nothing moves for that. All boxes of a column or a page are the same width. A tap on them is one step, and holding runs to the limit of the game in about two seconds. More than that has to be typed. The keyboard stays until a tap somewhere else.
-- **A drop-down has no box,** only its value and an arrow. The grey text of a value that cannot be changed has no arrow.
-- A slider is only there when the editor asks for it. It stands beside the box.
+- **A number has no box, only a thin grey line below it.** A tap opens the keyboard with the number selected, and the line turns gold and a little thicker. It is red when the value does not fit. The **minus is on the left and the plus on the right**, on a page as in a list. They are only there while somebody types, but their place is always free, so the number never moves.
+- All numbers of a column or a page are equally wide. A tap on the minus or plus is one step, and holding runs to the limit of the game in about two seconds. More than that has to be typed. The keyboard stays until a tap somewhere else.
+- **A text looks the same:** centred, with a line as wide as that of a number on a page. Both grow when the text is longer.
+- **Hours and minutes** stand close together. The plus of the hours and the minus of the minutes share one place, because only one of them is open.
+- **A drop-down has no line,** only its value and an arrow. The grey text of a value that cannot be changed has no arrow.
+- A slider is only there when the editor asks for it. It stands beside the number.
 - A section has a small heading with a gap above it. **Max All** is at its right end. A short list has its buttons beside its heading, a long one beside its search.
+- **Add** opens a list with a search. If each thing can exist only once, the list leaves out what is there already, and **Add All** at its end adds everything it shows, with the search and the filters. That is one change, so one Undo takes it back.
 - Explanations are behind an ⓘ and open below the name. They are not in a window, so the control stays in sight.
 - Notes of the editor are green, orange or red. The app has the colours, and the words say everything without them.
 - A row shows two values that can be changed at once. The arrow opens everything else in it.

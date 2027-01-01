@@ -199,7 +199,7 @@ struct RegionWindow:View {
         return model.gameEntries().first{$0.id==destination}?.entries.filter{$0.editable != nil} ?? []
     }
     @ViewBuilder private var helpPart:some View {
-        Button {helping.toggle()} label:{
+        Button {withAnimation(Motion.glide) {helping.toggle()}} label:{
             HStack {
                 VStack(alignment:.leading,spacing:4) {
                     Text("If the Game Does Not Load It").font(.callout.weight(.medium)).foregroundStyle(Color.primary)

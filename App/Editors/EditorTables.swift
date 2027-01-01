@@ -11,7 +11,7 @@ struct EditorTableRows: View {
     /// The heading of the list, when it is not that of the page.
     let title: EditorTitle?
     @State private var adding = false
-    @State private var added: EditorSheet.Entry?
+    @State private var added: [EditorSheet.Entry] = []
     private static let choice: CGFloat = 120, toggle: CGFloat = 58
 
     init(kit: EditorKit, table: EditorSession.Table, control: EditorSheet.Control, title: EditorTitle?) {
@@ -119,7 +119,7 @@ struct EditorTableRows: View {
     private func turn(_ row: EditorRow, _ all: [EditorRow]) {
         var open = place.open[key] ?? (all.count > 60 ? [] : Set(all.map(\.id)))
         if open.contains(row.id) { open.remove(row.id) } else { open.insert(row.id) }
-        withAnimation(.snappy(duration: 0.25)) { place.open[key] = open }
+        withAnimation(Motion.glide) { place.open[key] = open }
     }
 
     // MARK: Adding and deleting
@@ -137,6 +137,19 @@ struct EditorTableRows: View {
                 if let id = session.added, let row = session.rows[table]?.first(where: { $0.id == id }), opens(row) { place.path.append(.row(table, id, name(row))) }
             }
         }
+    }
+    /// Everything the list showed, as one change.
+    private func addAll(_ entries: [EditorSheet.Entry]) {
+        kit.careful(control.warning, key, control.name) {
+            kit.careful(entries.map { ($0.name, $0.warning) }, key + "|all", "Add All") {
+                Task { if await session.change("adds", table.path, values: entries.map(\.value), outer: table.outer) { place.search[key] = nil } }
+            }
+        }
+    }
+    /// What exists only once and is there already.
+    private func had(_ all: [EditorRow]) -> Set<EditorValue> {
+        guard control.once == true, let first else { return [] }
+        return Set(control.had ?? []).union(all.compactMap { $0.cells[first.id] })
     }
     private func remove(_ row: EditorRow) {
         let go: @MainActor () -> Void = { Task { await session.change("remove", table.path, row: row.id, outer: table.outer) } }
@@ -178,11 +191,11 @@ struct EditorTableRows: View {
         if control.add == true {
             PillButton(title: "Add", look: look, height: ButtonHeight.row) { if first?.kind == "choice", first?.list != nil { adding = true } else { add(nil) } }
                 .popover(isPresented: $adding) {
-                    EditorPicker(kit: kit, title: "Add " + (first?.name ?? control.name), list: first?.list, options: nil, now: nil) { entry in added = entry; adding = false }
+                    EditorPicker(kit: kit, title: "Add " + (first?.name ?? control.name), list: first?.list, options: nil, now: nil, without: had(all), addAll: control.once == true ? { added = $0; adding = false } : nil) { entry in added = [entry]; adding = false }
                         .onDisappear {
-                            guard let entry = added else { return }
-                            added = nil
-                            kit.careful(entry.warning, key + "|" + entry.value.words, entry.name) { add(entry.value) }
+                            let new = added
+                            added = []
+                            if new.count > 1 { addAll(new) } else if let entry = new.first { kit.careful(entry.warning, key + "|" + entry.value.words, entry.name) { add(entry.value) } }
                         }
                 }
         }
@@ -244,7 +257,7 @@ struct EditorTableRows: View {
             if plain, tree == nil, let folds = EditorFolds(all.filter { !session.isHidden($0, in: table, tags) }, shown: shown, searching: searching, open: place.heads[key], heading: \.group) {
                 ForEach(folds.lines) { part in
                     switch part {
-                    case .head(let name, let count): EditorFold(name: name, count: count, open: folds.open.contains(name), fixed: searching, look: look) { withAnimation(.snappy(duration: 0.25)) { place.heads[key] = folds.turned(name) } }.plainRow(22)
+                    case .head(let name, let count): EditorFold(name: name, count: count, open: folds.open.contains(name), fixed: searching, look: look) { withAnimation(Motion.glide) { place.heads[key] = folds.turned(name) } }.plainRow(22)
                     case .item(let row): line(row, all, tree: nil, tags, boxes, heading: row.group).padding(.leading, row.group == nil ? 0 : EditorFold.inset).plainRow(22)
                     }
                 }
@@ -308,8 +321,10 @@ struct EditorFlagRows: View {
         EditorFilterMenu(filters: kit.filters(entries, control.list), info: session.info, place: place, look: kit.look)
         if control.all != false {
             let off = shown.filter { !on.contains($0.value) }, lit = shown.filter { on.contains($0.value) }
-            PillButton(title: "All On", look: kit.look, height: ButtonHeight.row) { turnAll(off, true) }.disabled(off.isEmpty)
-            PillButton(title: "All Off", look: kit.look, height: ButtonHeight.row) { turnAll(lit, false) }.disabled(lit.isEmpty)
+            EvenRow(spacing: 8) {
+                PillButton(title: "All On", look: kit.look, height: ButtonHeight.row, wide: true) { turnAll(off, true) }.disabled(off.isEmpty)
+                PillButton(title: "All Off", look: kit.look, height: ButtonHeight.row, wide: true) { turnAll(lit, false) }.disabled(lit.isEmpty)
+            }
         }
     }
     var body: some View {
@@ -323,7 +338,7 @@ struct EditorFlagRows: View {
         if let folds = EditorFolds(all, shown: shown, searching: !words.isEmpty, open: place.heads[control.id], heading: \.group) {
             ForEach(folds.lines) { part in
                 switch part {
-                case .head(let name, let count): EditorFold(name: name, count: count, open: folds.open.contains(name), fixed: !words.isEmpty, look: kit.look) { withAnimation(.snappy(duration: 0.25)) { place.heads[control.id] = folds.turned(name) } }.plainRow(22)
+                case .head(let name, let count): EditorFold(name: name, count: count, open: folds.open.contains(name), fixed: !words.isEmpty, look: kit.look) { withAnimation(Motion.glide) { place.heads[control.id] = folds.turned(name) } }.plainRow(22)
                 case .item(let entry): line(entry, on.contains(entry.value)).padding(.leading, entry.group == nil ? 0 : EditorFold.inset).plainRow(22)
                 }
             }
@@ -449,7 +464,7 @@ struct EditorGroupPage: View {
         return EditorTitle(name: control.name, detail: control.detail, help: control.help, note: control.note, key: control.id, beta: isBeta(control), untested: control.untested == true)
     }
     @ViewBuilder private var controls: some View {
-        let here = here, box = box(group.controls.map { ($0, $0.value) })
+        let here = here, box = max(EditorKit.page, box(group.controls.map { ($0, $0.value) }))
         EditorHeading(title: .init(name: group.name, detail: group.detail, help: group.help, note: group.note, key: "group|" + group.name, untested: group.untested == true), place: place, look: look).plainRow(22)
         ForEach(Array(group.controls.enumerated()), id: \.element.id) { index, control in
             let starts = control.section != (index > 0 ? group.controls[index - 1] : nil)?.section
@@ -494,6 +509,7 @@ struct EditorGroupPage: View {
     @ViewBuilder private func row(_ table: EditorSession.Table, _ id: EditorValue) -> some View {
         if let control = control(table.path), let row = session.rows[table]?.first(where: { $0.id == id }) {
             let columns = (control.columns ?? []).filter { $0.line != true }, tags = place.hidden(session.info), box = box(columns.map { ($0, row.cells[$0.id]) })
+            let first = control.columns?.first, had = control.once == true ? Set(control.had ?? []).union((session.rows[table] ?? []).compactMap { row in first.flatMap { row.cells[$0.id] } }) : []
             ForEach(columns) { column in
                 let path = table.path + [column.id]
                 Group {
@@ -511,7 +527,7 @@ struct EditorGroupPage: View {
                         HStack(spacing: 20) {
                             words(column, path, row: id, value: value)
                             Spacer(minLength: 0)
-                            EditorValueControl(kit: kit, path: path, row: id, control: column, value: value, shown: row.names[column.id], box: box)
+                            EditorValueControl(kit: kit, path: path, row: id, control: column, value: value, shown: row.names[column.id], box: box, without: column.id == first?.id ? had : [])
                         }.padding(.vertical, 10).frame(minHeight: 60)
                     }
                 }.overlay(alignment: .top) { EditorDivider(look: look) }.plainRow(22)
@@ -532,7 +548,19 @@ struct EditorGroupPage: View {
             }.foregroundStyle(.secondary).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.top, 8)
     }
+    /// Another group fades in. What is opened comes from the right, and the page before it comes back from the left.
+    private var arrival: AnyTransition {
+        let from: CGFloat = place.way == .into ? 36 : place.way == .back ? -36 : 0
+        return .asymmetric(insertion: Motion.isReduced || from == 0 ? .opacity : .offset(x: from).combined(with: .opacity), removal: .opacity)
+    }
     var body: some View {
+        // Another page begins at its top.
+        let page = group.name + place.path.map(\.title).joined(separator: "/")
+        ZStack { list.id(page).transition(arrival) }.animation(Motion.turn, value: page)
+            .modifier(PanelCard(look: look))
+            .onChange(of: tables, initial: true) { _, now in session.need(now) }
+    }
+    private var list: some View {
         List {
             if let stop = place.path.last {
                 back.padding(.bottom, -14).plainRow(22)
@@ -545,9 +573,5 @@ struct EditorGroupPage: View {
             } else { controls }
         }
         .modifier(PlainRows()).scrollDismissesKeyboard(.interactively).contentMargins(.bottom, 24, for: .scrollContent)
-        // Another page begins at its top.
-        .id(group.name + place.path.map(\.title).joined(separator: "/"))
-        .modifier(PanelCard(look: look))
-        .onChange(of: tables, initial: true) { _, now in session.need(now) }
     }
 }

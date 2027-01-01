@@ -74,10 +74,24 @@ struct EditorPage: View {
         return library.present(copy)
     }
     private func start() async {
-        info = await store.prepare(request.game)
+        info = await store.open(request.game)
         await go(request.copy, request.path, tab: nil)
-        if !Task.isCancelled { store.held = true }
     }
+    /// The editor on GitHub is newer than the one this save was opened with. As long as nothing was changed, the page goes on with it.
+    private func renew() async {
+        guard store.newer != nil, ready, !dirty, place.typing.owner == nil, question == nil, session.draft == nil else { return }
+        store.takeNewer()
+        place.path = []
+        if tab == .editor {
+            ready = false
+            await show(.editor)
+            ready = true
+        } else {
+            info = await store.prepare(request.game)
+            refused = info == nil || info?.fits(name) == true ? nil : Self.other
+        }
+    }
+    private static let other = "The editor of this game is not made for this file."
     /// Opens another file. Without a path it is the newest one of the save.
     private func go(_ copy: UUID, _ path: String?, tab wanted: Tab?) async {
         ready = false
@@ -93,16 +107,17 @@ struct EditorPage: View {
         if let entry { store.look([(file, entry)], model: model) }
         await show(info?.fits(file.name) == true ? wanted ?? .editor : .advanced)
         ready = true
+        await renew()
     }
     /// Reads the file again for one of the two tabs, because the other one may have changed it.
     private func show(_ next: Tab) async {
         panel = nil
         do {
             let url = try await address()
-            refused = info == nil || info?.fits(name) == true ? nil : "The editor of this game is not made for this file."
-            if next == .editor, let info {
-                // It had to stop, or another game was open before.
-                _ = await store.prepare(request.game)
+            refused = info == nil || info?.fits(name) == true ? nil : Self.other
+            // It had to stop, or another game was open before, or there is a newer one.
+            if next == .editor, let info = await store.prepare(request.game) ?? info {
+                self.info = info
                 let game = request.game
                 await session.open(url, key: copy.uuidString + "|" + path, info: info, engine: store.engine) { [store] in await store.prepare(game) != nil }
                 if case .closed(let words) = session.state { refused = words } else { tab = .editor; return }
@@ -168,7 +183,7 @@ struct EditorPage: View {
                 .frame(maxWidth: .infinity, minHeight: 40).background { if tab == value { Capsule().fill(Color.primary.opacity(0.16)) } }.contentShape(Capsule())
         }.buttonStyle(.plain).disabled(off || !ready).accessibilityAddTraits(tab == value ? .isSelected : [])
     }
-    private var tabs: some View { HStack(spacing: 0) { half("Editor", .editor); half("Advanced", .advanced) }.padding(3).background(Capsule().fill(look.raised)) }
+    private var tabs: some View { HStack(spacing: 0) { half("Editor", .editor); half("Advanced", .advanced) }.padding(3).background(Capsule().fill(look.raised)).animation(Motion.come, value: tab) }
     private var saveWords: LocalizedStringKey {
         guard tab == .editor, session.changes > 0, width >= 700 else { return "Save" }
         return session.changes == 1 ? "Save 1 Change" : "Save \(session.changes) Changes"
@@ -198,7 +213,7 @@ struct EditorPage: View {
                 }
             }
             if dirty { PillButton(title: saveWords, look: look, style: .filled) { save() }.keyboardShortcut("s", modifiers: .command).disabled(model.busy || session.working) }
-        }.animation(.easeOut(duration: 0.15), value: dirty)
+        }.comes(dirty)
     }
     private var top: some View {
         VStack(spacing: 10) {
@@ -315,12 +330,13 @@ struct EditorPage: View {
             if !tight { box }
             if ready, tab == .editor, !session.warning.isEmpty { line(session.warning, orange: true) }
             if ready, tab == .advanced, let refused { line(refused, orange: false) }
-            Group {
-                if !ready { ProgressView() }
+            // Editor and Advanced fade into each other.
+            ZStack {
+                if !ready { ProgressView().transition(.opacity) }
                 else if let problem { ContentUnavailableView { Label("This save cannot be opened", systemImage: "doc") } description: { Text(verbatim: problem) } }
-                else if tab == .editor { controls }
-                else { HexEditor(model: model, editor: hex, look: look, panel: $panel) { question = $0 } }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                else if tab == .editor { controls.transition(.opacity) }
+                else { HexEditor(model: model, editor: hex, look: look, panel: $panel) { question = $0 }.transition(.opacity) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).comes(ready)
         }
         .padding(.horizontal, padding).padding(.top, 14).padding(.bottom, 16)
         .background(look.ground.ignoresSafeArea()).tint(look.accent)
@@ -330,7 +346,8 @@ struct EditorPage: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .task { await start() }
-        .onDisappear { store.held = false }
+        .onDisappear { store.close() }
+        .onChange(of: store.newer) { _, _ in Task { await renew() } }
         // Refine Search goes on with another save.
         .onChange(of: hex.copy) { _, now in if tab == .advanced, now != copy { copy = now; path = hex.path; model.listFiles(now) } }
         .onChange(of: session.notice) { _, notice in if let notice { question = .notice("Editor", notice); session.notice = nil } }
@@ -396,7 +413,7 @@ private struct EditorFileBox: View {
             heading("Older")
             ForEach(order, id: \.self) { name in
                 let mine = zip(files, names).filter { ($0.1 ?? "Other Files") == name }.map(\.0), on = open == name
-                Button { withAnimation(.snappy(duration: 0.2)) { open = on ? nil : name } } label: {
+                Button { withAnimation(Motion.glide) { open = on ? nil : name } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(on ? 90 : 0)).accessibilityHidden(true)
                         Text(verbatim: name).font(.callout.weight(.medium)).lineLimit(1)

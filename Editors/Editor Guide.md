@@ -154,7 +154,7 @@ summary: { name: "quest", detail: ["played", "region"], order: "save-number" }
 | `name` | Yes | The main line, such as the quest or the place |
 | `detail` | No | The second line, such as the play time. Several are joined by commas |
 | `order` | No | A number that is higher in a newer file. The newest is shown first |
-| `saved` | No | When the player saved, as `2026-12-31T09:49`. Used for the order if there is no `order` |
+| `saved` | No | When the player saved, as `2026-12-31T09:49` or as a number, the seconds since 1970 in UTC (app 1.6.1). Used for the order if there is no `order` |
 
 Each field names a control, also one of the kind `info`. The app has to open every file for this. If that takes long, write `summary: "script"`, and the script reads it from the beginning of the file:
 
@@ -402,7 +402,7 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 | Kind | Shown as | For |
 |---|---|---|
 | `switch` | Switch | Something that is on or off |
-| `number` | Small box. A tap opens the keyboard, with a minus and a plus beside the box. A slider if the editor asks for one | Money, levels, stats |
+| `number` | The number, with a thin line below it. A tap opens the keyboard, with a minus on the left and a plus on the right. A slider if the editor asks for one | Money, levels, stats |
 | `choice` | Drop-down | One of several, such as the difficulty |
 | `flags` | List of switches with a search field | Many things that are on or off, such as perks, places or recipes |
 | `text` | Text field | Names |
@@ -429,10 +429,10 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 
 - `min` and `max` are required: the lowest and highest value that can be entered. They have to fit in the save. For `u16`, for example, this is 65535, and with `store`, it is the number after the calculation that counts.
 - `game` is what the game itself allows, such as `game: [1, 30]`. Minus, plus and the slider stay in this range, and any other value can still be typed. The app then shows **Outside the limits of the game** and asks once before saving. Leave it out if the game has no limit, or if it is not known.
-- `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows the label **Not Tested** instead. Use one of both.
+- `tried` is for a limit that is not known: the lowest and highest value that was loaded in the game, such as `tried: [1, 999]`. It works like `game`, and the app shows the label **Not Tested** instead. Use one of both. If only one value was ever loaded, it can stand alone, such as `tried: 13` (app 1.6.1).
 - If the limits depend on the save, use `limits: "script"` instead of all of them.
-- A tap on the box opens the keyboard, and a minus and a plus appear at its ends. A tap on them changes the number by one `step`. Holding one runs to the limit of the game.
-- `look: "slider"` adds a slider beside the box. It suits values that are felt more than counted, such as a volume or a walking speed. Without it, there is only the box.
+- A tap on the number opens the keyboard, and a minus appears on the left and a plus on the right. A tap on them changes the number by one `step`. Holding one runs to the limit of the game.
+- `look: "slider"` adds a slider beside the number. It suits values that are felt more than counted, such as a volume or a walking speed. Without it, there is only the number.
 - `step` defaults to 1. For decimals, use for example `0.1`.
 - `unit` is shown after the number, such as `kg`.
 - `store` is explained in [When the Game Counts Differently](#when-the-game-counts-differently).
@@ -507,6 +507,7 @@ The app limits the length automatically. `pattern` can allow only certain charac
 - `info` is a column that can only be read. `action` is a button for this row: `{ id: "repair", name: "Repair", kind: "action", run: "repair" }`. With `can`, a script says in which rows it exists. `flags` cannot be a column.
 - The first column is the name of the row. If it is a `choice`, **Add** opens its list with a search field.
 - `add` holds the bytes of a new row. Take them from a real save. Without `add` or `delete`, the button does not exist.
+- `once: true` beside `add` says that each thing exists only once, see [Add All](#add-all).
 - For `json`, `rows` is `{ path: "inventory" }`, places in columns are paths inside the row, and `new` is an object.
 - With a script, `rows` is `{ script: "items" }`, and `add` is just `true`.
 - Several places to keep things, such as a bag and a chest, are several tables.
@@ -538,6 +539,26 @@ Rows of a table and entries of `flags` with a `group` stand below a heading:
 - What the heading says is not repeated in the line below a name. A column with the kind, such as **Tattoos**, can stay: it is there again when the list is sorted.
 - **Max All**, **All On** and **All Off** also change what is below a closed heading.
 - Older versions than 1.6.0 show the headings, but they stay open.
+
+#### Add All
+
+In some games, each thing exists only once, such as the weapons of a hero. `once` beside `add` says so:
+
+```js
+{ id: "weapons", name: "In the Inventory", kind: "table", rows: { script: "weapons" },
+  add: true, delete: true, once: ["weapons-used"],
+  columns: [
+    { id: "item", name: "Item", kind: "choice", list: "weapons", at: { script: "item" } },
+    …
+  ] }
+```
+
+- **The list of Add leaves out what is there already.** Below it, **Add All** adds everything the list shows at that moment, with its search and its filters. So it replaces a button for every kind.
+- `once: true` looks only in the rows of this table. If the things can be somewhere else, too, such as in the hand of the hero, name the other tables: `once: ["weapons-used"]`. Their first column has to be the same kind of choice.
+- The first column has to be a `choice` with a `list`.
+- **Add All** is one change. It calls `add` for one thing after the other, in the order of the list. If not everything fits, the app adds what does and says how much that was. A script throws an error instead, and then nothing is added.
+- An entry with a `warning` is named before the change.
+- This needs version 1.6.1 of the app. Older versions offer everything and have no **Add All**.
 
 #### Tables Inside Rows
 
@@ -758,9 +779,9 @@ Rules for scripts:
 **Finding an editor**
 
 1. When the player opens a save, the app looks into the folder `Editors` for a file whose name begins with an ID of the game, in any region.
-2. If the file is new or has changed, the app loads it before the save is shown.
-3. The file stays on the iPad. Without internet, or if GitHub does not answer within a few seconds, the app uses the copy it has.
-4. The page shows the version, such as **Editor 1.0, beta**. While a save is open, its editor does not change.
+2. The file stays on the iPad. The next time, the save opens at once with this copy, and the app asks GitHub in the background. Only the first time, it waits for the download.
+3. If GitHub has a newer file, the page changes to it, as long as nothing in the save was changed. Otherwise the newer one is used the next time.
+4. The page shows the version, such as **Editor 1.0, beta**.
 
 **From a save to its editor**
 
@@ -1278,7 +1299,7 @@ class Save {
     if (c.kind === "number" || c.kind === "time") { const { min = 0, max } = await this.limits(c, row); if (value < min || value > max) throw new Error(`${value} is outside ${min} to ${max}.`); if (c.store) { value = value * (c.store.times || 1) + (c.store.plus || 0); if (!this.places(c.at)[0].type?.startsWith("f")) value = Math.round(value); } }
     await this.put(c, value, row);
   }
-  async limits(c, row) { return c.limits === "script" ? this.script.limits(this.model, c.at.script, row) : c; }
+  async limits(c, row) { const l = c.limits === "script" ? await this.script.limits(this.model, c.at.script, row) : c; return l?.tried === undefined || Array.isArray(l.tried) ? l : { ...l, tried: [l.tried, l.tried] }; }
   // For actions: the limit of the game, if the control goes further than the game does.
   async usual(c, which) { const l = await this.limits(c), usual = l.game || l.tried; return usual ? usual[which === "min" ? 0 : 1] : l[which] ?? 0; }
   async options(c, row) { return c.options === "script" ? this.script.options(this.model, c.at.script, row) : c.options || this.lists[c.list]; }
@@ -1302,6 +1323,18 @@ class Save {
       this.b.set(hex(c.add.new), row);
     }
     if (value !== undefined) await this.set(c.columns[0], value, row); return row;
+  }
+  // With `once`: what is there already, also in the other tables it names.
+  async had(c, parent) {
+    const all = [], more = (Array.isArray(c.once) ? c.once : []).map((id) => this.editor.groups.flatMap((g) => g.controls).find((x) => x.id === id));
+    for (const t of [c, ...more]) for (const row of await this.rows(t, t === c ? parent : undefined)) { const v = await this.show(t.columns[0], row); if (v !== undefined && v !== null) all.push(v); }
+    return all;
+  }
+  async addAll(c, values, parent) {
+    const had = new Set(await this.had(c, parent)), want = values.filter((v) => !had.has(v)), most = c.rows.script ? undefined : c.rows.most, room = most ? most - (await this.rows(c, parent)).length : want.length;
+    if (want.length && room < 1) throw new Error("No more entries fit.");
+    for (const v of want.slice(0, room)) await this.add(c, v, parent);
+    return room < want.length ? `Only ${room} of ${want.length} fit` : "";
   }
   async remove(c, row, parent) {
     const r = c.rows; if (r.script) return this.script.remove(this.model, r.script, row, parent);
@@ -1388,7 +1421,9 @@ function checkList(e, n, l) {
 }
 // The limits have to fit into the save, and those of the game into them.
 function range(l, at = l.at) {
-  for (const k of ["game", "tried"]) if (l[k] && !(l[k].length === 2 && l[k][0] < l[k][1] && l[k][0] >= l.min && l[k][1] <= l.max)) return `${k} has to be [lowest, highest], within min and max.`;
+  const game = l.game, tried = l.tried === undefined || Array.isArray(l.tried) ? l.tried : [l.tried, l.tried];
+  if (game && !(game.length === 2 && game[0] < game[1] && game[0] >= l.min && game[1] <= l.max)) return "game has to be [lowest, highest], within min and max.";
+  if (tried && !(tried.length === 2 && tried[0] <= tried[1] && tried[0] >= l.min && tried[1] <= l.max)) return "tried has to be [lowest, highest] or a single value, within min and max.";
   const all = !at ? [] : Array.isArray(at) ? at : isPlace(at) ? [at] : Object.values(at), stored = (v) => Math.round(v * (l.store?.times || 1) + (l.store?.plus || 0));
   for (const a of all) { const [low, high] = RANGE[a.type] || (/^[ui]64$/.test(a.type) ? [a.type === "u64" ? 0 : -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [-Infinity, Infinity]); if (stored(l.min) < low || stored(l.max) > high) return `min and max do not fit in ${a.type}.`; }
 }
@@ -1428,7 +1463,7 @@ function named(where, x, column) {
   if (column && x.all === true && !x.allName) notes.push(`${where}: Max All does not say what it raises. Give it an allName, such as "Max ${x.name}".`);
   if (x.untested !== undefined && typeof x.untested !== "boolean") bad(`${where}: untested has to be true or false.`);
 }
-function limited(where, c) { if (!c.game && !c.tried && c.limits !== "script") bad(`${where}: Max All needs the limit of the game, so game, tried or limits: "script".`); }
+function limited(where, c) { if (!c.game && c.tried === undefined && c.limits !== "script") bad(`${where}: Max All needs the limit of the game, so game, tried or limits: "script".`); }
 function tagged(e, where, tag) { if (tag !== undefined && !e.filters?.some((f) => f.tag === tag)) bad(`${where}: the tag ${tag} has no filter.`); }
 function structure(m, name, source) {
   const e = m.editor; if (!e) return bad("There is no `export const editor`.");
@@ -1455,7 +1490,14 @@ function structure(m, name, source) {
     if (c.when) { need(c.why || column, "when needs why."); whens.push([at, c.when, column]); }
     if (column && c.kind === "action") need(c.run && m.script?.run, "run is missing.");
     if (c.at) { const a = Array.isArray(c.at) ? c.at : isPlace(c.at) ? [c.at] : Object.values(c.at); for (const p of a) { need(!!p.script === !!scripted, scripted ? "this file is opened by the script, so at needs script." : "at can only use script if the file has script: true."); if (!p.script && !p.path) need(p.type, "at needs a type."); } }
-    if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
+    if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); if (c.once !== undefined) once(c, need); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
+  };
+  // Each thing exists only once, also in the other tables that are named.
+  const once = (c, need) => {
+    const first = c.columns?.[0], tables = (e.groups || []).flatMap((g) => g.controls || []).filter((x) => x.kind === "table" && x.id !== c.id);
+    need(c.add, "once needs add."); need(first?.kind === "choice" && first.list, "once needs a choice with a list as the first column.");
+    need(c.once === true || Array.isArray(c.once) && c.once.length, "once has to be true, or the IDs of other tables in which the things can be, too.");
+    for (const id of Array.isArray(c.once) ? c.once : []) need(tables.find((x) => x.id === id)?.columns?.[0]?.kind === "choice", `once names ${id}, which is not a table with a choice as the first column.`);
   };
   for (const g of e.groups || []) { noted(`Group ${g.name}`, g.note); if (g.file && !files.has(g.file)) bad(`Group ${g.name}: file ${g.file} does not exist.`); if (g.when) whens.push([g.name, g.when]); const f = e.files?.find((x) => x.id === (g.file || e.files[0].id)); for (const c of g.controls || []) one(c, g.name, f?.script); }
   divided(e);
@@ -1511,7 +1553,7 @@ async function run() {
       else {
         if (x.detail !== undefined && typeof x.detail !== "string") bad(`${name}: detail of the summary has to be a text.`);
         if (x.order !== undefined && typeof x.order !== "number") bad(`${name}: order of the summary has to be a number.`);
-        if (x.saved !== undefined && x.saved !== null && !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.saved)) bad(`${name}: saved of the summary has to be like 2026-12-31T09:49.`);
+        if (x.saved !== undefined && x.saved !== null && !(typeof x.saved === "number" ? x.saved > 0 && x.saved < 1e10 : /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x.saved))) bad(`${name}: saved of the summary has to be like 2026-12-31T09:49, or the seconds since 1970 in UTC.`);
         report.push(`- Summary: ${["name", "detail", "saved", "order"].filter((k) => x[k] !== undefined && x[k] !== null && x[k] !== "").join(", ")}, read in ${took} ms`); if (file.summary === "script" && took > 50) notes.push(`${name}: the summary took ${took} ms. It should not open the whole save.`);
         if (x.order !== undefined) orders.push(`${file.id} ${x.order}`);
       }
@@ -1559,7 +1601,10 @@ async function run() {
         const v = k.kind === "switch" ? !now : o ? (o.find((e) => e.value !== now) || o[0])?.value : k.kind === "text" ? (now === "A" ? "B" : "A") : now === limits.max ? limits.min ?? 0 : limits.max;
         if (v !== undefined) await go(own, own, (x) => put(x, k, v, row), v !== now, row);
       }
-      if (c.add) await go(`${id} > add`, `${id}, add`, async (x) => { const o = first.kind === "choice" ? choices((await x.options(first)) || [])[0]?.value : undefined, r = await x.add(c, o, parent); if (!(await x.rows(c, parent)).includes(r)) throw new Error("add has to return the ID of the new row, or of the row that got more"); });
+      const had = new Set(c.once ? await s.had(c, parent) : []), more = c.add && first.kind === "choice" ? choices((await s.options(first)) || []).map((e) => e.value).filter((v) => !had.has(v)) : [];
+      if (c.once && had.size !== (await s.had(c, parent)).length) notes.push(`${name}, ${id}: something is there twice. Find out whether each thing really exists only once.`);
+      if (c.once && more.length) await go(`${id} > Add All`, `${id}, Add All`, async (x) => { const said = await x.addAll(c, more, parent), now = new Set(await x.had(c, parent)); if (!said && !more.every((v) => now.has(v))) throw new Error("some of them were not added"); });
+      if (c.add && !(c.once && !more.length)) await go(`${id} > add`, `${id}, add`, async (x) => { const o = more[0], r = await x.add(c, o, parent); if (!(await x.rows(c, parent)).includes(r)) throw new Error("add has to return the ID of the new row, or of the row that got more"); });
       const free = list.filter((r) => r.delete !== false);
       if (c.delete && free.length) for (const r of new Set([free[0], free.at(-1)])) await go(`${id} > delete`, `${id}, delete`, async (x) => { const n = (await x.rows(c, parent)).length; await x.remove(c, r.id, parent); if ((await x.rows(c, parent)).length !== n - 1) throw new Error("the row was not deleted"); });
     };

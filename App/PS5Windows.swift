@@ -4,7 +4,7 @@ import GarlicCore
 // The windows for everything the PS5 and this iPad do together. Closing one only
 // hides it: the work goes on, and the line at the bottom brings it back.
 
-/// Red, for Stop and Disconnect from PS5.
+/// Red, for Stop and Disconnect.
 struct RedButton: View {
     let title: LocalizedStringKey
     var height: CGFloat = ButtonHeight.normal
@@ -31,7 +31,7 @@ struct TransferFooter: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RedButton(title: "Stop", height: ButtonHeight.main) {
+            RedButton(title: "Stop", height: ButtonHeight.main, wide: true) {
                 ask(model.stopTransferQuestion)
             }.disabled(model.transferStopped)
             PillButton(title: "Hide", look: look, style: .soft, height: ButtonHeight.main, wide: true, action: hide)
@@ -48,7 +48,7 @@ struct DetailsHead: View {
 
     var body: some View {
         HStack(spacing: 20) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(Motion.glide) { open.toggle() } } label: {
                 HStack {
                     Text("Details").font(.subheadline)
                     Spacer(minLength: 8)
@@ -64,7 +64,7 @@ struct DetailsHead: View {
                     ShareLink(item: report()) { Text("Share Log") }
                 }.font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1).fixedSize().frame(minHeight: 48)
             }
-            Button { open.toggle() } label: {
+            Button { withAnimation(Motion.glide) { open.toggle() } } label: {
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0))
                     .frame(width: 20, height: 48).contentShape(Rectangle())
             }.accessibilityHidden(true)
@@ -364,13 +364,27 @@ struct GetWindow: View {
             }
         }
     }
-    private var allTick: PickAllTick { PickAllTick(ids: Set(visible.filter { PS5Record.fits($0.size) }.map(\.id)), picked: $picked, look: look) }
-    private func toggle(_ entry: PS5Game) { if picked.remove(entry.id) == nil { picked.insert(entry.id) } }
+    private var allTick: PickAllTick { PickAllTick(ids: Set(visible.filter { PS5Record.fits($0.size) && !model.importedEntries.contains($0.id) }.map(\.id)), picked: $picked, look: look) }
+    private func toggle(_ entry: PS5Game) { if model.importedEntries.contains(entry.id) { return }; if picked.remove(entry.id) == nil { picked.insert(entry.id) } }
     private var pickedText: Text {
         let games = model.downloadEntries.filter { picked.contains($0.id) }
         guard !games.isEmpty else { return model.getGames.isEmpty ? Text("Tick the games you want") : Text("Your saves are imported") }
         let count = games.count == 1 ? Text("1 game") : Text("\(games.count) games")
         return count + Text(verbatim: ", " + model.size(games.reduce(0) { $0 + $1.size }))
+    }
+    private var pickedWords: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            pickedText.font(.callout.weight(.medium))
+            Text("Disconnecting restarts your PS5").font(.footnote).foregroundStyle(.secondary)
+        }.lineLimit(1).minimumScaleFactor(0.8)
+    }
+    @ViewBuilder private var chooseButtons: some View {
+        RedButton(title: "Disconnect", wide: true) { ask(model.disconnectQuestion) }
+        PillButton(title: "Import", look: look, style: .filled, height: ButtonHeight.normal, wide: true) {
+            let bytes = model.downloadEntries.filter { picked.contains($0.id) }.reduce(Int64(0)) { $0 + $1.size }
+            if let trouble = model.roomProblem(bytes) { return ask(.notice("Not Enough Free Space", trouble)) }
+            model.getGames(picked); picked = []
+        }.disabled(picked.isEmpty)
     }
     private var choosePage: some View {
         let shown = visible
@@ -394,18 +408,9 @@ struct GetWindow: View {
                 }
             }
             Rectangle().fill(look.line).frame(height: 1)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    pickedText.font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    if !narrow { Text("Disconnecting restarts your PS5").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
-                }
-                Spacer(minLength: 8)
-                RedButton(title: "Disconnect from PS5") { ask(model.disconnectQuestion) }.fixedSize()
-                PillButton(title: "Import", look: look, style: .filled, height: ButtonHeight.normal) {
-                    let bytes = model.downloadEntries.filter { picked.contains($0.id) }.reduce(Int64(0)) { $0 + $1.size }
-                    if let trouble = model.roomProblem(bytes) { return ask(.notice("Not Enough Free Space", trouble)) }
-                    model.getGames(picked); picked = []
-                }.disabled(picked.isEmpty)
+            Group {
+                if narrow { VStack(alignment: .leading, spacing: 12) { pickedWords; HStack(spacing: 12) { chooseButtons } } }
+                else { HStack(spacing: 12) { pickedWords; Spacer(minLength: 8); EvenRow { chooseButtons }.fixedSize() } }
             }.padding(.horizontal, 26).padding(.vertical, 14)
         }
     }
@@ -506,7 +511,7 @@ struct GetWindow: View {
                 ForEach(games, id: \.key) { game in arrivedGame(game.key, game.value.sorted { (model.title(of: $0), $0.isBackup ? 1 : 0) < (model.title(of: $1), $1.isBackup ? 1 : 0) }) }
             }
             HStack(spacing: 12) {
-                PillButton(title: "Later", look: look, style: .plain, height: ButtonHeight.main) { model.dismissTransfer(); close() }.frame(minWidth: 90)
+                PillButton(title: "Later", look: look, style: .plain, height: ButtonHeight.main, wide: true) { model.dismissTransfer(); close() }
                 PillButton(title: chosen.count == 1 ? "Decrypt 1 Save" : "Decrypt \(chosen.count) Saves", look: look, style: .filled, height: ButtonHeight.main, wide: true) {
                     model.decrypt(chosen, start: true)
                     model.dismissTransfer()
@@ -591,25 +596,26 @@ private struct ConsoleGameList: View {
     }
     private func copied(_ date: Date?) -> Text { date.map { Text(verbatim: model.when($0)) } ?? Text("Never") }
     private func row(_ row: Row) -> some View {
-        let entry = row.entry, on = picked.contains(entry.id), fits = PS5Record.fits(entry.size)
+        let entry = row.entry, on = picked.contains(entry.id), fits = PS5Record.fits(entry.size), done = model.importedEntries.contains(entry.id)
         return Button { toggle(entry) } label: {
             HStack(spacing: 14) {
-                TickMark(state: on ? .on : .off, look: look, size: 24).accessibilityHidden(true)
+                Group { if done { DoneMark(look: look, size: 24) } else { TickMark(state: on ? .on : .off, look: look, size: 24) } }.accessibilityHidden(true)
                 CoverPicture(titleID: entry.game, accent: look.accent, enabled: look.covers, width: 34, height: 43, corner: Corner.small, picture: library.pictures[entry.game])
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: entry.name).font(.callout.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
                     HStack(spacing: 8) {
-                        GameBadge(id: entry.game).font(.footnote).foregroundStyle(.secondary).layoutPriority(1)
+                        if done { Text("Imported just now").font(.footnote).foregroundStyle(Tone.green).lineLimit(1).layoutPriority(1) }
+                        else { GameBadge(id: entry.game).font(.footnote).foregroundStyle(.secondary).layoutPriority(1) }
                         if let user { Text(verbatim: user(entry.user.id)).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-                        if narrow, user == nil, row.copied != nil { copied(row.copied).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                        if narrow, !done, user == nil, row.copied != nil { copied(row.copied).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                     }
                 }
                 Spacer(minLength: 8)
-                if !narrow { copied(row.copied).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).frame(width: 170, alignment: .leading) }
+                if !narrow { copied(row.copied).font(.subheadline).foregroundStyle(done ? Color.primary : Color.secondary).lineLimit(1).frame(width: 170, alignment: .leading) }
                 (fits ? Text(verbatim: model.size(entry.size)) : Text("Too Large")).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().frame(width: 78, alignment: .trailing)
             }.frame(minHeight: 62).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits).opacity(fits ? 1 : 0.45)
+        .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits || done).opacity(fits ? 1 : 0.45)
         .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }.accessibilityAddTraits(on ? .isSelected : [])
     }
 

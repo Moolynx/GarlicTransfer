@@ -82,7 +82,7 @@ struct BackupsWindow: View {
                 Button {
                     var next = unfolded
                     if next.remove(backup.id) == nil { next.insert(backup.id) }
-                    open = next
+                    withAnimation(Motion.glide) { open = next }
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)

@@ -168,7 +168,7 @@ struct GamePage:View {
         let name=model.moment(version.date),ids=Set(version.entries.map(\.id)),origin=model.origin(of:version,user:game.shared),count=version.entries.count,edited=version.edited
         let words=[origin,count==1 ? "1 save" : "\(count) saves"].compactMap{$0}.joined(separator:", ")
         let inside=Text(verbatim:words).foregroundStyle(.secondary)+Text(verbatim:edited>0 ? ", \(edited) edited" : "").foregroundStyle(look.accent)
-        func turn() {withAnimation(.snappy(duration:0.25)) {library.dates.turn(version.id,open:!open)};read()}
+        func turn() {withAnimation(Motion.glide) {library.dates.turn(version.id,open:!open)};read()}
         return HStack(spacing:14) {
             HStack(spacing:14) {
                 Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0)).frame(width:14).accessibilityHidden(true)
@@ -325,12 +325,13 @@ struct GamePage:View {
                 }
                 SearchField(text:$search,focus:$searching,look:look,hint:entry != nil ? "Search the files of this save" : "Search all saves of this game",height:44)
             }
-            if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions,here:game.id)}
+            if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions,here:game.id).transition(Motion.card)}
             if let entry,let version=version(of:entry,game) {
                 FilesPanel(model:model,library:library,entry:entry,date:model.moment(version.date),work:work[entry.id],search:search,look:look,actions:actions,picks:picking ? $picks : nil,
                            menu:{menu(entry,version,work[entry.id],files:false)},select:{picking=true;picks=GamePicks()}) {searching=false}
             } else if looking {results(game)} else {tree(game,work)}
         }.padding(.horizontal,padding).padding(.top,8).padding(.bottom,picking ? 12 : 16)
+            .animation(Motion.glide,value:PadNotices.shown(model))
     }
     var body:some View {
         let game=model.gameEntries().first{$0.id==gameID}
@@ -344,7 +345,9 @@ struct GamePage:View {
                     }.frame(maxHeight:.infinity)
                 }
             }
-            if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picks.saves.contains($0.id)},files:pickedFiles(game),games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow,done:stopPicking)}
+            VStack(spacing:0) {
+                if picking {PickedBar(model:model,entries:(game?.entries ?? []).filter{picks.saves.contains($0.id)},files:pickedFiles(game),games:game.map{[$0]} ?? [],here:true,look:look,actions:actions,narrow:narrow,done:stopPicking).transition(Motion.bar)}
+            }.comes(picking)
         }
         // The size of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)

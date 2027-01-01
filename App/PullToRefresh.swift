@@ -35,6 +35,77 @@ import UIKit
     private static let first: CGFloat = 64, second: CGFloat = 128
     private var busy = false
 
+    // MARK: The covers stay where they are
+
+    /// How the covers stand on the page right now.
+    struct Grid { let items, columns: Int; let gap, scale: CGFloat }
+    /// Where the covers begin, below what stands above them, and the room that follows them.
+    var gridTop: CGFloat = 14
+    static let gridEnd: CGFloat = 28
+    /// The cover at the top left, and how far down its row stands on the screen. Nil at the top of the page, which stays there.
+    private struct Stay { let item: Int; let distance: CGFloat }
+    private var stay: Stay?
+    private var next: Grid?
+    private var picture: UIView?
+    private var leaving: Task<Void, Never>?
+
+    private func row(_ grid: Grid, _ scroll: UIScrollView) -> CGFloat {
+        let rows = (grid.items + grid.columns - 1) / max(1, grid.columns)
+        return rows == 0 ? 0 : (scroll.contentSize.height - gridTop - Self.gridEnd + grid.gap) / CGFloat(rows)
+    }
+    /// Two fingers touch the covers. The one at the top left stays there, whatever the number of columns becomes.
+    func hold(_ grid: Grid) {
+        leaving?.cancel()
+        (stay, next) = (nil, nil)
+        guard let scroll else { return }
+        let row = row(grid, scroll), down = scroll.contentOffset.y + scroll.adjustedContentInset.top - gridTop
+        guard row > 0, down > 1 else { return }
+        // A row that is almost gone does not count.
+        let top = Int((down / row + 0.35).rounded(.down))
+        stay = Stay(item: top * grid.columns, distance: (CGFloat(top) * row - down) * grid.scale)
+    }
+    /// Comes right before the number of columns changes. What was there until now fades over what comes.
+    func change(from old: Grid, to new: Grid) {
+        guard let scroll else { return }
+        next = new
+        picture?.removeFromSuperview()
+        picture = scroll.snapshotView(afterScreenUpdates: false)
+        if let picture {
+            picture.isUserInteractionEnabled = false
+            picture.layer.anchorPoint = .zero
+            picture.layer.position = scroll.contentOffset
+            picture.transform = CGAffineTransform(scaleX: old.scale / new.scale, y: old.scale / new.scale)
+            scroll.addSubview(picture)
+            UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { picture.alpha = 0 } completion: { _ in picture.removeFromSuperview() }
+        }
+        DispatchQueue.main.async { [weak self] in self?.settle() }
+    }
+    /// The page has its new length, so the row of that cover can go back to its place.
+    func settle() {
+        guard let scroll, let next else { return }
+        if let stay {
+            let row = row(next, scroll), inset = scroll.adjustedContentInset
+            guard row > 0 else { return }
+            let goal = gridTop + CGFloat(stay.item / next.columns) * row - stay.distance / next.scale
+            let last = max(0, scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height)
+            let place = min(last, max(0, goal)) - inset.top
+            if abs(scroll.contentOffset.y - place) > 0.5 { scroll.contentOffset.y = place }
+        }
+        picture?.layer.position = scroll.contentOffset
+    }
+    private var lastZoom = Date.distantPast
+    func zoomed() { lastZoom = Date() }
+    /// Two fingers zoomed until just now.
+    var hasZoomed: Bool { Date().timeIntervalSince(lastZoom) < 0.5 }
+    func letGo() {
+        leaving?.cancel()
+        leaving = Task {
+            // The list may still correct its length once or twice.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if !Task.isCancelled { (stay, next) = (nil, nil) }
+        }
+    }
+
     var isOpen: Bool { stage == .working || { if case .done = stage { return true } else { return false } }() }
 
     func moved(_ distance: CGFloat, touching: Bool) {
@@ -51,13 +122,13 @@ import UIKit
         guard !busy, stage == .saves || stage == .covers else { return }
         let covers = stage == .covers
         busy = true
-        withAnimation(.snappy) { stage = .working }
+        withAnimation(Motion.glide) { stage = .working }
         Task {
             if let words = await refresh?(covers) {
                 stage = .done(words)
                 try? await Task.sleep(nanoseconds: 1_600_000_000)
             }
-            withAnimation(.snappy) { stage = .idle }
+            withAnimation(Motion.glide) { stage = .idle }
             busy = false
         }
     }
@@ -89,6 +160,7 @@ private struct PullWatcher: UIViewRepresentable {
         }
         /// As soon as the page is long enough again, before anybody sees it.
         private func goBack(_ scroll: UIScrollView) {
+            store?.settle()
             guard let back = store?.back, back > 0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom >= back - 1 else { return }
             store?.back = nil
             scroll.contentOffset.y = back - scroll.adjustedContentInset.top

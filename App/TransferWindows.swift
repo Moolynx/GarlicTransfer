@@ -4,8 +4,11 @@ import GarlicCore
 /// The size a window takes on iPad. It may change while the window is open.
 struct WindowSize:ViewModifier {
     let wide:Bool
+    /// What the window has right now. It glides when a step needs more room than the one before.
+    @State private var shown:Bool
+    init(wide:Bool) {self.wide=wide;_shown=State(initialValue:wide)}
     func body(content:Content)->some View {
-        if #available(iOS 18.0,*) {content.presentationSizing(WindowSizing(wide:wide))} else {content}
+        if #available(iOS 18.0,*) {content.presentationSizing(WindowSizing(wide:shown)).onChange(of:wide) {_,now in withAnimation(Motion.glide) {shown=now}}} else {content}
     }
 }
 @available(iOS 18.0,*) private struct WindowSizing:PresentationSizing {
@@ -260,7 +263,9 @@ struct ConsoleGameTile:View {
     let look:PadLook
     let toggle:()->Void
     private var fits:Bool {PS5Record.fits(entry.size)}
+    private var done:Bool {model.importedEntries.contains(entry.id)}
     private var detail:String {
+        if done {return "Imported just now"}
         guard fits else{return "Too large to upload"}
         return ([model.size(entry.size)]+(user.map{[$0]} ?? [])).joined(separator:", ")
     }
@@ -270,12 +275,12 @@ struct ConsoleGameTile:View {
                 CoverPicture(titleID:entry.game,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:Corner.small,picture:model.library.pictures[entry.game])
                     .aspectRatio(0.8,contentMode:.fit)
                     .overlay {RoundedRectangle(cornerRadius:Corner.small).strokeBorder(on ? look.button : Color.clear,lineWidth:3)}
-                    .overlay(alignment:.topLeading) {TickMark(state:on ? .on : .off,look:look,onPicture:true).padding(10)}
+                    .overlay(alignment:.topLeading) {Group {if done {DoneMark(look:look)} else {TickMark(state:on ? .on : .off,look:look,onPicture:true)}}.padding(10)}
                 Text(verbatim:entry.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading).padding(.top,7)
-                Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim:detail).font(.footnote).foregroundStyle(done ? Tone.green : Color.secondary).lineLimit(1)
             }.contentShape(Rectangle())
         }
-        .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits).opacity(fits ? 1 : 0.45)
+        .buttonStyle(.plain).hoverEffect(.highlight).disabled(!fits || done).opacity(fits ? 1 : 0.45)
         .accessibilityLabel(Text(verbatim:entry.name+", "+detail)).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

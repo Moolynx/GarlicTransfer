@@ -36,7 +36,7 @@ struct ProblemCard:View {
                         else {Button("Try Again") {model.retryProblem()}.modifier(MainButton(color:style.button))}
                     }
                     if !detailed(problem) {
-                        Button(LocalizedStringKey(showDetails ? "Hide Details" : "Show Details")) {showDetails.toggle()}.foregroundStyle(quiet ? Color.secondary : style.accent)
+                        Button(LocalizedStringKey(showDetails ? "Hide Details" : "Show Details")) {withAnimation(Motion.glide) {showDetails.toggle()}}.foregroundStyle(quiet ? Color.secondary : style.accent)
                     }
                 }.font(.subheadline).padding(.leading,28)
             }.buttonStyle(.borderless).tint(quiet ? Color.primary : style.accent)

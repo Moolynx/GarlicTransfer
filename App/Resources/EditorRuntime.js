@@ -257,7 +257,7 @@ class Save {
     if (c.kind === "number" || c.kind === "time") { const { min = 0, max } = await this.limits(c, row); if (value < min || value > max) throw new Error(`${value} is outside ${min} to ${max}.`); if (c.store) { value = value * (c.store.times || 1) + (c.store.plus || 0); if (!this.places(c.at)[0].type?.startsWith("f")) value = Math.round(value); } }
     await this.put(c, value, row);
   }
-  async limits(c, row) { return c.limits === "script" ? this.script.limits(this.model, c.at.script, row) : c; }
+  async limits(c, row) { const l = c.limits === "script" ? await this.script.limits(this.model, c.at.script, row) : c; return l?.tried === undefined || Array.isArray(l.tried) ? l : { ...l, tried: [l.tried, l.tried] }; }
   // For actions: the limit of the game, if the control goes further than the game does.
   async usual(c, which) { const l = await this.limits(c), usual = l.game || l.tried; return usual ? usual[which === "min" ? 0 : 1] : l[which] ?? 0; }
   async options(c, row) { return c.options === "script" ? this.script.options(this.model, c.at.script, row) : c.options || this.lists[c.list]; }
@@ -281,6 +281,18 @@ class Save {
       this.b.set(hex(c.add.new), row);
     }
     if (value !== undefined) await this.set(c.columns[0], value, row); return row;
+  }
+  // With `once`: what is there already, also in the other tables it names.
+  async had(c, parent) {
+    const all = [], more = (Array.isArray(c.once) ? c.once : []).map((id) => this.editor.groups.flatMap((g) => g.controls).find((x) => x.id === id));
+    for (const t of [c, ...more]) for (const row of await this.rows(t, t === c ? parent : undefined)) { const v = await this.show(t.columns[0], row); if (v !== undefined && v !== null) all.push(v); }
+    return all;
+  }
+  async addAll(c, values, parent) {
+    const had = new Set(await this.had(c, parent)), want = values.filter((v) => !had.has(v)), most = c.rows.script ? undefined : c.rows.most, room = most ? most - (await this.rows(c, parent)).length : want.length;
+    if (want.length && room < 1) throw new Error("No more entries fit.");
+    for (const v of want.slice(0, room)) await this.add(c, v, parent);
+    return room < want.length ? `Only ${room} of ${want.length} fit` : "";
   }
   async remove(c, row, parent) {
     const r = c.rows; if (r.script) return this.script.remove(this.model, r.script, row, parent);
@@ -380,6 +392,7 @@ async function carryOut(s) {
     case "flag": await save.flag(c, s.value, s.on); return;
     case "flags": for (const v of s.values) await save.flag(c, v, s.on); return;
     case "add": return save.add(c, s.value === null ? undefined : s.value, s.outer ?? undefined);
+    case "adds": return save.addAll(c, s.values, s.outer ?? undefined);
     case "remove": await save.remove(c, s.row, s.outer ?? undefined); return;
     case "max": {
       // A section names its controls, a column its rows. Whatever is higher already stays.
@@ -413,7 +426,7 @@ const belongs = (s, to) => to.path.length > 1 && holder(to.path).columns[0].id =
 
 async function stateOf(c, tagged) {
   const s = { id: c.id, kind: c.kind, name: c.name }; for (const k of ["detail", "status", "warning", "unit", "look", "step", "add", "delete", "all", "list", "pattern", "section", "help", "note", "allName", "untested"]) if (c[k] !== undefined) s[k] = k === "add" ? true : c[k];
-  if (c.kind === "table") { s.columns = c.columns.map(column); s.count = (await save.list(c)).length; }
+  if (c.kind === "table") { s.columns = c.columns.map(column); s.count = (await save.list(c)).length; if (c.once) { s.once = true; s.had = await save.had(c); } }
   if (c.when && !(await save.holds(c.when))) { s.off = c.why || "Not possible in this save"; return s; }
   if (c.kind === "table") return s;
   if (c.kind === "action") {
@@ -428,7 +441,7 @@ async function stateOf(c, tagged) {
   if (c.kind === "choice") { const o = c.list ? null : await save.options(c); if (o) s.options = o; s.shown = nameOf(o || save.lists[c.list], v) ?? null; }
   return s;
 }
-const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.note ? { note: k.note } : {}), ...(k.help ? { help: k.help } : {}), ...(k.all ? { all: true } : {}), ...(k.allName ? { allName: k.allName } : {}), ...(k.untested ? { untested: true } : {}), ...(k.line ? { line: true } : {}), ...(k.add ? { add: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
+const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.note ? { note: k.note } : {}), ...(k.help ? { help: k.help } : {}), ...(k.all ? { all: true } : {}), ...(k.allName ? { allName: k.allName } : {}), ...(k.untested ? { untested: true } : {}), ...(k.line ? { line: true } : {}), ...(k.add ? { add: true } : {}), ...(k.once ? { once: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
 
 window.garlic = {
   /** Reads an editor. Everything about it that does not depend on a save. */
@@ -506,7 +519,7 @@ window.garlic = {
         steps = alike(was, step) ? steps.filter((_, i) => i !== last) : steps.map((s, i) => (i === last ? { ...step, was } : s));
       }
       if (plain(steps) !== plain(before)) { past.push(before); if (past.length > 200) past.shift(); future = []; }
-      return plain({ said: typeof said === "string" && step.do === "run" ? said : "", row: step.do === "add" ? said : null, changes: steps.length, steps: plain(steps) });
+      return plain({ said: typeof said === "string" && (step.do === "run" || step.do === "adds") ? said : "", row: step.do === "add" ? said : null, changes: steps.length, steps: plain(steps) });
     } catch (e) { const error = sentence(e); steps = before; try { await replay(); } catch { steps = []; await reopen(); } return plain({ error, changes: steps.length }); }
   },
   /** One change back, or forward again. The original is opened again and the other changes are repeated. */

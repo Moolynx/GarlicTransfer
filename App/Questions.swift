@@ -36,8 +36,18 @@ struct QuestionWindow: View {
     let look: PadLook
     let close: () -> Void
     @State private var chosen: String?
+    /// It grows a little while it comes.
+    @State private var grown = false
+    /// It takes a moment to go, and nobody can answer twice meanwhile.
+    @State private var answered = false
 
-    private func leave() { close(); question.cancelled() }
+    private func answer(_ action: () -> Void) {
+        guard !answered else { return }
+        answered = true
+        close()
+        action()
+    }
+    private func leave() { answer(question.cancelled) }
     private func words(_ title: String, _ detail: String, final: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title).font(.callout.weight(.medium)).foregroundStyle(final ? Tone.red : Color.primary)
@@ -60,8 +70,8 @@ struct QuestionWindow: View {
     private var list: some View {
         VStack(spacing: 8) {
             ForEach(question.choices) { choice($0) }
-            ForEach(question.answers) { answer in
-                Button { close(); answer.action() } label: { box { words(answer.title, answer.detail, final: answer.final) } }.buttonStyle(.plain).hoverEffect(.highlight)
+            ForEach(question.answers) { one in
+                Button { answer(one.action) } label: { box { words(one.title, one.detail, final: one.final) } }.buttonStyle(.plain).hoverEffect(.highlight)
             }
         }
     }
@@ -71,8 +81,8 @@ struct QuestionWindow: View {
         if let only {
             HStack(spacing: 10) {
                 PillButton(title: LocalizedStringKey(question.cancel), look: look, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
-                if only.final { RedButton(title: LocalizedStringKey(only.title), height: ButtonHeight.main, sides: 10, wide: true) { close(); only.action() } } else {
-                    PillButton(title: LocalizedStringKey(only.title), look: look, style: .filled, height: ButtonHeight.main, wide: true) { close(); only.action() }
+                if only.final { RedButton(title: LocalizedStringKey(only.title), height: ButtonHeight.main, sides: 10, wide: true) { answer(only.action) } } else {
+                    PillButton(title: LocalizedStringKey(only.title), look: look, style: .filled, height: ButtonHeight.main, wide: true) { answer(only.action) }
                 }
             }.padding(.top, 20).padding(.bottom, 14)
         } else if question.choices.isEmpty {
@@ -81,7 +91,7 @@ struct QuestionWindow: View {
             HStack(spacing: 10) {
                 PillButton(title: LocalizedStringKey(question.cancel), look: look, style: .plain, height: ButtonHeight.main, wide: true, action: leave).keyboardShortcut(.cancelAction)
                 PillButton(title: "Continue", look: look, style: .filled, height: ButtonHeight.main, wide: true) {
-                    if let chosen { close(); question.go(chosen) }
+                    if let chosen { answer { question.go(chosen) } }
                 }.disabled(chosen == nil)
             }.padding(.top, 14).padding(.bottom, 12)
         }
@@ -102,16 +112,24 @@ struct QuestionWindow: View {
             }
             .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 8).frame(maxWidth: 400)
             .background(RoundedRectangle(cornerRadius: Corner.card).fill(look.raised)).padding(20)
+            .scaleEffect(grown || Motion.isReduced ? 1 : Motion.small)
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
         }
-        .onAppear { chosen = question.choices.first?.id }
+        .onAppear {
+            chosen = question.choices.first?.id
+            withAnimation(Motion.come) { grown = true }
+        }
     }
 }
 
 extension View {
     /// Asks in front of this page or window.
     func asks(_ question: Binding<AppQuestion?>, _ look: PadLook) -> some View {
-        overlay { if let now = question.wrappedValue { QuestionWindow(question: now, look: look) { question.wrappedValue = nil }.id(now.id) } }
+        overlay {
+            ZStack {
+                if let now = question.wrappedValue { QuestionWindow(question: now, look: look) { question.wrappedValue = nil }.id(now.id).transition(.opacity) }
+            }.comes(question.wrappedValue != nil)
+        }
     }
 }
 

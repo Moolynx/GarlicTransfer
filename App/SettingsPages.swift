@@ -519,7 +519,7 @@ private struct ConsoleUsers: View {
     }
     private var address: some View {
         SettingPart(look: look) {
-            Button { typing.toggle() } label: {
+            Button { withAnimation(Motion.glide) { typing.toggle() } } label: {
                 HStack {
                     Text("Enter Its Address").font(.callout).foregroundStyle(Color.primary)
                     Spacer(minLength: 8)

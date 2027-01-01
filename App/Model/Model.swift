@@ -97,6 +97,8 @@ import GarlicCore
     @Published var getWantsPower = false
     @Published var getGames: [GetGame] = []
     @Published var downloadEntries: [PS5Game] = []
+    /// The ones that were imported since the PS5 connected. It does not give them a second time.
+    @Published var importedEntries: Set<UInt32> = []
     /// The users of the PS5, as of the last time it was connected.
     @Published var consoleUsers: [PS5User] = []
     /// Encrypted saves were picked or dropped.
@@ -222,6 +224,7 @@ import GarlicCore
         openAccounts()
         openUsers()
         downloads = PS5Transfers.downloads(in: downloadsFolder)
+        LastCopied.keep(downloads)
         library.load(from: home)
         library.objectWillChange.sink { [weak self] in self?.gamesCache = nil }.store(in: &watching)
         GameRegions.shared.objectWillChange.sink { [weak self] in self?.gamesCache = nil }.store(in: &watching)

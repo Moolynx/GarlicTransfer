@@ -176,7 +176,7 @@ struct WorkPage: View {
                 Text(verbatim: "\(verb) carries on without it").font(.footnote).foregroundStyle(.secondary)
             }.lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            RedButton(title: "Disconnect from PS5", sides: 20) { ask(model.disconnectQuestion) }.fixedSize()
+            RedButton(title: "Disconnect", sides: 20) { ask(model.disconnectQuestion) }.fixedSize()
         }
         .padding(.vertical, 12).padding(.horizontal, 26)
         .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 26) }
@@ -199,7 +199,7 @@ struct WorkPage: View {
             PillButton(title: "Done", look: look, style: .filled, height: ButtonHeight.main, wide: true, action: hide)
         } else {
             HStack(spacing: 12) {
-                RedButton(title: "Stop", height: ButtonHeight.main) {
+                RedButton(title: "Stop", height: ButtonHeight.main, wide: true) {
                     guard let run = model.shownWork else { return model.pause() }
                     // The note above the button says what stays.
                     if makesCopy { model.stop(run.operation); hide() } else { ask(model.stopQuestion(run.operation)) }

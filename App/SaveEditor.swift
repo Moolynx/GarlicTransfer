@@ -461,7 +461,7 @@ struct HexEditor:View {
                             if panel == .value {side(value,min(300,width*0.85))} else {side(search,min(320,width*0.85))}
                         }.transition(.opacity)
                     }
-                }.animation(.easeOut(duration:0.18),value:panel)
+                }.comes(panel != nil)
             }
         }
         .background {Button("Search") {if !wide {panel = .search};finding=true}.keyboardShortcut("f",modifiers:.command).opacity(0).accessibilityHidden(true)}

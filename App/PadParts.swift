@@ -111,6 +111,22 @@ struct PillButton:View {
         }.buttonStyle(.plain).hoverEffect(.highlight)
     }
 }
+/// Buttons side by side are all as wide as the widest of them, so that none of them looks more important for its words.
+struct EvenRow:Layout {
+    var spacing:CGFloat=12
+    private func widest(_ views:Subviews)->CGFloat {views.map{$0.sizeThatFits(.unspecified).width}.max() ?? 0}
+    private func share(_ whole:CGFloat,_ views:Subviews)->CGFloat {max(0,(whole-spacing*CGFloat(views.count-1))/CGFloat(max(1,views.count)))}
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ())->CGSize {
+        let own=widest(subviews)*CGFloat(subviews.count)+spacing*CGFloat(max(0,subviews.count-1)),whole=min(own,proposal.width ?? own),one=share(whole,subviews)
+        return CGSize(width:whole,height:subviews.map{$0.sizeThatFits(.init(width:one,height:nil)).height}.max() ?? 0)
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        let one=share(bounds.width,subviews)
+        for (index,view) in subviews.enumerated() {
+            view.place(at:CGPoint(x:bounds.minX+CGFloat(index)*(one+spacing),y:bounds.midY),anchor:.leading,proposal:.init(width:one,height:bounds.height))
+        }
+    }
+}
 struct IconButton:View {
     let symbol:String
     let name:LocalizedStringKey
@@ -223,6 +239,10 @@ struct PadNotices:View {
     }
     static func needed(_ model:Model)->Bool {
         model.busy ? preparing(model) : model.problem != nil || model.finishedWork != nil
+    }
+    /// Changes when a card comes or goes. What lies below glides then.
+    static func shown(_ model:Model)->[Bool] {
+        [model.problem != nil && !model.busy,model.finishedWork != nil && !model.busy,preparing(model)]
     }
     private func card<Content:View>(@ViewBuilder _ content:()->Content)->some View {
         content().padding(16).frame(maxWidth:.infinity,alignment:.leading)

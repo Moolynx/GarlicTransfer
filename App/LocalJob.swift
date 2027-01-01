@@ -161,7 +161,7 @@ struct LocalJobWindow: View {
                 }
             }
             HStack(spacing: 12) {
-                RedButton(title: "Stop", height: ButtonHeight.main) { model.stopLocalJob(); close() }
+                RedButton(title: "Stop", height: ButtonHeight.main, wide: true) { model.stopLocalJob(); close() }
                 PillButton(title: "Hide", look: look, height: ButtonHeight.main, wide: true, action: close)
             }.padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
         }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))

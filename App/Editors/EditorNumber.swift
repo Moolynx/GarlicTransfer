@@ -83,6 +83,16 @@ struct EditorRange: Equatable {
     }
 }
 
+/// The line below a number or a text that can be changed: thin and grey, and gold while somebody types.
+struct EditorLine: View {
+    let open: Bool
+    let wrong: Bool
+    let look: PadLook
+    var body: some View {
+        Capsule().fill(wrong ? Tone.red : open ? look.accent : Color.primary.opacity(0.3)).frame(height: open || wrong ? 2 : 1).comes(open).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// The number while somebody types. As long as it is fresh, the next key replaces it. A selection of the system would
 /// do the same, but its handles cover a short number.
 private struct EditorDigits: UIViewRepresentable {
@@ -154,7 +164,8 @@ private struct EditorDigits: UIViewRepresentable {
     }
 }
 
-/// A small box with a number. A tap opens the keyboard, and a minus and a plus appear beside the box. Their place is always free, so nothing moves for that.
+/// A number with a thin line below it. A tap opens the keyboard, the line turns gold, and a minus appears on the left and a plus
+/// on the right. Their place is always free, so nothing moves for that.
 struct EditorNumberField: View {
     let typing: EditorTyping
     let name: String
@@ -164,9 +175,6 @@ struct EditorNumberField: View {
     let changed: Bool
     /// Without a width, it fits its own number.
     var width: CGFloat?
-    /// Where the minus and the plus are. In a list there is room on both sides. On a page the box ends at the edge.
-    enum Sides { case both, left }
-    var sides = Sides.left
     /// Slimmer buttons, for a list in a narrow window.
     var tight = false
     let look: PadLook
@@ -320,12 +328,17 @@ struct EditorNumberField: View {
         }
     }
 
-    // MARK: The box
+    // MARK: The field
 
+    /// The place of a minus or a plus, and the gap between it and the number.
+    static let spot: CGFloat = 40, gap: CGFloat = 4
     /// How much a list has to keep free for the minus and the plus.
-    static func room(_ tight: Bool) -> CGFloat { tight ? 64 : 88 }
+    static func room(_ tight: Bool) -> CGFloat { tight ? 64 : 2 * (spot + gap) }
+    /// The minus and the plus come out of the number, and go back into it.
     private func spot(_ up: Bool) -> some View {
-        ZStack { if open { side(up) } else { Color.clear } }.frame(width: tight ? 32 : 40, height: 40).allowsHitTesting(open)
+        ZStack {
+            if open { side(up).transition(Motion.isReduced ? .opacity : .offset(x: up ? -14 : 14).combined(with: .scale(scale: 0.8)).combined(with: .opacity)) }
+        }.frame(width: tight ? 32 : Self.spot, height: 40).comes(open).allowsHitTesting(open)
     }
     private var wide: CGFloat { width ?? EditorKit.box([words]) }
     private var box: some View {
@@ -342,18 +355,13 @@ struct EditorNumberField: View {
             }
         }
         .font(.subheadline.weight(.medium)).monospacedDigit().frame(width: wide, height: 32)
-        .background(RoundedRectangle(cornerRadius: Corner.small).fill(look.soft))
-        .overlay { if open { RoundedRectangle(cornerRadius: Corner.small).strokeBorder(wrong ? Tone.red : look.accent, lineWidth: 1.5) } }
+        .overlay(alignment: .bottom) { EditorLine(open: open, wrong: wrong, look: look) }
         // Easier to hit than it looks.
         .padding(.vertical, 6).contentShape(Rectangle())
         .onTapGesture(perform: enter)
     }
     var body: some View {
-        HStack(spacing: tight ? 0 : 4) {
-            if sides == .left { HStack(spacing: 0) { spot(false); spot(true) } } else { spot(false) }
-            box
-            if sides == .both { spot(true) }
-        }
+        HStack(spacing: tight ? 0 : Self.gap) { spot(false); box; spot(true) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in place.frame = frame; if open { typing.frame = frame } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if open { place.reveal() } }
         .onChange(of: text) { _, _ in wrong = false; typing.edit(id, open && edited) }
@@ -365,7 +373,6 @@ struct EditorNumberField: View {
         }
         .onDisappear(perform: vanish)
         .accessibilityElement(children: open ? .contain : .ignore).accessibilityLabel(Text(verbatim: name)).accessibilityValue(Text(verbatim: open ? "" : words)).accessibilityAddTraits(open ? [] : .isButton)
-        .accessibilityActivationPoint(UnitPoint(x: sides == .left ? (Self.room(tight) - 4 + wide / 2) / (Self.room(tight) - 4 + wide) : 0.5, y: 0.5))
         .accessibilityAdjustableAction { way in
             guard !open, let number = value?.double else { return }
             let next = range.next(way == .increment, from: number)

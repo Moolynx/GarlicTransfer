@@ -137,7 +137,7 @@ import GarlicCore
         if state.connected {
             VStack(spacing: 6) {
                 StateRow(dot: state.dot, name: consoleName, detail: state.detail, stacked: false) { EmptyView() }
-                RedButton(title: "Disconnect from PS5", wide: true) { close(); ask(model.disconnectQuestion) }
+                RedButton(title: "Disconnect", wide: true) { close(); ask(model.disconnectQuestion) }
             }.padding(.bottom, 14)
         } else { found(state) }
     }

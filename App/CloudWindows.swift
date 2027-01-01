@@ -109,8 +109,10 @@ struct CloudImportWindow: View {
     private func tile(_ game: Game, _ shown: Bool, _ chosen: String?) -> some View {
         VStack(spacing: 0) {
             Button {
-                open = shown ? "" : game.id
-                picked = shown ? nil : game.backups[0].id
+                withAnimation(Motion.glide) {
+                    open = shown ? "" : game.id
+                    picked = shown ? nil : game.backups[0].id
+                }
             } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14).accessibilityHidden(true)
@@ -158,7 +160,7 @@ struct CloudImportWindow: View {
                 if let backup {
                     HStack(spacing: 12) {
                         Button { ask(model.question(deleting: backup)) } label: {
-                            Text("Delete").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.red).frame(width: 104, height: ButtonHeight.main).background(Capsule().fill(look.soft)).contentShape(Capsule())
+                            Text("Delete").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.red).frame(maxWidth: .infinity, minHeight: ButtonHeight.main).background(Capsule().fill(look.soft)).contentShape(Capsule())
                         }.buttonStyle(.plain).hoverEffect(.highlight)
                         PillButton(title: "Import", look: look, style: .filled, height: ButtonHeight.main, wide: true) { model.bring(backup, ask: ask, then: showJob) }.disabled(cloud.isBusy)
                     }
@@ -245,14 +247,14 @@ struct CloudJobWindow: View {
             switch job.phase {
             case .done:
                 if job.kind == .bring {
-                    PillButton(title: "Close", look: look, height: ButtonHeight.main) { close(); cloud.dismiss() }
+                    PillButton(title: "Close", look: look, height: ButtonHeight.main, wide: true) { close(); cloud.dismiss() }
                     PillButton(title: "Show the Game", look: look, style: .filled, height: ButtonHeight.main, wide: true) { close(); cloud.dismiss(); openGame(job.game) }
                 } else { PillButton(title: "Done", look: look, style: .filled, height: ButtonHeight.main, wide: true) { close(); cloud.dismiss() } }
             case .failed:
-                PillButton(title: "Close", look: look, height: ButtonHeight.main) { close(); cloud.dismiss() }
+                PillButton(title: "Close", look: look, height: ButtonHeight.main, wide: true) { close(); cloud.dismiss() }
                 PillButton(title: "Try Again", look: look, style: .filled, height: ButtonHeight.main, wide: true) { cloud.again() }.disabled(!model.signedIn)
             default:
-                RedButton(title: "Stop", height: ButtonHeight.main) { cloud.stop(); close() }
+                RedButton(title: "Stop", height: ButtonHeight.main, wide: true) { cloud.stop(); close() }
                 PillButton(title: "Hide", look: look, height: ButtonHeight.main, wide: true, action: close)
             }
         }

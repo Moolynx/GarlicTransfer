@@ -304,6 +304,7 @@ struct TransferBarText {
         dismissTransfer()
         sessionDownloads = []
         downloadEntries = []
+        importedEntries = []
         chosenGames = nil
         finishGetting = nil
         getStep = 0
@@ -345,9 +346,11 @@ struct TransferBarText {
     }
 
     private func chooseGames(from entries: [PS5Game], users: [PS5User], host: String) async throws -> [UInt32] {
-        knownGames[host] = Array(Set(entries.map(\.game))).sorted()
+        // After an import, the PS5 only offers the others. What was imported stays in the list with a tick.
+        if downloadEntries.isEmpty { downloadEntries = entries }
+        importedEntries = Set(downloadEntries.map(\.id)).subtracting(entries.map(\.id))
+        knownGames[host] = Array(Set(downloadEntries.map(\.game))).sorted()
         await learnOwners(host)
-        downloadEntries = entries
         remember(users)
         chosenGames = nil
         transferCounter.end()
@@ -397,6 +400,7 @@ struct TransferBarText {
 
     private func gameArrived(_ files: [PS5File]) async {
         downloads.append(contentsOf: files)
+        LastCopied.keep(files)
         sessionDownloads.formUnion(files.map(\.id))
         if let index = getGames.firstIndex(where: { $0.state == .copying }) {
             gotBefore += getGames[index].size
@@ -415,9 +419,7 @@ struct TransferBarText {
     }
 
     /// When a game was last copied from this user of the PS5.
-    func lastCopied(_ entry: PS5Game) -> Date? {
-        downloads.lazy.filter { $0.game == entry.game && $0.user == entry.user.id }.map(\.arrived).max()
-    }
+    func lastCopied(_ entry: PS5Game) -> Date? { LastCopied.date(entry.game, entry.user.id) }
 
     /// Arrived in this session and not decrypted yet.
     var sessionDownloadsToDecrypt: Set<UUID> {
@@ -543,5 +545,22 @@ struct TransferBarText {
     private func sentBytes(_ done: Int64) {
         if sendPhase == .ready, done > 0 { sendPhase = .sending }
         transferCounter.moved(done)
+    }
+}
+
+/// When the saves of a game last came from a user of the PS5. It stays when the saves are deleted here.
+@MainActor enum LastCopied {
+    private static let key = "lastCopied"
+    private static var all: [String: Double] = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+
+    static func date(_ game: String, _ user: String) -> Date? { all[game + "|" + user].map(Date.init(timeIntervalSince1970:)) }
+    static func keep(_ files: [PS5File]) {
+        let old = all
+        // What came back from the cloud was not copied from the PS5 that day.
+        for file in files where file.cloud != true {
+            let place = file.game + "|" + file.user
+            all[place] = max(all[place] ?? 0, file.arrived.timeIntervalSince1970)
+        }
+        if all != old { UserDefaults.standard.set(all, forKey: key) }
     }
 }

@@ -25,6 +25,15 @@ struct TickMark:View {
         }
     }
 }
+/// Takes the place of a tick when something is done and cannot be picked any more.
+struct DoneMark:View {
+    let look:PadLook
+    var size:CGFloat=26
+    var body:some View {
+        Circle().fill(Tone.green).frame(width:size,height:size)
+            .overlay {Image(systemName:"checkmark").font(.system(size:size*0.46,weight:.bold)).foregroundStyle(look.raised)}
+    }
+}
 struct SaveTickButton:View {
     let state:SaveTicks.State
     let name:String

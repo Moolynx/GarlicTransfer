@@ -39,6 +39,10 @@ struct EditorSheet: Decodable {
         let step: Double?
         let columns: [Control]?
         let add, all: Bool?
+        /// Each thing exists only once, so the ones that are there already are not offered.
+        let once: Bool?
+        /// The things that are there, also in other lists.
+        let had: [EditorValue]?
         /// What Max All says instead, such as Max Level.
         let allName: String?
         /// Nobody has tried in the game what this changes.
@@ -275,7 +279,9 @@ struct EditorDraft: Codable {
         guard mine == turn else { return }
         for row in list { for (column, value) in row.cells where first[place(table.path + [column], row.id)] == nil { first[place(table.path + [column], row.id)] = value } }
         if firstTags[table] == nil { firstTags[table] = Dictionary(list.map { ($0.id, $0.tag ?? "") }, uniquingKeysWith: { one, _ in one }) }
-        rows[table] = list
+        // A row that was added or deleted makes room for itself.
+        let same = rows[table].map { $0.map(\.id) == list.map(\.id) } ?? true
+        withAnimation(same ? nil : Motion.glide) { rows[table] = list }
         stale.remove(table)
     }
     /// The tables that are on the page now.
@@ -333,7 +339,7 @@ struct EditorDraft: Codable {
             return await tell("change", step, mine) { [self] answer in
                 added = answer.row
                 if let error = answer.error { notice = error }
-                else if what == "max", let words = answer.said, !words.isEmpty { notice = words + "." }
+                else if what == "max" || what == "adds", let words = answer.said, !words.isEmpty { notice = words + "." }
                 else { said = answer.said.flatMap { $0.isEmpty ? nil : [place(path, row): $0] } ?? [:] }
             }
         }

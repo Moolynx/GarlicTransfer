@@ -99,7 +99,7 @@ struct StoragePage:View {
         }
     }
     private func slide(_ allowed:Bool,_ action:@escaping ()->Void)->some ViewModifier {StorageSlide(allowed:allowed && model.canManageSaves,action:action)}
-    private func turn(_ key:String) {if open.contains(key) {open.remove(key)} else {open.insert(key)}}
+    private func turn(_ key:String) {withAnimation(Motion.glide) {if open.remove(key)==nil {open.insert(key)}}}
     @ViewBuilder private func row(_ game:GameStorage)->some View {
         let ids=Set(library.parts.filter{$0.game==game.id}.map(\.id)).intersection(model.deletable)
         HStack(spacing:8) {

@@ -153,7 +153,10 @@ struct BottomBar: View {
         }
     }
 
-    var body: some View {
+    private var shown: Bool { local.job != nil && local.isLong || model.transferBar != nil || work.display != nil || cloud.job != nil || model.restingWork != nil }
+    /// It slides in from the edge, and out again when there is nothing to say any more.
+    var body: some View { VStack(spacing: 0) { if shown { bar.transition(Motion.bar) } }.comes(shown) }
+    @ViewBuilder private var bar: some View {
         if let job = local.job, local.isLong {
             row(share: job.fraction, job.short + ", " + job.name, job.figures { model.size($0) }, tap: showLocal) {
                 show(showLocal)
