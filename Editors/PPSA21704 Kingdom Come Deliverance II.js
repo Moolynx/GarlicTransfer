@@ -35,7 +35,7 @@
 export const editor = {
   format: 1,
   name: "Kingdom Come: Deliverance II",
-  version: "1.3",
+  version: "1.4",
   status: "beta",
   files: [
     {
@@ -188,8 +188,8 @@ export const editor = {
     {
       name: "Recipes", area: "Henry", icon: "flask",
       controls: [
-        { id: "alchemy", name: "Alchemy Recipes", kind: "flags", list: "alchemy", untested: true, at: { script: "perk" } },
-        { id: "smithing", name: "Smithing Sketches", kind: "flags", list: "smithing", untested: true, at: { script: "perk" } },
+        { id: "alchemy", name: "Alchemy Recipes", kind: "flags", list: "alchemy", at: { script: "perk" } },
+        { id: "smithing", name: "Smithing Sketches", kind: "flags", list: "smithing", at: { script: "perk" } },
       ],
     },
     {
@@ -197,6 +197,11 @@ export const editor = {
       controls: [
         { id: "horse-name", name: "Name", kind: "info", at: { script: "horse-name" } },
         { id: "horse-health", name: "Health", kind: "number", min: 0, max: 9999, game: [0, 100], at: { script: "horse-health" } },
+        {
+          id: "horse-distance", name: "Distance Ridden", kind: "number", unit: "km", min: 0, max: 99999, step: 0.1, untested: true, detail: "With Henry on this horse",
+          help: "The game gives Pebbles better stats once Henry has ridden her more than 35 km, and Herring once it is more than 50 km. Set it just below, such as 34.9, and ride the rest, so that the game does it itself.",
+          at: { script: "horse-distance" },
+        },
         { id: "horse-buffs", name: "Lasting Buffs", kind: "flags", list: "horse-buffs", all: false, detail: "Saved on this horse, so a new one won't have them", at: { script: "horse-buffs" } },
       ],
     },
@@ -2171,6 +2176,15 @@ class SaveSession {
     return h.vitalsPos !== -1 && !!this.writeVitals(h.vitalsPos, values);
   }
 
+  // Horse 115e > 12fb > 0926 > 1ab6 (f64): the metres with Henry on its back. 1ab1, 1ab2 and 1ab3 before it are all metres at a walk,
+  // a run and a sprint, also without him. The game's script statistical_perks compares it with 35,000 (Pebbles) and 50,000 (Herring).
+  horseDistanceAt() {
+    const ent = this.ownedHorse().ent;
+    const counters = ent && this.pickChild((this.tlvKids(ent) || []).find(k => k.tag === 0x12fb), 0x0926);
+    const at = this.pickChild(counters, 0x1ab6), p = this.container.payload;
+    return at && at.len === 8 ? { dv: new DataView(p.buffer, p.byteOffset, p.byteLength), pos: at.body } : null;
+  }
+
   setHenryVitals(values) {
     if (this.henryVitalsPos === -1) return false;
     if (!this.writeVitals(this.henryVitalsPos, values)) return false;
@@ -2622,6 +2636,7 @@ function read(model, name, row) {
     case 'has-horse': return !!s.ownedHorse().ent;
     case 'horse-name': { const h = s.ownedHorse(); return h.ent ? h.name || 'No name known' : null; }
     case 'horse-health': { const v = s.horseStats; return v ? tenth(v.health) : null; }
+    case 'horse-distance': { const d = s.horseDistanceAt(); return d ? Math.round(d.dv.getFloat64(d.pos, true) / 10) / 100 : null; }
     case 'horse-buffs': { const on = s.ownedHorse().ent ? s.once('horse-buffs', () => s.activeCheats('horse')) : null; return !!on && buffOf(HORSE_CHEATS, HORSE_BUFF_IDS, row).ids.every(id => on.has(id)); }
     case 'has-mutt': return !!s.ownedMutt().ent;
     case 'mutt-obedient': { const on = s.ownedMutt().ent ? s.activeCheats('mutt') : null; return on ? MUTT_CHEATS[0].ids.every(id => on.has(id)) : null; }
@@ -2734,6 +2749,7 @@ function write(model, name, value, row) {
     case 'item-poison-hits': { const r = s.item(row), now = s.poisonOf(r.items[0]) || missing('The poison'); s.setPoison(r.key, now.id, value); break; }
 
     case 'horse-health': if (!s.setHorseVitals({ health: value })) fail("The horse's health"); break;
+    case 'horse-distance': { const d = s.horseDistanceAt(); if (!d) fail('The distance'); d.dv.setFloat64(d.pos, value * 1000, true); break; }
     case 'horse-buffs': s.setCheats(buffOf(HORSE_CHEATS, HORSE_BUFF_IDS, row).ids, !!value, 'horse'); break;
     case 'mutt-obedient': s.setCheats(MUTT_CHEATS[0].ids, !!value, 'mutt'); break;
 
@@ -2924,6 +2940,9 @@ function statsOfItem(x) {
   return out;
 }
 
+// The game gives the better stats for a distance, not for the perk.
+const PERK_NEEDS = { '526948d7-82b1-4ab3-a9c9-f8a0bc0471df': 'The stats only come after riding Pebbles 35 km, see Horse', 'dbb78671-778a-44ff-9a29-6eb7a2d9524d': 'The stats only come after riding Herring 50 km, see Horse' };
+
 const entry = (value, name, more) => Object.fromEntries(Object.entries({ value, name, ...more }).filter(([, v]) => v !== '' && v !== undefined));
 
 function itemEntry(x) {
@@ -2944,7 +2963,7 @@ async function list(name, app) {
   }
   const perks = [...PERK_DB.values()].filter(p => p.name);
   const those = (test, group = () => '', detail = () => '') => perks.filter(test).map(p => entry(p.id, p.name, { group: group(p), detail: detail(p) || (p.mark === 'dlc' ? 'Belongs to a DLC' : ''), tag: p.group === 'dlc2' ? 'dlc-perk' : p.mark === 'dlc' ? 'dlc' : undefined, choose: p.mark === 'none' ? false : undefined })).sort((a, b) => byText(a.group || '~', b.group || '~') || byText(a.name, b.name) || byText(a.value, b.value));
-  if (name === 'perks') return those(p => ['kcd2', 'combat', 'dlc2'].includes(p.group), p => p.owner || 'Hidden Perks', p => [p.level ? `Level ${p.level}` : p.owner ? '' : 'Not shown in the game', p.group === 'dlc2' ? 'needs the DLC Legacy of the Forge' : ''].filter(Boolean).join(', '));
+  if (name === 'perks') return those(p => ['kcd2', 'combat', 'dlc2'].includes(p.group), p => p.owner || 'Hidden Perks', p => [PERK_NEEDS[p.id], p.level ? `Level ${p.level}` : p.owner ? '' : 'Not shown in the game', p.group === 'dlc2' ? 'needs the DLC Legacy of the Forge' : ''].filter(Boolean).join(', '));
   if (name === 'hardcore') return those(p => HARDCORE_PERKS.includes(p.id));
   if (name === 'alchemy') return those(p => p.group === 'recipe' && /^alch/i.test(p.internalName));
   if (name === 'smithing') return those(p => p.group === 'recipe' && /^bs/i.test(p.internalName));
