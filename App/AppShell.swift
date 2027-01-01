@@ -169,9 +169,12 @@ private enum AppWindow: Identifiable {
     }
     /// The PS5 does one thing at a time.
     private func later(_ next: NextTransfer.Kind) -> AppQuestion {
-        let what: String, now = model.transferKind == .get ? "the Import" : model.transferKind == .pair ? "Pairing" : "This Upload"
-        switch next { case .get: what = "Import"; case .send: what = "Upload" }
-        return AppQuestion(title: "\(what) After \(now)?", message: "Your PS5 does one thing at a time. The app asks you again before it starts.", answers: [
+        let now = model.transferKind == .get ? "the Import" : model.transferKind == .pair ? "Pairing" : "the Upload", title: String
+        switch next {
+        case .get: title = "Import After \(now)?"
+        case .send: title = model.transferKind == .get || model.transferKind == .pair ? "Upload After \(now)?" : "Upload These Next?"
+        }
+        return AppQuestion(title: title, message: "Your PS5 does one thing at a time. The app asks you again before it starts.", answers: [
             .init(title: "Add to the Queue", detail: "Activity shows what comes next") { model.queue(next) }])
     }
 
@@ -202,7 +205,11 @@ private enum AppWindow: Identifiable {
         open(.get)
     }
     private func send(_ next: SendChoice) {
-        if model.transferring || model.readying { question = later(.send(next)); return }
+        if model.transferring || model.readying {
+            // The same games again: that is the upload that is on its way.
+            if model.transferKind == nil || model.transferKind == .send, next.games == choice.games { open(.send) } else { question = later(.send(next)) }
+            return
+        }
         if model.sendPhase == .sent { model.dismissTransfer() }
         choice = next
         open(.send)
@@ -401,7 +408,7 @@ private enum AppWindow: Identifiable {
             }
             .onChange(of: model.transferring) { _, transferring in if !transferring { Task { try? await Task.sleep(nanoseconds: 700_000_000); nextTransfer() } } }
             .onChange(of: model.readyExports.count) { _, count in if count > 0, !covered { offerExport() } }
-            .onReceive(model.localJob.$isLong.removeDuplicates()) { long in if long, !covered { window = .local } }
+            .onReceive(model.localJob.becameLong) { _ in if !covered { window = .local } }
             .onReceive(model.localJob.$job.map { $0 == nil }.removeDuplicates()) { over in if over, window?.id == AppWindow.local.id { window = nil } }
             .onChange(of: covered) { _, covered in if !covered, nextWindow != nil || !model.readyExports.isEmpty || !model.nextTransfers.isEmpty { openWaiting() } }
             .onChange(of: model.transferKind) { _, kind in if let kind { lastKind = kind } }

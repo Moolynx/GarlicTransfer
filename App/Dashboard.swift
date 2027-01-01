@@ -246,7 +246,7 @@ import GarlicCore
         let running = figure(model.numbers?.priorityRunning?.formatted(), "Priority jobs running")
         let all = figure(model.numbers?.waiting.formatted(), "All jobs waiting")
         let workers = figure(model.numbers?.workers.formatted(), "Workers online")
-        let speed = figure(model.numbers?.perMinute?.formatted(.number.precision(.fractionLength(0))), "Saves per minute")
+        let speed = figure(model.numbers?.perMinute.map { $0.formatted(.number.precision(.fractionLength($0 < 10 ? 0...1 : 0...0))) }, "Saves per minute")
         let online = figure(model.numbers?.online?.formatted(), "Users online")
         if typeSize.isAccessibilitySize {
             VStack(spacing: 0) { waiting; line; running; line; all; line; workers; line; speed; line; online }

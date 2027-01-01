@@ -65,6 +65,11 @@ import GarlicCore
         case .typed: return typed.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }
     }
+    /// The same, once there is no doubt about it. Its key is needed then.
+    private var moved: String? {
+        guard let destination, GameID.isPS5(destination), destination != game?.id, target != .typed || match == .matching || sure else { return nil }
+        return destination
+    }
     private var match: RegionMatch? {
         guard let game, let destination, GameID.isPS5(destination) else { return nil }
         return GameTitles.compare(destination, with: game.id)
@@ -79,9 +84,9 @@ import GarlicCore
     private var pointless: Bool { target == .same && owner != nil && owner == accountID }
     private var ready: Bool {
         guard !chosen.isEmpty, AccountID.belongsToSomebody(accountID), model.canDecrypt, model.signedIn, !pointless else { return false }
-        guard let destination else { return true }
-        return GameID.isPS5(destination) && destination != game?.id && (target != .typed || match == .matching || sure) && (key != nil || model.regionKeys[destination] != nil)
+        return target == .same || moved != nil && !lacksKey
     }
+    private var lacksKey: Bool { moved.map { key == nil && model.regionKeys[$0] == nil } ?? false }
     private func choose(_ game: GameEntries) {
         let rows = rows(game)
         gameID = game.id
@@ -225,7 +230,7 @@ import GarlicCore
             Spacer(minLength: 8)
             checked.font(.footnote).foregroundStyle(.secondary)
         }.padding(.top, 4)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 176), spacing: 10)], spacing: 10) {
             option("Same Region", .same)
             // Some games have several IDs in one region. Only then do they matter.
             ForEach(list) { entry in option(entry.region.placeName, .version(entry.id), detail: (counts[entry.region] ?? 0) > 1 ? entry.id : nil) }
@@ -240,13 +245,18 @@ import GarlicCore
                 Toggle("I checked this ID", isOn: $sure).font(.subheadline).tint(look.accent)
             }
         }
-        if let destination, GameID.isPS5(destination), destination != game.id, target != .typed || match == .matching || sure {
-            KeyField(model: model, look: look, game: destination, choice: $key).id(destination).padding(.top, 4)
-        }
+        if let moved { KeyField(model: model, look: look, game: moved, choice: $key).id(moved).padding(.top, 4) }
     }
 
     // MARK: The window
 
+    private func down(_ place: ScrollViewProxy) {
+        guard target != .same else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            withAnimation(Motion.glide) { place.scrollTo("end", anchor: .bottom) }
+        }
+    }
     private func go() {
         model.sign(chosen.map(\.source), for: accountID, region: destination, key: key)
         begun()
@@ -258,20 +268,26 @@ import GarlicCore
     }
     private var note: LocalizedStringKey {
         if !model.signedIn { return "Sign in to GarlicSaves first." }
+        if lacksKey { return "Choose a save from that region first. Only its key goes into your copy." }
         return target == .same ? "This makes a new copy, and yours stays unchanged. It only loads on the account you choose." : "This makes a new copy, and yours stays unchanged. Some games do not load saves from another region."
     }
     var body: some View {
         VStack(spacing: 0) {
             WindowTitle(title: "Region / Re-sign", close: { dismiss() }) { EmptyView() }
             if let game {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        heading("Which Saves?")
-                        saves(game)
-                        people
-                        // Nobody knows which game saves from outside are for before they are decrypted.
-                        if GameID.isPS5(game.id) { regions(game) }
-                    }.padding(.horizontal, 26).padding(.vertical, 8)
+                ScrollViewReader { place in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            heading("Which Saves?")
+                            saves(game)
+                            people
+                            // Nobody knows which game saves from outside are for before they are decrypted.
+                            if GameID.isPS5(game.id) { regions(game) }
+                            Color.clear.frame(height: 1).id("end")
+                        }.padding(.horizontal, 26).padding(.vertical, 8)
+                    }
+                    // What another region needs comes in below, where nobody would see it.
+                    .onChange(of: target) { _, _ in down(place) }.onChange(of: moved) { _, _ in down(place) }
                 }
                 VStack(spacing: 14) {
                     PillButton(title: button, look: look, style: .filled, height: ButtonHeight.main, wide: true, action: go).disabled(!ready)

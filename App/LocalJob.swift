@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import GarlicCore
 
@@ -47,6 +48,8 @@ struct LocalJob: Equatable {
     @Published private(set) var job: LocalJob?
     /// It takes longer, so it is worth a window.
     @Published private(set) var isLong = false
+    /// Said once for each job. A published value says it again whenever a page is drawn, and a hidden window would come back.
+    let becameLong = PassthroughSubject<Void, Never>()
     private var number = 0
     private var speed = TransferSpeed()
 
@@ -58,7 +61,9 @@ struct LocalJob: Equatable {
         let mine = number
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
-            if let self, number == mine, job != nil { isLong = true }
+            guard let self, number == mine, job != nil else { return }
+            isLong = true
+            becameLong.send()
         }
     }
     func end() {

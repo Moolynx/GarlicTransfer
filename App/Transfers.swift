@@ -140,7 +140,7 @@ struct TransferBarText {
             nextTransfers.append(NextTransfer(kind: next, game: nil, title: "Import from PS5"))
         case .send(let choice):
             let game = choice.games.count == 1 ? choice.games.first : nil
-            nextTransfers.append(NextTransfer(kind: next, game: game, title: choice.games.count > 1 ? "Upload \(choice.games.count) Games to PS5" : "Upload to PS5"))
+            nextTransfers.append(NextTransfer(kind: next, game: game, title: choice.games.count > 1 ? "Upload \(choice.games.count) Games" : game.map { UserDefaults.standard.bool(forKey: "privacyMode") ? "Upload to PS5" : "Upload " + GameTitles.name($0) } ?? "Upload to PS5"))
         }
     }
     /// The name pages ask for when they offer "Get Saves".
