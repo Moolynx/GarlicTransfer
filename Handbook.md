@@ -492,7 +492,7 @@ Every window that lists steps uses the same signs:
 ### The Editor
 
 - The tabs **Editor** and **Advanced** are at the top. Undo, Redo and Save are beside them, but only when there is something to undo, redo or save. After saving, **Upload to PS5** stands there, and the button for **Export** is always at the end. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
-- The box below them changes the file: the five newest, then the older ones by what they are about, with a search. It makes room for the keyboard, but not while it is open. The other saves of the same date are below.
+- The box below them changes the file: the five newest, then the older ones by what they are about, with a search. It makes room for the keyboard, but while somebody searches in an open box, the page below stays as it is. The other saves of the same date are below.
 - The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a drop-down.
 - The lists of a page all look the same. They stand on it with their entries if each has up to eight, or if there is only one. Otherwise, each list is a row that opens a page of its own. A list that cannot be used is a grey row with the reason below it.
 - A long list with three or more headings opens and closes them, as a tree does. With more than 60 entries, they start closed. A search opens what it finds.

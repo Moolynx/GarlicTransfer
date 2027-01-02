@@ -30,6 +30,8 @@ import GarlicCore
     /// Explanations that are open.
     @Published var helps: Set<String> = []
     @Published private var ticks: [String: Bool] = [:]
+    /// A box with things to choose from is open.
+    @Published var picks = false
     let typing = EditorTyping()
 
     private func key(_ info: EditorInfo?, _ filter: EditorInfo.Filter) -> String { "editorFilter|" + (info?.name ?? "") + "|" + filter.tag }
@@ -608,5 +610,6 @@ struct EditorPicker: View {
         .frame(minWidth: 320, idealWidth: 460, minHeight: 200, idealHeight: min(600, CGFloat((entries?.count ?? 6) * 54 + (addAll == nil ? 80 : 154))))
         .presentationBackground(kit.look.raised).presentationDetents([.medium, .large])
         .task { if options == nil, list == nil, let load { loaded = await load() ?? [] } }
+        .onAppear { place.picks = true }.onDisappear { place.picks = false }
     }
 }

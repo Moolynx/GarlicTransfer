@@ -73,6 +73,8 @@ struct EditorPage: View {
     private var dirty: Bool { tab == .editor ? session.changes > 0 || typed : hex.bytes?.unsaved == true }
     /// The keyboard leaves less room, and the controls need it.
     private var tight: Bool { tab == .editor && keyboard && height < 560 }
+    /// The keyboard belongs to the search in an open box. The page stays as it is below it. Otherwise the line the box hangs on could go, and the box with it.
+    private var still: Bool { choosing || place.picks }
 
     private func address() async throws -> URL { try SaveFiles.url(path, in: try await model.shelves.folder(of: copy)) }
     /// The files of a save, once somebody has looked at its folder.
@@ -355,8 +357,7 @@ struct EditorPage: View {
     var body: some View {
         VStack(spacing: 14) {
             top
-            // The files hang below the box, so it stays while somebody searches in them.
-            if !tight || choosing { box }
+            if !tight || still { box }
             if ready, tab == .editor, !session.warning.isEmpty { line(session.warning, orange: true) }
             if ready, dirty, locked { line("This save is still being worked on. You can save your changes when its job is done.", orange: true) }
             if ready, tab == .advanced, let refused { line(refused, orange: false) }
@@ -370,6 +371,7 @@ struct EditorPage: View {
         }
         .padding(.horizontal, padding).padding(.top, 14).padding(.bottom, 16)
         .background(look.ground.ignoresSafeArea()).tint(look.accent)
+        .ignoresSafeArea(.keyboard, edges: still ? .bottom : [])
         .onGeometryChange(for: CGSize.self) { space in space.size } action: { size in width = size.width; height = size.height }
         .background { EditorTapAway(typing: place.typing).frame(width: 0, height: 0) }
         .onReceive(place.typing.$isEdited) { typed = $0 }
