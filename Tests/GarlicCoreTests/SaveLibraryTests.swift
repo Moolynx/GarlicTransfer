@@ -61,6 +61,14 @@ final class SaveChangesTests:XCTestCase {
             SaveChange(path:"data/gone.bin",kind:.removed,before:1,after:0),
             SaveChange(path:"data/mod.bin",kind:.added,before:0,after:3),
             SaveChange(path:"data/slot.bin",kind:.changed,before:8,after:8)])
+
+        // Encrypted like this. Only touching a file afterwards is no edit, changing it is.
+        let now=Date(),later=now.addingTimeInterval(60),packed=SaveChanges.Packed(sum:try SaveChanges.sum(changes,in:folder),date:now)
+        XCTAssertEqual(SaveChanges.edited(changes,in:folder,newest:later,packed:packed),now)
+        XCTAssertEqual(SaveChanges.edited(changes,in:folder,newest:now.addingTimeInterval(-60),packed:packed),now.addingTimeInterval(-60))
+        XCTAssertEqual(SaveChanges.edited(changes,in:folder,newest:later,packed:nil),later)
+        try Data("1riginal".utf8).write(to:folder.appendingPathComponent("data/slot.bin"))
+        XCTAssertEqual(SaveChanges.edited(changes,in:folder,newest:later,packed:packed),later)
     }
 }
 

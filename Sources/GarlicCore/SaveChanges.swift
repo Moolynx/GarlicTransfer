@@ -57,13 +57,25 @@ public enum SaveChanges {
         return changes.sorted{$0.path.localizedStandardCompare($1.path) == .orderedAscending}
     }
     /// One line for all edits together. Two saves from the same archive with the same line are the same.
-    static func sum(_ changes:[SaveChange],in folder:URL)throws->String {
+    public static func sum(_ changes:[SaveChange],in folder:URL)throws->String {
         var hash=SHA256()
         for change in changes.sorted(by:{$0.path<$1.path}) {
             let file=change.kind == .removed ? "" : try LinkFile.read(SaveFiles.url(change.path,in:folder)).sha256
             hash.update(data:Data("\(change.path)\n\(file)\n".utf8))
         }
         return hash.finalize().map{String(format:"%02x",$0)}.joined()
+    }
+    /// What a save was like when it was encrypted.
+    public struct Packed:Codable,Equatable,Sendable {
+        public let sum:String
+        public let date:Date
+        public init(sum:String,date:Date) {self.sum=sum;self.date=date}
+    }
+    /// When a save was edited last. iPadOS and other apps may touch a file without changing it, which makes its date
+    /// newer. As long as the edits are those that were encrypted, that does not count.
+    public static func edited(_ changes:[SaveChange],in folder:URL,newest:Date,packed:Packed?)->Date {
+        guard let packed,newest>packed.date,(try? sum(changes,in:folder))==packed.sum else{return newest}
+        return packed.date
     }
     static func checksum(_ url:URL)throws->UInt32 {
         let input=try FileHandle(forReadingFrom:url)

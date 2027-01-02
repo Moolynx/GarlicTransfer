@@ -167,7 +167,7 @@ struct SaveFacts:View {
                     if !privacyMode,let copy=entry.editable,let id=model.items.first(where:{$0.id==copy.id})?.owner {account(id)}
                 }.padding(.horizontal,26).padding(.bottom,26)
             }
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear {name=entry.title}.onDisappear(perform:keep)
     }
 }

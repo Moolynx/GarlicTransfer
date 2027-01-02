@@ -554,7 +554,7 @@ private struct NarrowWindow:View {
             PillButton(title:"Find the Ones That Match",look:look,style:.filled,height:ButtonHeight.main,wide:true,action:find)
                 .disabled(chosen==nil || number.isEmpty || unsaved || working).padding(.horizontal,26).padding(.top,12).padding(.bottom,22)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear {if chosen==nil {chosen=saves.first?.id}}
     }
 }

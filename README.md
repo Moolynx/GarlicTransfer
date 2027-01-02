@@ -40,7 +40,13 @@ open GarlicTransfer.xcodeproj
 
 `swift test` runs the tests. The lists of games come from `Scripts/game_lists.py`.
 
-Everything else, from the plans to the words it uses, is in the [Handbook](Handbook.md).
+## Privacy
+
+- GarlicTransfer has no server of its own.
+- Your saves stay on your iPad. They go to your PS5 or GarlicSaves only when you start it, for example to decrypt or upload them. GarlicSaves has its own rules for what it receives.
+- If iCloud Backup is on for GarlicTransfer, your saves are also in the backup of your iPad. You can switch that off in the iCloud settings.
+- Sign-ins are kept in the iPad's Keychain.
+- Covers come from PlayStation, and you can switch them off. Names of games come from GitHub. Your saves are never sent there.
 
 ## About
 

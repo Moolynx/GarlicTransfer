@@ -153,7 +153,7 @@ struct EditorTableRows: View {
     }
     private func remove(_ row: EditorRow) {
         let go: @MainActor () -> Void = { Task { await session.change("remove", table.path, row: row.id, outer: table.outer) } }
-        if let warning = row.ask { kit.ask(AppQuestion(title: "Delete \(name(row))?", message: warning, answers: [.init(title: "Delete", final: true) { go() }])) } else { go() }
+        if let warning = control.warning(deleting: row) { kit.ask(AppQuestion(title: "Delete \(name(row))?", message: warning, answers: [.init(title: "Delete", final: true) { go() }])) } else { go() }
     }
     private func canDelete(_ row: EditorRow) -> Bool { control.delete?.isOn == true && row.stays != true }
 
@@ -362,6 +362,14 @@ struct EditorFlagRows: View {
     }
 }
 
+private extension EditorSheet.Control {
+    /// What is said before a row is deleted. Nil when nothing has to be.
+    func warning(deleting row: EditorRow) -> String? {
+        let words = [row.ask.map { $0.hasSuffix(".") ? $0 : $0 + "." }, untestedDelete == true ? "Deleting this was not tested in the game yet." : nil].compactMap { $0 }
+        return words.isEmpty ? nil : untestedDelete == true ? words.joined(separator: " ") : row.ask
+    }
+}
+
 /// A group of the editor, or something inside it that has a page of its own.
 struct EditorGroupPage: View {
     let kit: EditorKit
@@ -424,6 +432,7 @@ struct EditorGroupPage: View {
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isButton)
     }
     private func count(_ control: EditorSheet.Control) -> String {
+        if control.off != nil { return "" }
         if control.kind == "flags" { return "\(control.on?.count ?? 0) on" }
         return control.count.map { $0.formatted() } ?? ""
     }
@@ -462,10 +471,11 @@ struct EditorGroupPage: View {
             EditorHelpText(place: place, key: key, help: more?.help, look: look)
         }.padding(.top, 24).padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
     }
-    /// Lists that stand on the page of the group. The others have a page of their own.
+    /// Lists that stand on the page of the group: one that is alone, or all of them when none is long. Otherwise
+    /// each one is a row with a page of its own, so that lists of the same kind look the same.
     private var here: Set<String> {
         let longs = group.controls.filter(\.isLong)
-        return Set(longs.filter { longs.count == 1 || session.isShort($0) }.map(\.id))
+        return longs.count == 1 || longs.allSatisfy { $0.off != nil || session.isShort($0) } ? Set(longs.map(\.id)) : []
     }
     /// The heading of a list, unless it says the same as the page.
     private func title(_ control: EditorSheet.Control) -> EditorTitle? {
@@ -542,10 +552,11 @@ struct EditorGroupPage: View {
                 }.overlay(alignment: .top) { EditorDivider(look: look) }.plainRow(22)
             }
             if control.delete?.isOn == true, row.stays != true {
+                if control.untestedDelete == true { EditorBadge.untested(look).frame(maxWidth: .infinity).padding(.top, 18).plainRow(22) }
                 RedButton(title: "Delete", wide: true) {
                     let go: @MainActor () -> Void = { if !place.path.isEmpty { place.path.removeLast() }; Task { await session.change("remove", table.path, row: id, outer: table.outer) } }
-                    if let warning = row.ask { kit.ask(AppQuestion(title: "Delete?", message: warning, answers: [.init(title: "Delete", final: true) { go() }])) } else { go() }
-                }.padding(.vertical, 18).plainRow(22)
+                    if let warning = control.warning(deleting: row) { kit.ask(AppQuestion(title: "Delete?", message: warning, answers: [.init(title: "Delete", final: true) { go() }])) } else { go() }
+                }.padding(.top, control.untestedDelete == true ? 8 : 18).padding(.bottom, 18).plainRow(22)
             }
         } else { Text("This entry is not in the save any more.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20).plainRow(22) }
     }

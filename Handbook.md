@@ -22,7 +22,8 @@ These parts passed their tests on a simulated iPad with a pretend PS5 and a pret
 - **An upload or an import that waits** for the end of the one before it.
 - **Folders in Import from Files.** Whether the Files app of a real iPad hands over a whole folder.
 - **Region / Re-sign** with a save from the other region, and whether the game loads the copy.
-- **Two fingers on the covers** of a real iPad: how it feels, and whether the corner really stays.
+- **Two fingers on the covers** of a real iPad: whether it is as smooth as in Photos.
+- **The cover that glides** into the page of its game on a real iPad.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
 - Shared saves for a game without a save of one's own, or from another region.
@@ -409,8 +410,8 @@ Everything that can be tapped is at least about 44 high, even when it looks smal
 
 | Window | Size |
 |---|---|
-| All windows | 580 × 600 |
-| Pick Your Games, Backup / Restore, Upload to PS5, Region / Re-sign | 860 × 760 |
+| All windows, whatever their step is | 720 × 700 |
+| Questions | 400 wide |
 | Activity and PS5 Status, which hang below their buttons | 360 wide |
 
 - The title is at the top left and the X at the top right.
@@ -438,13 +439,15 @@ One set of times for everything, in `Motion` in [`App/Rules.swift`](App/Rules.sw
 | The bar at the bottom, the bar while selecting | From the lower edge | 0.2 |
 | Messages above the saves, the frame for dropped files | As a question | 0.2 |
 | Rows that open and close, such as dates, Details and the headings of long lists | They glide, and what is below moves along | 0.25 |
-| A window whose next step needs another size, such as Pick Your Games | It grows or shrinks out of the size it had | 0.25 |
+| A game opens | Its cover glides to its place at the top of the game page, and the rest fades. Closing the game is the same, backwards | 0.3 |
 | The minus and plus of a number | They come out of the number and go back into it | 0.2 |
 | Another group in the editor | It fades | 0.25 |
 | An entry or a long list in the editor | In from the right, back from the left | 0.25 |
 
-- Windows, the page of the editor and menus of the system come in the way iPadOS does it. Changing between whole pages has no movement.
-- **Two fingers on the covers** change their size as in the Photos app. The top left corner stays where it is, with the same cover in it. Further down the page, the row with that cover stays at the top, because the first cover of a row depends on the number of columns.
+- Windows, the page of the editor and menus of the system come in the way iPadOS does it. Changing between other whole pages has no movement.
+- **The cover of a game** only glides back when everything still stands where it was. After turning the iPad or another order of the games, the pages fade.
+- **Two fingers on the covers** change their size as in the Photos app. The covers follow the fingers evenly, from the smallest to the largest. Between two numbers of columns, both are there at the same size, and one fades into the other. The row below the fingers keeps its height, and nothing moves sideways. The words below the covers fade out first and come back last. On letting go, the covers go on to the nearest number of columns, and a quick flick goes one further.
+- While the fingers move, only finished pictures are moved and faded. The page below gets its new columns at the end, when nothing moves any more.
 - With **Reduce Motion** in the settings of the iPad, everything only fades.
 
 ### Long Jobs
@@ -489,9 +492,9 @@ Every window that lists steps uses the same signs:
 ### The Editor
 
 - The tabs **Editor** and **Advanced** are at the top. Undo, Redo and Save are beside them, but only when there is something to undo, redo or save. After saving, **Upload to PS5** stands there, and the button for **Export** is always at the end. Save shows the number of changes. One step is one change, and so is holding a minus or plus, or one Max All.
-- The box below them changes the file: the five newest, then the older ones by what they are about, with a search. The other saves of the same date are below.
+- The box below them changes the file: the five newest, then the older ones by what they are about, with a search. It makes room for the keyboard, but not while it is open. The other saves of the same date are below.
 - The groups of the editor are on the left, with their symbols, headings and the number of changes in each. In a narrow window, they are a drop-down.
-- A list with up to eight entries stands on the page of its group, and so does a longer one if it is the only list there. Other long ones get a page of their own.
+- The lists of a page all look the same. They stand on it with their entries if each has up to eight, or if there is only one. Otherwise, each list is a row that opens a page of its own. A list that cannot be used is a grey row with the reason below it.
 - A long list with three or more headings opens and closes them, as a tree does. With more than 60 entries, they start closed. A search opens what it finds.
 - **A number has no box, only a thin grey line below it.** A tap opens the keyboard with the number selected, and the line turns gold and a little thicker. It is red when the value does not fit. The **minus is on the left and the plus on the right**, on a page as in a list. They are only there while somebody types, but their place is always free, so the number never moves.
 - All numbers of a column or a page are equally wide. A tap on the minus or plus is one step, and holding runs to the limit of the game in about two seconds. More than that has to be typed. The keyboard stays until a tap somewhere else.
@@ -638,8 +641,8 @@ For another region, the app needs the key of that version of the game. It comes 
 
 1. Raise `MARKETING_VERSION` in `project.yml`. The build number counts up automatically: 605 plus the number of the **App** run.
 2. Add the version to the [Changelog](CHANGELOG.md), with the GarlicTransfer version it is based on.
-3. Run **App** under Actions. It runs the tests and makes the IPA.
-4. Run **Publish** with the number of that run. It makes the release and updates the source for Feather. Releases are only made this way.
+3. Run **App** under Actions. It runs the tests and makes the IPA. The names of the functions are taken out of the app, which makes it much smaller, and kept in a file of their own.
+4. Run **Publish** with the number of that run. It makes the release and updates the source for Feather. Releases are only made this way. The file `GarlicTransfer-…-Symbols.zip` in the release turns the addresses of a crash report into names, with `atos` on a Mac. It only fits the build with the same number.
 5. Open the source and check the version and the size.
 
 ### Good to Know

@@ -26,13 +26,16 @@ struct GamePage:View {
     let look:PadLook
     let style:LibraryStyle
     let actions:PadActions
+    let flight:CoverFlight
     @State private var picking=false
     @State private var picks=GamePicks()
     /// The save whose files are shown.
     @State private var opened:UUID?
     @State private var search=""
     @FocusState private var searching:Bool
-    @State private var room=CGSize(width:1000,height:700)
+    @State private var measured:CGSize?
+    /// Right from the first moment, so that nothing moves while the page comes.
+    private var room:CGSize {measured ?? (flight.window.width>0 ? flight.window : CGSize(width:1000,height:700))}
     private var padding:CGFloat {room.width<700 ? 20 : 40}
     private var narrow:Bool {room.width<560}
     /// The buttons of the game stand below its name.
@@ -143,6 +146,8 @@ struct GamePage:View {
         VStack(alignment:.leading,spacing:14) {
             HStack(spacing:narrow ? 14 : 18) {
                 CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:56,height:70,corner:Corner.small,picture:library.pictures[game.id])
+                    .flies(flight,game.id).onGeometryChange(for:CGRect.self) {space in space.frame(in:.global)} action:{place in flight.stands(game.id,at:place)}
+                    .onDisappear {flight.stands(game.id,at:nil)}
                 names(game)
                 Spacer(minLength:0)
                 if !below {buttons(game).fixedSize().layoutPriority(1)}
@@ -346,7 +351,7 @@ struct GamePage:View {
         }
         // The size of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)
-        .onGeometryChange(for:CGSize.self) {space in space.size} action:{value in room=value}
+        .onGeometryChange(for:CGSize.self) {space in space.size} action:{value in measured=value}
         .task {
             read()
             await model.forgetRemovedFolders();model.refreshLibrary()

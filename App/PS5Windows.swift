@@ -253,7 +253,7 @@ struct GetWindow: View {
         .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
         .onChange(of: model.downloadEntries.map(\.id), initial: true) { _, ids in entriesChanged(ids) }
         .onChange(of: model.getPhase, initial: true) { _, phase in if phase == .arrived { tickFirst() } }
-        .modifier(WindowSize(wide: model.getPhase == .choosing))
+        .modifier(WindowSize())
         .onAppear { model.lookNow() }
         .task { await model.followNumbers() }
     }

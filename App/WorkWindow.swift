@@ -272,6 +272,6 @@ struct WorkWindow: View {
         VStack(spacing: 0) {
             WindowTitle(title: title, close: close) { EmptyView() }
             WorkPage(model: model, work: model.workProgress, look: look, hide: close)
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize())
     }
 }

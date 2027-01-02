@@ -297,7 +297,7 @@ import GarlicCore
                 ContentUnavailableView { Label("No Saves Yet", systemImage: "arrow.left.arrow.right") } description: { Text("Import a save first. Then you can make a copy of it for another account or region.") }.frame(maxHeight: .infinity)
             }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear { if gameID.isEmpty, let first = games.first(where: { $0.id == start }) ?? games.first { choose(first) } }
         .onDisappear { model.pickingFiles = false }
         .onChange(of: picked) { _, _ in suggest() }

@@ -252,7 +252,7 @@ private struct OldCopiesWindow:View {
                 Text("Deleted copies cannot be brought back. Your current saves stay.").font(.footnote).foregroundStyle(.secondary)
             }.padding(.horizontal,26).padding(.top,12).padding(.bottom,20)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear {chosen=ids}
     }
 }

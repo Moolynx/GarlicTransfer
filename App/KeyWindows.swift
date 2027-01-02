@@ -151,7 +151,7 @@ import GarlicCore
             }
             if store.fetching { RedButton(title: "Stop", height: ButtonHeight.main, wide: true) { store.stop() }.padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22) }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear { store.open(game, model: model) }
     }
 }
@@ -177,6 +177,6 @@ import GarlicCore
             }
             PillButton(title: "Continue", look: look, style: .filled, height: ButtonHeight.main, wide: true) { go(choice) }
                 .disabled(choice == nil && model.regionKeys[game] == nil).padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 22)
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize())
     }
 }

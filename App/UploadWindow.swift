@@ -643,7 +643,7 @@ import GarlicCore
             model.pickingFiles = false
             if model.readying { hidWhilePreparing() } else { model.wantsPorch = false }
         }
-        .modifier(WindowSize(wide: true))
+        .modifier(WindowSize())
     }
 }
 

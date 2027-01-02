@@ -111,6 +111,14 @@ private actor CoverStore {
     private let images = NSCache<NSString, UIImage>()
 
     func ready(_ game: String) -> UIImage? { images.object(forKey: game as NSString) }
+    /// The pictures inside the saves that were shown already, by their place.
+    private let own = NSCache<NSURL, UIImage>()
+    func ready(own file: URL?) -> UIImage? { file.flatMap { own.object(forKey: $0 as NSURL) } }
+    fileprivate func load(own file: URL?) async -> UIImage? {
+        guard let file, let image = await Task.detached(priority: .utility, operation: { UIImage(contentsOfFile: file.path) }).value else { return nil }
+        own.setObject(image, forKey: file as NSURL)
+        return image
+    }
 
     func load(_ game: String, new: Bool = false) async -> UIImage? {
         if !new, let image = ready(game) { return image }
@@ -159,14 +167,15 @@ struct CoverPicture: View {
     @State private var own: UIImage?
 
     /// Always the same colour for the same game.
-    private var tone: Color {
+    static func tone(_ titleID: String) -> Color {
         let tones: [(hue: Double, strength: Double)] = [(0.02, 0.62), (0.52, 0.45), (0.75, 0.45), (0.33, 0.4), (0.60, 0.5), (0.09, 0.6), (0.92, 0.45)]
         let tone = tones[titleID.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % 997 } % tones.count]
         return Color(hue: tone.hue, saturation: tone.strength, brightness: 0.4)
     }
 
     @ViewBuilder private var art: some View {
-        if let image = (enabled ? cover ?? covers.ready(titleID) : nil) ?? own {
+        let tone = Self.tone(titleID)
+        if let image = (enabled ? cover ?? covers.ready(titleID) : nil) ?? own ?? covers.ready(own: picture) {
             Image(uiImage: image).resizable().scaledToFill()
         } else if let name {
             tone.overlay(alignment: .bottomLeading) {
@@ -182,10 +191,21 @@ struct CoverPicture: View {
         Color.clear.frame(width: width, height: height).frame(maxWidth: width == nil ? .infinity : nil, maxHeight: height == nil ? .infinity : nil)
             .overlay { art }.clipShape(RoundedRectangle(cornerRadius: min(corner, (width ?? 200) / 4))).accessibilityHidden(true)
             .task(id: "\(titleID) \(enabled) \(covers.version) \(picture?.path ?? "")") {
-                let file = picture
-                own = await Task.detached(priority: .utility) { file.flatMap { UIImage(contentsOfFile: $0.path) } }.value
+                own = await covers.load(own: picture)
                 let image = enabled ? await covers.load(titleID) : nil
                 if !Task.isCancelled { cover = image }
             }
+    }
+}
+/// The cover as it is known already, for one that moves. It loads nothing.
+struct CoverStill: View {
+    let titleID: String
+    let enabled: Bool
+    let picture: URL?
+    var body: some View {
+        Color.clear.overlay {
+            if let image = (enabled ? GameCovers.shared.ready(titleID) : nil) ?? GameCovers.shared.ready(own: picture) { Image(uiImage: image).resizable().scaledToFill() }
+            else { CoverPicture.tone(titleID).overlay { Image(systemName: "gamecontroller.fill").font(.system(size: 34)).foregroundStyle(.white.opacity(0.9)) } }
+        }.clipped()
     }
 }

@@ -192,7 +192,7 @@ struct BackupsWindow: View {
                 }.padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 26)
             }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: true))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .task { await model.lookForBackups() }
     }
 }

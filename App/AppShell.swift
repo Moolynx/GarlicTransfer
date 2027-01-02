@@ -89,6 +89,8 @@ private enum AppWindow: Identifiable {
     @State private var dashboard = false
     @State private var activity = false
     @State private var width: CGFloat = 1000
+    /// The cover that glides when a game opens or closes. The shell does not watch it.
+    @State private var flight = CoverFlight()
 
     // MARK: Colours
 
@@ -235,7 +237,13 @@ private enum AppWindow: Identifiable {
         case .storage: openSettings(.storage)
         default:
             settingsDirect = false
-            page = next
+            switch (page, next) {
+            case (.games, .game): withAnimation(Motion.open) { page = next }
+            case (.game(let id), .games):
+                flight.goBack(from: id)
+                withAnimation(Motion.open) { page = next }
+            default: page = next
+            }
         }
     }
     /// A shared save on its way into the app. One of another region needs a key first, when the app knows none.
@@ -311,8 +319,8 @@ private enum AppWindow: Identifiable {
     }
     @ViewBuilder private func content(_ page: PadPage) -> some View {
         switch page {
-        case .games: GamesPage(model: model, library: library, look: look, style: style, actions: actions)
-        case .game(let id): GamePage(model: model, library: library, editors: editors, gameID: id, look: look, style: style, actions: actions).id(id)
+        case .games: GamesPage(model: model, library: library, look: look, style: style, actions: actions, flight: flight)
+        case .game(let id): GamePage(model: model, library: library, editors: editors, gameID: id, look: look, style: style, actions: actions, flight: flight)
         case .community: CommunityPage(model: model, library: library, store: community, look: look, style: style, actions: actions)
         case .log: LogPage(model: model, look: look) { self.page = .games }
         case .settings, .console, .storage: settings
@@ -331,8 +339,8 @@ private enum AppWindow: Identifiable {
         case .work: WorkWindow(model: model, look: look) { self.window = nil }
         case .local: LocalJobWindow(model: model, store: model.localJob, look: look) { self.window = nil }
         case .status:
-            DashboardWindow(model: model, look: look, hangs: false, pair: { openSettings(.console) }, signIn: { openSettings(.garlicSaves) }, check: { open(.setup) }, ask: { question = $0 }) { self.window = nil }.modifier(WindowSize(wide: false))
-        case .activity: ActivityWindow(model: model, progress: model.workProgress, library: library, cloud: model.cloud, look: look, hangs: false, actions: actions) { self.window = nil }.modifier(WindowSize(wide: false))
+            DashboardWindow(model: model, look: look, hangs: false, pair: { openSettings(.console) }, signIn: { openSettings(.garlicSaves) }, check: { open(.setup) }, ask: { question = $0 }) { self.window = nil }.modifier(WindowSize())
+        case .activity: ActivityWindow(model: model, progress: model.workProgress, library: library, cloud: model.cloud, look: look, hangs: false, actions: actions) { self.window = nil }.modifier(WindowSize())
         case .cloud: CloudImportWindow(model: model, cloud: model.cloud, look: look, showJob: { open(.cloudJob) }) { self.window = nil }
         case .cloudJob: CloudJobWindow(model: model, cloud: model.cloud, work: model.workProgress, look: look, openGame: { page = .game($0) }) { self.window = nil }
         case .setup:
@@ -378,6 +386,7 @@ private enum AppWindow: Identifiable {
 
     private var pages: some View {
         PadRootView(model: model, page: page, look: look, showWork: { open(.work) }, showTransfer: { showTransfer() }, showStatus: { showStatus() }, ask: { question = $0 }, showLocal: { open(.local) }, showCloud: { open(.cloudJob) }, showGame: { page = .game($0) }) { content($0) }
+            .overlay { CoverFlightView(flight: flight, look: look) }
             .environment(\.ask, AskAction { question = $0 })
             .onGeometryChange(for: CGFloat.self) { space in space.size.width } action: { value in width = value }
             .asks($question, look)

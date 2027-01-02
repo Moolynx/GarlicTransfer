@@ -355,7 +355,8 @@ struct EditorPage: View {
     var body: some View {
         VStack(spacing: 14) {
             top
-            if !tight { box }
+            // The files hang below the box, so it stays while somebody searches in them.
+            if !tight || choosing { box }
             if ready, tab == .editor, !session.warning.isEmpty { line(session.warning, orange: true) }
             if ready, dirty, locked { line("This save is still being worked on. You can save your changes when its job is done.", orange: true) }
             if ready, tab == .advanced, let refused { line(refused, orange: false) }
@@ -479,7 +480,7 @@ private struct EditorFileBox: View {
     }
     var body: some View {
         let version = version, entry = version?.entries.first { $0.editable?.id == copy }, files = entry.map { store.ordered(library.present(copy), of: $0) } ?? []
-        let words = search.trimmingCharacters(in: .whitespaces), work = model.entryWork()
+        let words = search.trimmingCharacters(in: .whitespaces), work = model.entryWork(), full = min(600, height(files.count, version?.entries.count ?? 1))
         VStack(spacing: 0) {
             if files.count > 5 { EditorSearch(hint: store.info(for: game)?.summary == true ? "Search by name or file" : "Search by file", text: $search, look: look).padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 2) }
             ScrollView {
@@ -503,7 +504,8 @@ private struct EditorFileBox: View {
                 }.padding(.vertical, 8)
             }.scrollBounceBehavior(.basedOnSize)
         }
-        .frame(height: min(600, height(files.count, version?.entries.count ?? 1)))
+        // Above the keyboard there is less room. The search stays, and the list gets shorter.
+        .frame(minHeight: 120, idealHeight: full, maxHeight: full, alignment: .top)
         .onAppear { if let entry { store.look(files.map { ($0, entry) }, model: model) } }
     }
 }

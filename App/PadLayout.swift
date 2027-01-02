@@ -6,6 +6,14 @@ enum PadPage: Hashable {
     /// Two pages of the settings that other pages lead to.
     case console, storage
     case game(String)
+
+    /// The pages of the settings are one place.
+    fileprivate var place: PadPage {
+        switch self {
+        case .console, .storage: return .settings
+        default: return self
+        }
+    }
 }
 
 /// One page at a time. What is running stands along the bottom.
@@ -24,7 +32,8 @@ struct PadRootView<Page: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            content(page).frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Only the way to a game and back is animated. The other pages are there at once.
+            ZStack { content(page).id(page.place).transition(.opacity) }.frame(maxWidth: .infinity, maxHeight: .infinity)
             BottomBar(model: model, work: model.workProgress, local: model.localJob, cloud: model.cloud, counter: model.transferCounter, look: look, showWork: showWork, showTransfer: showTransfer, showStatus: showStatus, showLocal: showLocal, showCloud: showCloud, showGame: showGame, ask: ask)
         }
         .background(look.ground.ignoresSafeArea())

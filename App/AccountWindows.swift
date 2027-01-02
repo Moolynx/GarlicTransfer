@@ -185,7 +185,7 @@ struct AccountDraft: Identifiable {
             }
             if finding { help } else { form }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear {
             name = draft.name
             accountID = draft.accountID
@@ -508,7 +508,7 @@ private struct HandoffGroup: Identifiable {
                 dismiss()
             }.disabled(!ready)
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onAppear { ticked = all; suggestAccount(saves) }
         .onChange(of: ticked) { _, _ in suggestAccount(saves) }
         .onChange(of: typed) { _, text in if text != suggested { decided = true } }

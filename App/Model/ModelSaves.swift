@@ -162,12 +162,22 @@ extension Model {
         let staging = try staging(), zip = staging.appendingPathComponent("save.zip"), plain = staging.appendingPathComponent("plain.zip")
         // One that was only decrypted for this has no folder in the Files app.
         let archive = source.passing == true ? result(of: source) : nil, folder = archive == nil ? try await shelves.folder(of: id) : nil
-        try await aside {
+        let untouched = result(of: source), extracted = await shelves.date(of: id)
+        let packed = try await aside { () -> SaveChanges.Packed? in
+            let now = Date()
+            // Compared later with what is in the folder, to know a real edit from a file that was only touched.
+            let edits = folder.flatMap { folder in untouched.flatMap { archive in
+                (try? SaveChanges.compare(archive: archive, folder: folder, extracted: extracted)).flatMap { try? SaveChanges.sum($0, in: folder) } } }
             let save = try archive.map { try SaveFolder.unpack($0, to: staging.appendingPathComponent("open")) } ?? SaveFolder.one(in: folder ?? staging)
-            guard let region else { return try save.pack(to: zip) }
+            guard let region else {
+                try save.pack(to: zip)
+                return edits.map { .init(sum: $0, date: now) }
+            }
             try save.pack(to: plain)
             try RegionChange.apply(region.game, key: region.key, to: plain, staging: staging.appendingPathComponent("moved"), result: zip)
+            return nil
         }
+        if let packed { library.recordPacked(id, packed) }
         var item = WorkItem(.encrypt, slot: source.slot, input: zip.lastPathComponent, account: account.lowercased(), source: from ?? id, game: region?.game ?? (passing ? nil : source.game))
         if passing { item.passing = true }
         // A shared save keeps its place among the user's own ones.

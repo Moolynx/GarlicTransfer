@@ -62,6 +62,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "ipa=GarlicTransfer-$version-$build.ipa" >> "$GITHUB_OUTPUT"
+          echo "symbols=GarlicTransfer-$version-$build-Symbols.zip" >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
           set -o pipefail
@@ -69,7 +70,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
           xcodebuild build -project GarlicTransfer.xcodeproj -scheme GarlicTransfer -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
             MARKETING_VERSION=${{ steps.number.outputs.version }} CURRENT_PROJECT_VERSION=${{ steps.number.outputs.build }}
       - name: Pack
         run: |
@@ -77,6 +78,14 @@ jobs:
           mkdir -p Payload
           ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/GarlicTransfer.app" Payload/GarlicTransfer.app
           python3 Scripts/ipa.py icons Payload/GarlicTransfer.app
+          # The names of the functions go into a file of their own. Crash reports need it, the app does not.
+          program=Payload/GarlicTransfer.app/GarlicTransfer
+          names="$RUNNER_TEMP/build/Build/Products/Release-iphoneos/GarlicTransfer.app.dSYM"
+          before=$(stat -f %z "$program")
+          test "$(dwarfdump --uuid "$program" | awk '{print $2}')" = "$(dwarfdump --uuid "$names" | awk '{print $2}')"
+          ditto -c -k --keepParent "$names" "${{ steps.number.outputs.symbols }}"
+          strip -rSTx "$program"
+          echo "Program: $before bytes, $(stat -f %z "$program") without names" | tee -a "$GITHUB_STEP_SUMMARY"
           # Signed for nobody. Without any signature, some signing apps refuse it.
           codesign --force --sign - Payload/GarlicTransfer.app
           codesign --verify --strict Payload/GarlicTransfer.app
@@ -85,5 +94,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.number.outputs.ipa }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.number.outputs.symbols }}
           archive: false
           if-no-files-found: error

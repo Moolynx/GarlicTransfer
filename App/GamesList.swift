@@ -21,6 +21,9 @@ struct GamesList:View {
     let picking:Bool
     @Binding var picked:Set<UUID>
     let pull:PullStore
+    let flight:CoverFlight
+    /// Tells the flight of a cover where it begins.
+    let lift:(GameEntries,CGRect)->Void
     /// Nobody sees the list look for its place.
     @State private var settled=true
     @State private var room=CGSize(width:1000,height:700)
@@ -83,7 +86,7 @@ struct GamesList:View {
         return row {
             HStack(spacing:14) {
                 if picking {SaveTickButton(state:state,name:game.name,look:look,action:toggle)}
-                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:40,height:50,corner:Corner.small,picture:library.pictures[game.id])
+                CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:40,height:50,corner:Corner.small,picture:library.pictures[game.id]).flies(flight,game.id)
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:game.name).font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(narrow ? 2 : 1).multilineTextAlignment(.leading)
                     Group {
@@ -103,7 +106,11 @@ struct GamesList:View {
         // Rows that are ticked stand out a little.
         .background(Rectangle().fill(picking && state == .on ? look.raised : Color.clear)).contentShape(Rectangle())
         .onTapGesture(coordinateSpace:.global) {place in
-            if picking {toggle()} else {leave(game.id,place);actions.go(.game(game.id))}
+            if picking {toggle()} else {
+                leave(game.id,place)
+                if let cover=cover(at:place) {lift(game,cover)}
+                actions.go(.game(game.id))
+            }
         }
         .contextMenu {if !picking {PanelMenuLines(lines:gameLines(model,game,actions))}}
         .accessibilityElement(children:picking ? .contain : .combine).accessibilityAddTraits(picking ? [] : .isButton)
@@ -113,6 +120,12 @@ struct GamesList:View {
 
     /// Remembers which row was tapped and how far down it stood.
     private func leave(_ row:String,_ place:CGPoint) {library.place=pull.isAtTop ? nil : .row(row,place.y-top)}
+    /// Where the cover of the row is that somebody tapped. It begins the row and stands in its middle.
+    private func cover(at place:CGPoint)->CGRect? {
+        guard let table=pull.scroll as? UICollectionView,let path=table.indexPathForItem(at:table.convert(place,from:nil)),let cell=table.cellForItem(at:path) else{return nil}
+        let row=cell.convert(cell.bounds,to:nil)
+        return CGRect(x:row.minX+padding,y:row.midY-25,width:40,height:50)
+    }
     private func comeBack(_ scroll:ScrollViewProxy) {
         guard case .row(let row,let height)?=library.place else{return}
         library.place=nil

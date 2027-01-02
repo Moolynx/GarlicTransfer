@@ -394,6 +394,7 @@ A group can have `when`, too. If it is not true, the whole group is hidden, for 
 
 - It means that nobody has loaded a save with this change in the game. When somebody has, take it out.
 - It is for the risky changes only. The version of the editor says **beta** already, and a label on everything says nothing.
+- `untestedDelete: true` beside `delete` is for a table whose rows nobody has deleted in the game yet. The label then stands above **Delete** on the page of a row, and the app asks before every delete. It needs version 1.8.0 of the app; older versions leave it out.
 - A number past its `tried` range gets the same label by itself.
 - Say what can go wrong in `warning` or `help`. The label does not replace that.
 
@@ -506,6 +507,7 @@ The app limits the length automatically. `pattern` can allow only certain charac
 - A column that does not apply to a row, such as the damage of a potion, is empty there. A script returns `null` for it, and `when` does the same without a script.
 - `info` is a column that can only be read. `action` is a button for this row: `{ id: "repair", name: "Repair", kind: "action", run: "repair" }`. With `can`, a script says in which rows it exists. `flags` cannot be a column.
 - The first column is the name of the row. If it is a `choice`, **Add** opens its list with a search field.
+- Deleting a row may take other rows with it, such as the shield that belongs to a sabre. The test tool only asks that the deleted row is gone.
 - `add` holds the bytes of a new row. Take them from a real save. Without `add` or `delete`, the button does not exist.
 - `once: true` beside `add` says that each thing exists only once, see [Add All](#add-all).
 - For `json`, `rows` is `{ path: "inventory" }`, places in columns are paths inside the row, and `new` is an object.
@@ -790,7 +792,7 @@ Rules for scripts:
 - A game without an editor only has the hex editor, without tabs.
 - A file that no entry in `files` fits, or that does not pass its `check`, opens in **Advanced**. **Editor** is grey and says why.
 - A save with a warning, such as an unknown version, opens normally with a line at the top. The app asks once before the first change is saved.
-- A table or `flags` with up to 8 entries stands on the page of its group. A longer one has a page of its own, unless it is the only one in the group.
+- A table or `flags` that is the only one in its group stands on the page of the group. If there are several, they stand there when none has more than 8 entries. With a longer one among them, each of them is a row with a page of its own, so that all look the same. One that cannot be used is grey and says why. Before version 1.8.0, each list went by its own length.
 - With unsaved changes, the app asks to save or discard them before it changes the file or the tab, or closes the page. If the app is closed by iPadOS, it offers to restore them when the same file is opened again.
 - **Advanced** shows the file as it is stored. If it is compressed, the values of the controls cannot be found there.
 
@@ -1490,7 +1492,7 @@ function structure(m, name, source) {
     if (c.when) { need(c.why || column, "when needs why."); whens.push([at, c.when, column]); }
     if (column && c.kind === "action") need(c.run && m.script?.run, "run is missing.");
     if (c.at) { const a = Array.isArray(c.at) ? c.at : isPlace(c.at) ? [c.at] : Object.values(c.at); for (const p of a) { need(!!p.script === !!scripted, scripted ? "this file is opened by the script, so at needs script." : "at can only use script if the file has script: true."); if (!p.script && !p.path) need(p.type, "at needs a type."); } }
-    if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); if (c.once !== undefined) once(c, need); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
+    if (c.kind === "table") { need(c.rows && c.columns?.length, "rows and columns are needed."); need(!!c.rows?.script === !!scripted, "rows and the file have to use the script both, or none of them."); if (c.add) need(!scripted || m.script.add, "the script needs add."); if (c.delete) need(!scripted || m.script.remove, "the script needs remove."); if (c.untestedDelete !== undefined) need(c.untestedDelete === true && c.delete, "untestedDelete is true, beside delete."); if (c.once !== undefined) once(c, need); for (const k of c.columns || []) one(k, at, scripted, c.columns); }
   };
   // Each thing exists only once, also in the other tables that are named.
   const once = (c, need) => {
@@ -1606,7 +1608,7 @@ async function run() {
       if (c.once && more.length) await go(`${id} > Add All`, `${id}, Add All`, async (x) => { const said = await x.addAll(c, more, parent), now = new Set(await x.had(c, parent)); if (!said && !more.every((v) => now.has(v))) throw new Error("some of them were not added"); });
       if (c.add && !(c.once && !more.length)) await go(`${id} > add`, `${id}, add`, async (x) => { const o = more[0], r = await x.add(c, o, parent); if (!(await x.rows(c, parent)).includes(r)) throw new Error("add has to return the ID of the new row, or of the row that got more"); });
       const free = list.filter((r) => r.delete !== false);
-      if (c.delete && free.length) for (const r of new Set([free[0], free.at(-1)])) await go(`${id} > delete`, `${id}, delete`, async (x) => { const n = (await x.rows(c, parent)).length; await x.remove(c, r.id, parent); if ((await x.rows(c, parent)).length !== n - 1) throw new Error("the row was not deleted"); });
+      if (c.delete && free.length) for (const r of new Set([free[0], free.at(-1)])) await go(`${id} > delete`, `${id}, delete`, async (x) => { const old = await x.rows(c, parent), placed = old.every((id, i) => id === i); await x.remove(c, r.id, parent); const now = await x.rows(c, parent); if (placed ? now.length >= old.length : now.includes(r.id)) throw new Error("the row was not deleted"); });
     };
     for (const c of await s.controls(true)) {
       const now = values[c.id]; usable.add(c.id);

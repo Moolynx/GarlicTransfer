@@ -425,7 +425,7 @@ const belongs = (s, to) => to.path.length > 1 && holder(to.path).columns[0].id =
   && s.path.length === to.path.length && s.path.slice(0, -1).join("/") === to.path.slice(0, -1).join("/") && words(s.row) === words(to.row);
 
 async function stateOf(c, tagged) {
-  const s = { id: c.id, kind: c.kind, name: c.name }; for (const k of ["detail", "status", "warning", "unit", "look", "step", "add", "delete", "all", "list", "pattern", "section", "help", "note", "allName", "untested"]) if (c[k] !== undefined) s[k] = k === "add" ? true : c[k];
+  const s = { id: c.id, kind: c.kind, name: c.name }; for (const k of ["detail", "status", "warning", "unit", "look", "step", "add", "delete", "all", "list", "pattern", "section", "help", "note", "allName", "untested", "untestedDelete"]) if (c[k] !== undefined) s[k] = k === "add" ? true : c[k];
   if (c.kind === "table") { s.columns = c.columns.map(column); s.count = (await save.list(c)).length; if (c.once) { s.once = true; s.had = await save.had(c); } }
   if (c.when && !(await save.holds(c.when))) { s.off = c.why || "Not possible in this save"; return s; }
   if (c.kind === "table") return s;
@@ -441,7 +441,7 @@ async function stateOf(c, tagged) {
   if (c.kind === "choice") { const o = c.list ? null : await save.options(c); if (o) s.options = o; s.shown = nameOf(o || save.lists[c.list], v) ?? null; }
   return s;
 }
-const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.note ? { note: k.note } : {}), ...(k.help ? { help: k.help } : {}), ...(k.all ? { all: true } : {}), ...(k.allName ? { allName: k.allName } : {}), ...(k.untested ? { untested: true } : {}), ...(k.line ? { line: true } : {}), ...(k.add ? { add: true } : {}), ...(k.once ? { once: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
+const column = (k) => ({ id: k.id, kind: k.kind, name: k.name, ...(k.detail ? { detail: k.detail } : {}), ...(k.warning ? { warning: k.warning } : {}), ...(k.unit ? { unit: k.unit } : {}), ...(k.step ? { step: k.step } : {}), ...(k.look ? { look: k.look } : {}), ...(k.list ? { list: k.list } : {}), ...(k.note ? { note: k.note } : {}), ...(k.help ? { help: k.help } : {}), ...(k.all ? { all: true } : {}), ...(k.allName ? { allName: k.allName } : {}), ...(k.untested ? { untested: true } : {}), ...(k.untestedDelete ? { untestedDelete: true } : {}), ...(k.line ? { line: true } : {}), ...(k.add ? { add: true } : {}), ...(k.once ? { once: true } : {}), ...(k.delete ? { delete: true } : {}), ...(k.columns ? { columns: k.columns.map(column) } : {}) });
 
 window.garlic = {
   /** Reads an editor. Everything about it that does not depend on a save. */

@@ -2,6 +2,28 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.8.0
+
+2 January 2027, based on GarlicTransfer 0.4.38
+
+**Covers**
+- **Two fingers on the covers** change their size evenly all the way, without steps.
+- **Opening a game** lets its cover glide to the top of the game page, and back when you close it.
+
+**Windows**
+- All windows have the same size.
+
+**Editors**
+- All lists of a page look the same, and the ones that cannot be used are grey and say why.
+- The search for another file of a save no longer closes the box when the keyboard comes.
+- Deleting can say **Not Tested**, too.
+
+**Fixed**
+- A save that is ready to upload no longer says "1 file changed" when nothing in it changed.
+
+**Smaller**
+- The app takes up less than half the space on your iPad.
+
 ## 1.7.0
 
 1 January 2027, based on GarlicTransfer 0.4.38

@@ -193,7 +193,7 @@ struct SetupFact: Identifiable {
         }
         .background(look.raised.ignoresSafeArea())
         .task { await checker.run(model) }
-        .modifier(WindowSize(wide: false))
+        .modifier(WindowSize())
     }
 }
 

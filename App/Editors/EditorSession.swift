@@ -47,6 +47,8 @@ struct EditorSheet: Decodable {
         let allName: String?
         /// Nobody has tried in the game what this changes.
         let untested: Bool?
+        /// The same for deleting a row.
+        let untestedDelete: Bool?
         /// An info that only stands at the end of the line below a name.
         let line: Bool?
         let delete: EditorValue?
@@ -304,7 +306,7 @@ struct EditorDraft: Codable {
     }
     /// Whether something in a long list was on when the file was opened. It stays in sight when it is turned off.
     func wasOn(_ control: String, _ value: EditorValue) -> Bool { firstOn[control]?.contains(value) == true }
-    /// A list of a few rows stands on the page of its group. It stays there when rows are added.
+    /// A list of a few rows. It stays one when rows are added.
     func isShort(_ control: EditorSheet.Control) -> Bool {
         control.kind == "flags" ? (control.list.flatMap { lists[$0]?.count } ?? 99) <= 8 : (firstCounts[control.id] ?? control.count ?? 99) <= 8
     }

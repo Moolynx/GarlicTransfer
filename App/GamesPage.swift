@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import GarlicCore
 
 /// How big the covers are. They always fill the page, so their size is a number of columns.
-enum CoverSize:Int {
+enum CoverSize:Int,CaseIterable {
     case small,medium,large,huge
     static let key="coverWidth"
     /// About as wide as somebody wants them, on every page. Before, there were four sizes.
@@ -33,19 +33,23 @@ struct GamesPage:View {
     let look:PadLook
     let style:LibraryStyle
     let actions:PadActions
+    let flight:CoverFlight
     @AppStorage("gamesAsList") private var asList=false
     @AppStorage("gamesSort") private var sort:GameSort = .saved
     @AppStorage("gamesSortTurned") private var turned=false
     @State private var search=""
     @AppStorage(CoverSize.key) private var wanted=CoverSize.usual
-    /// How far two fingers have moved apart, and the number of columns meanwhile. Nil when nobody pinches.
-    @State private var pinch:CGFloat?
-    @State private var columns:Int?
+    /// Two fingers on the covers. The page does not watch it, so nothing is counted or sorted again while they move.
+    @State private var zooming=CoverZooming()
+    /// How high the words below a cover are, by the size of the covers.
+    @State private var words:[CoverSize:CGFloat]=[:]
     @StateObject private var pull=PullStore()
     @State private var picking=false
     @State private var picked:Set<UUID>=[]
     @State private var dropTarget=false
-    @State private var width:CGFloat=1000
+    @State private var measured:CGFloat?
+    /// Right from the first moment, so that nothing moves while the page comes.
+    private var width:CGFloat {measured ?? (flight.window.width>0 ? flight.window.width : 1000)}
     @FocusState private var searching:Bool
     @AppStorage("downloadGameCovers") private var coversOn=true
     @ObservedObject private var regions=GameRegions.shared
@@ -61,6 +65,9 @@ struct GamesPage:View {
         if words.isEmpty {return games}
         return games.compactMap{game in game.only{matches($0,words)}}
     }
+
+    /// In the order of the page.
+    private func shown(_ games:[GameEntries])->[GameEntries] {sort.sorted(games,turned:turned,room:{model.room($0)})}
 
     // MARK: Top of the page
     private var title:some View {
@@ -82,16 +89,28 @@ struct GamesPage:View {
             .padding(3).background(Capsule().fill(look.raised)).fixedSize()
     }
     private var layout:CoverColumns {CoverColumns(page:max(100,width-2*padding),narrow:narrow)}
-    private func grid(_ columns:Int,_ scale:CGFloat=1)->PullStore.Grid {
-        PullStore.Grid(items:found(model.gameEntries()).count,columns:columns,gap:CoverColumns.gap(narrow)+(CoverSize(layout.width(columns),narrow:narrow) == .small ? 0 : 4),scale:scale)
+    private func size(_ columns:Int)->CoverSize {CoverSize(layout.width(columns),narrow:narrow)}
+    private func rowGap(_ size:CoverSize)->CGFloat {CoverColumns.gap(narrow)+(size == .small ? 0 : 4)}
+    private func grid(_ columns:Int,_ items:Int)->CoverGrid {
+        let size=size(columns)
+        return CoverGrid(items:items,columns:columns,width:layout.width(columns),gap:CoverColumns.gap(narrow),margin:padding,words:words[size] ?? 0,rowGap:rowGap(size),top:pull.gridTop,end:PullStore.gridEnd)
+    }
+    /// What the page looks like right now, for the covers that change their size.
+    /// - Parameter touch: where the fingers are. Without them, the row at the top stays.
+    private func stage(_ touch:CGPoint?)->(CoverZooming.Stage,Int)? {
+        let layout=layout,games=shown(found(model.gameEntries())),now=layout.count(for:wanted)-layout.fewest,grids=(layout.fewest...layout.most).map{self.grid($0,games.count)}
+        guard let screen=pull.scroll?.bounds.size,words.count==CoverSize.allCases.count,!games.isEmpty,!pull.isPulled else{return nil}
+        let offset=pull.offset,grid=grids[now],line=max(0,((offset-grid.top)/grid.row+0.35).rounded(.down))
+        // A row that is almost gone does not count.
+        let place=touch ?? CGPoint(x:padding+1,y:grid.top+line*grid.row+1-offset)
+        guard let zoom=CoverZoom(grids:grids,now:now,offset:offset,screen:screen,touch:place,middle:touch==nil ? screen.width/2 : nil) else{return nil}
+        let work=model.entryWork(),sizes=(layout.fewest...layout.most).map(size)
+        return (CoverZooming.Stage(zoom:zoom,games:games,face:{face($0,work,$1)},size:{sizes[$0]}),now)
     }
     /// One column more or less.
     private func resize(_ step:Int) {
-        let layout=layout,now=layout.count(for:wanted),next=min(layout.most,max(layout.fewest,now+step))
-        guard next != now,!asList else{return}
-        pull.hold(grid(now));pull.change(from:grid(now),to:grid(next))
-        wanted=layout.width(next)
-        pull.letGo()
+        guard !asList else{return}
+        zooming.step(step,pull:pull,keep:{wanted=$0}) {stage(nil)}
     }
     private func canResize(_ step:Int)->Bool {let next=layout.count(for:wanted)+step;return next>=layout.fewest && next<=layout.most}
     private func choose(_ value:GameSort) {
@@ -193,48 +212,50 @@ struct GamesPage:View {
     }
 
     // MARK: Covers
-    private func tile(_ game:GameEntries,_ work:[UUID:EntryWork],_ size:CoverSize)->some View {
-        let ids=Set(game.tops.map(\.id))
-        return GameTile(model:model,game:game,working:game.entries.contains{work[$0.id]?.running == true},size:size,narrow:narrow,look:look,actions:actions,picture:library.pictures[game.id],
-                        ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil) {
+    private func face(_ game:GameEntries,_ work:[UUID:EntryWork],_ size:CoverSize)->GameFace {
+        let ids=Set(game.tops.map(\.id)),working=game.entries.contains{work[$0.id]?.running == true}
+        return GameFace(game:game,headline:working ? "Working" : gameHeadline(game,model:model),waiting:working || !game.waiting.isEmpty,bytes:model.size(model.room(game)),
+                        size:size,narrow:narrow,look:look,picture:library.pictures[game.id],ticked:picking ? SaveTicks.state(ids,ticked:picked,available:ids) : nil)
+    }
+    private func tile(_ game:GameEntries,_ index:Int,_ grid:CoverGrid,_ face:GameFace)->some View {
+        GameTile(model:model,face:face,actions:actions,flight:flight) {
             // The fingers that zoomed also touched covers. Letting go of them opens nothing.
-            guard pinch==nil,!pull.hasZoomed else{return}
-            if picking {picked=SaveTicks.toggled(ids,ticked:picked,available:ids)}
-            else {library.place = .scrolled(pull.offset);actions.go(.game(game.id))}
+            guard !zooming.isBusy else{return}
+            if picking {
+                let ids=Set(game.tops.map(\.id))
+                picked=SaveTicks.toggled(ids,ticked:picked,available:ids)
+            } else {
+                library.place = .scrolled(pull.offset)
+                if let scroll=pull.scroll {lift(game,index,grid.items,scroll.convert(grid.cover(index),to:nil),face.corner)}
+                actions.go(.game(game.id))
+            }
         }
     }
-    /// The covers follow two fingers. The one at the top left stays there, and a further column comes in from the right.
+    /// The covers follow two fingers.
     private var pinching:some Gesture {
-        MagnifyGesture(minimumScaleDelta:0.02).onChanged {value in
-            let layout=layout,held=reach(value.magnification),old=columns ?? layout.count(for:wanted)
-            var now=old
-            if pinch==nil {pull.hold(grid(old))}
-            while now<layout.most,held<layout.width(now)*0.97 {now+=1}
-            while now>layout.fewest,held>=layout.width(now-1) {now-=1}
-            if now != old {pull.change(from:grid(old,(pinch.map(reach) ?? layout.width(old))/layout.width(old)),to:grid(now,held/layout.width(now)))}
-            columns=now;pinch=value.magnification;pull.zoomed()
-        }.onEnded {value in
-            let layout=layout,held=reach(value.magnification),best=layout.count(for:held),now=columns ?? best
-            if best != now {pull.change(from:grid(now,held/layout.width(now)),to:grid(best,held/layout.width(best)))}
-            withAnimation(Motion.glide) {wanted=layout.width(best);pinch=nil;columns=nil}
-            pull.zoomed();pull.letGo()
-        }
+        MagnifyGesture(minimumScaleDelta:0.01).onChanged {value in
+            zooming.move(value.magnification,pull:pull,keep:{wanted=$0}) {stage(value.startLocation)}
+        }.onEnded {_ in zooming.letGo()}
     }
-    /// How wide a cover is under the fingers. At the ends it only gives a little.
-    private func reach(_ change:CGFloat)->CGFloat {
-        let layout=layout,now=layout.width(layout.count(for:wanted))*change,least=layout.width(layout.most),most=layout.width(layout.fewest)
-        if now<least {return least*pow(now/least,0.3)}
-        return now>most ? most*pow(now/most,0.3) : now
+    /// One of each size that nobody sees, to know how high its words are.
+    private func ruler(_ game:GameEntries)->some View {
+        ZStack {
+            ForEach(CoverSize.allCases,id:\.self) {size in
+                GameWords(face:face(game,[:],size)).frame(width:220).fixedSize().onGeometryChange(for:CGFloat.self) {space in space.size.height} action:{height in if words[size] != height {words[size]=height}}
+            }
+        }.hidden().accessibilityHidden(true)
     }
     private func covers(_ games:[GameEntries],_ work:[UUID:EntryWork])->some View {
-        let layout=layout,count=columns ?? layout.count(for:wanted),held=pinch.map(reach) ?? layout.width(count),cover=layout.width(count),size=CoverSize(cover,narrow:narrow),gap=CoverColumns.gap(narrow)
+        let layout=layout,count=layout.count(for:wanted),size=self.size(count),grid=self.grid(count,games.count),gap=CoverColumns.gap(narrow)
         return ScrollView {
             VStack(spacing:0) {
                 PullRoom(store:pull)
                 VStack(alignment:.leading,spacing:narrow ? 18 : 26) {
                     if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).transition(Motion.card)}
-                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:gap,alignment:.top),count:count),alignment:.leading,spacing:gap+(size == .small ? 0 : 4)) {
-                        ForEach(games) {game in tile(game,work,size)}
+                    LazyVGrid(columns:Array(repeating:GridItem(.fixed(layout.width(count)),spacing:gap,alignment:.top),count:count),alignment:.leading,spacing:rowGap(size)) {
+                        ForEach(Array(games.enumerated()),id:\.element.id) {index,game in
+                            tile(game,index,grid,face(game,work,size)).frame(height:words[size].map{grid.coverHeight+$0},alignment:.top)
+                        }
                     }
                     // Another number of columns is there at once. Otherwise everything would fly to its new place.
                     .transaction(value:count) {$0.animation=nil}
@@ -243,17 +264,28 @@ struct GamesPage:View {
                 }.padding(.horizontal,padding).padding(.top,14).padding(.bottom,PullStore.gridEnd).animation(Motion.glide,value:PadNotices.shown(model))
             }.coordinateSpace(.named("covers"))
         }
-        // Fingers that zoom do not scroll.
-        .scrollDisabled(pinch != nil)
+        .modifier(CoverLock(zooming:zooming))
+        .background {if let game=games.first {ruler(game)}}
         .overlay(alignment:.top) {PullWords(store:pull,look:look)}
-        .modifier(CoverStretch(held:held,cover:cover))
-        // The fingers are measured on something that does not change its size with them.
+        .overlay {
+            CoverStage(zooming:zooming,ground:look.ground,aboveTop:(pull.isOpen ? PullStore.room : 0)+14) {
+                if PadNotices.needed(model) {PadNotices(model:model,look:look,style:style,actions:actions).padding(.horizontal,padding)}
+            }
+        }
         .frame(maxWidth:.infinity,maxHeight:.infinity).clipped().contentShape(Rectangle())
-        .simultaneousGesture(pinching).sensoryFeedback(.selection,trigger:count)
+        .simultaneousGesture(pinching)
         .onAppear {
             if case .scrolled(let offset)?=library.place {pull.back=offset}
             library.place=nil
         }
+        .onDisappear {zooming.drop()}
+    }
+
+    // MARK: Opening a game
+
+    private func order(_ index:Int,_ games:Int)->CoverFlight.Page {.init(index:index,games:games,list:asList,notices:PadNotices.needed(model))}
+    private func lift(_ game:GameEntries,_ index:Int,_ games:Int,_ place:CGRect,_ corner:CGFloat) {
+        flight.leave(.init(game:game.id,place:place,corner:corner,page:order(index,games)),picture:library.pictures[game.id])
     }
     private func lookAgain(_ covers:Bool) async->String? {
         await model.lookAgain()
@@ -281,11 +313,13 @@ struct GamesPage:View {
         }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
     }
     @ViewBuilder private func content(_ all:[GameEntries])->some View {
-        let games=sort.sorted(found(all),turned:turned,room:{model.room($0)}),work=model.entryWork()
+        let games=shown(found(all)),work=model.entryWork()
         if all.isEmpty {
             StartPage(model:model,look:look,style:style,actions:actions,narrow:narrow)
         } else if asList {
-            GamesList(model:model,library:library,games:games,look:look,style:style,actions:actions,sort:sort,turned:turned,choose:choose,picking:picking,picked:$picked,pull:pull)
+            GamesList(model:model,library:library,games:games,look:look,style:style,actions:actions,sort:sort,turned:turned,choose:choose,picking:picking,picked:$picked,pull:pull,flight:flight) {game,place in
+                lift(game,games.firstIndex{$0.id==game.id} ?? 0,games.count,place,Corner.small)
+            }
         } else {covers(games,work)}
     }
     private var padding:CGFloat {width<700 ? 20 : 40}
@@ -303,7 +337,7 @@ struct GamesPage:View {
         }
         // The width of the window, also when something in it is wider for a moment.
         .frame(minWidth:0,maxWidth:.infinity)
-        .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in width=value}
+        .onGeometryChange(for:CGFloat.self) {space in space.size.width} action:{value in if let measured,measured != value {zooming.drop()};measured=value}
         .overlay {ZStack {if dropTarget {dropHint.transition(Motion.card)}}.comes(dropTarget)}
         .background {shortcuts}
         .onDrop(of:[UTType.item,UTType.folder],isTargeted:$dropTarget) {(providers:[NSItemProvider])->Bool in
@@ -313,77 +347,13 @@ struct GamesPage:View {
         .task {await regions.read()}
         .onChange(of:model.asked) {_,_ in picked=[]}
         .onChange(of:coversOn,initial:true) {_,on in pull.hasCovers=on}
-        .onAppear {pull.refresh={covers in await lookAgain(covers)}}
-    }
-}
-/// Between two numbers of columns the page itself is a little larger or smaller. Its corner at the top left stays.
-private struct CoverStretch:ViewModifier,Animatable {
-    /// How wide a cover is on the screen, and on the page.
-    var held:CGFloat
-    let cover:CGFloat
-    var animatableData:CGFloat {get {held} set {held=newValue}}
-    func body(content:Content)->some View {content.scaleEffect(held/cover,anchor:.topLeading)}
-}
-private struct GameTile:View {
-    @ObservedObject var model:Model
-    let game:GameEntries
-    let working:Bool
-    let size:CoverSize
-    let narrow:Bool
-    let look:PadLook
-    let actions:PadActions
-    let picture:URL?
-    /// While games are being ticked.
-    let ticked:SaveTicks.State?
-    let tap:()->Void
-    @ObservedObject private var regions=GameRegions.shared
-    private var headline:String {
-        if working {return "Working"}
-        return gameHeadline(game,model:model)
-    }
-    private var waiting:Bool {working || !game.waiting.isEmpty}
-    private var small:Bool {size == .small}
-    private var corner:CGFloat {small ? 9 : narrow || size == .medium ? 12 : 14}
-    private var isOn:Bool {ticked == .on || ticked == .partial}
-    private var cover:some View {
-        CoverPicture(titleID:game.id,accent:look.accent,enabled:look.covers,width:nil,height:nil,corner:corner,picture:picture)
-            .aspectRatio(0.8,contentMode:.fit)
-            .overlay {if isOn {RoundedRectangle(cornerRadius:corner).strokeBorder(look.button,lineWidth:3)}}
-            .overlay(alignment:.topLeading) {if let ticked {TickMark(state:ticked,look:look,size:small ? 22 : 28,onPicture:true).padding(small ? 7 : 10)}}
-            .overlay(alignment:.topTrailing) {
-                if !small {
-                    LockCount(game:game,color:.white).padding(.horizontal,10).frame(minHeight:30)
-                        .background(Capsule().fill(Color.black.opacity(0.62))).padding(8)
-                }
-            }.contentShape(Rectangle())
-    }
-    private var status:some View {Text(verbatim:headline).foregroundStyle(waiting ? look.accent : Color.secondary).lineLimit(1)}
-    private var bytes:some View {Text(verbatim:model.size(model.room(game))).monospacedDigit().lineLimit(1)}
-    /// How it stands, which version it is and its size. Without room for all of it the ID goes, then the flag, then the size.
-    private var facts:some View {
-        ViewThatFits(in:.horizontal) {
-            HStack(spacing:7) {status;GameBadge(id:game.id);Spacer(minLength:0);bytes}
-            HStack(spacing:7) {status;GameBadge(id:game.id,short:true);Spacer(minLength:0);bytes}
-            HStack(spacing:7) {status;Spacer(minLength:0);bytes}
-            status
+        .onAppear {
+            pull.refresh={covers in await lookAgain(covers)}
+            flight.arrives {id in
+                let games=shown(found(model.gameEntries()))
+                return games.firstIndex{$0.id==id}.map{order($0,games.count)}
+            }
         }
-    }
-    private var words:some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text(verbatim:game.name).font(.system(small ? .caption : narrow || size == .medium ? .subheadline : .callout,weight:.medium)).foregroundStyle(.primary)
-                // Every row is as high as the others.
-                .lineLimit(small ? 2 : 1,reservesSpace:small).multilineTextAlignment(.leading)
-            // The smallest posters only have room for the name.
-            if !small {facts.font(.system(narrow || size == .medium ? .footnote : .subheadline)).foregroundStyle(.secondary)}
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,small ? 7 : 10)
-    }
-    private var spoken:String {[game.name,headline,model.size(model.room(game)),regions.words(game.id)].filter{!$0.isEmpty}.joined(separator:", ")}
-    var body:some View {
-        Button(action:tap) {VStack(alignment:.leading,spacing:0) {cover;words}.contentShape(Rectangle())}
-            .buttonStyle(.plain).hoverEffect(.lift)
-            .contextMenu {if ticked==nil {PanelMenuLines(lines:gameLines(model,game,actions))}}
-            .accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:spoken))
-            .accessibilityAddTraits(isOn ? [.isButton,.isSelected] : .isButton).accessibilityValue(ticked.map{Text(TickMark.words($0))} ?? Text(verbatim:""))
     }
 }
 /// What a game needs, in a few words.

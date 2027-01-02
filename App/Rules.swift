@@ -52,8 +52,9 @@ enum ButtonHeight {
     static var glide: Animation? { isReduced ? nil : .snappy(duration: 0.25) }
     /// One page of the editor makes way for the next one.
     static let turn = Animation.easeOut(duration: 0.25)
-    /// A window gets the size its next step needs.
-    static let window = 0.25
+    /// A game opens or closes: its cover glides to its new place, and the pages fade.
+    static let opening = 0.3
+    static var open: Animation { isReduced ? .easeOut(duration: 0.2) : .timingCurve(0.22, 0.8, 0.3, 1, duration: opening) }
     /// How small a question is when it comes, before it has grown.
     static let small: CGFloat = 0.94
 

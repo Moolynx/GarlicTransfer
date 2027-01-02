@@ -167,7 +167,7 @@ struct CloudImportWindow: View {
                 }
             }.padding(.horizontal, 26).padding(.top, 14).padding(.bottom, 22).frame(maxWidth: .infinity, alignment: .leading).overlay(alignment: .top) { line.padding(.horizontal, 26) }
         }
-        .background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        .background(look.raised.ignoresSafeArea()).modifier(WindowSize())
         .onChange(of: search) { _, _ in (open, picked) = (nil, nil) }
         .onAppear { cloud.refresh() }
     }
@@ -270,7 +270,7 @@ struct CloudJobWindow: View {
                 WindowTitle(title: "Nothing Is Running", close: close) { EmptyView() }
                 Spacer(minLength: 0)
             }
-        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize(wide: false))
+        }.background(look.raised.ignoresSafeArea()).modifier(WindowSize())
     }
 }
 

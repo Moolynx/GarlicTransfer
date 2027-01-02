@@ -57,6 +57,8 @@ struct ImportQuestion:Identifiable {
         var uploads:[UUID:Date]=[:]
         /// The game IDs that files say they belong to.
         var games:[UUID:String]?=[:]
+        /// The edits that were encrypted last, by decrypted save.
+        var packed:[UUID:SaveChanges.Packed]?=[:]
         /// What each game took when somebody last looked, so there is a number before the next look is over.
         var room:[String:Int64]?=[:]
     }
@@ -72,6 +74,8 @@ struct ImportQuestion:Identifiable {
         /// When the PS5 saved it last, and when it came here.
         var saved:Date?
         var arrived:Date?
+        /// The edits that were encrypted last.
+        var packed:SaveChanges.Packed?
         var dates:[String:Date] {SaveDates.real(SaveDates.written(in:archive),saved:saved,arrived:arrived)}
     }
     struct Measured:Sendable {
@@ -137,6 +141,13 @@ struct ImportQuestion:Identifiable {
     }
     func room(_ game:String)->Int64? {stored.room?[game]}
     func uploaded(_ id:UUID)->Date? {stored.uploads[id]}
+    func packed(_ id:UUID)->SaveChanges.Packed? {stored.packed?[id]}
+    /// The same edits for another account change nothing, so their first date stays.
+    func recordPacked(_ id:UUID,_ packed:SaveChanges.Packed) {
+        guard stored.packed?[id]?.sum != packed.sum else{return}
+        stored.packed=(stored.packed ?? [:]).merging([id:packed]){_,new in new}
+        write()
+    }
     /// - Parameter passed: when the copy was made that went instead of an edited save.
     func recordUpload(_ ids:Set<UUID>,passed:[UUID:Date]=[:]) {
         let now=Date()
@@ -145,12 +156,13 @@ struct ImportQuestion:Identifiable {
     }
     /// Forget saves that no longer exist.
     func prune(_ known:Set<UUID>) {
-        func count()->Int {stored.labels.count+stored.names.count+stored.uploads.count+(stored.games?.count ?? 0)}
+        func count()->Int {stored.labels.count+stored.names.count+stored.uploads.count+(stored.games?.count ?? 0)+(stored.packed?.count ?? 0)}
         let before=count()
         stored.labels=stored.labels.filter{known.contains($0.key)}
         stored.names=stored.names.filter{known.contains($0.key)}
         stored.uploads=stored.uploads.filter{known.contains($0.key)}
         stored.games=stored.games?.filter{known.contains($0.key)}
+        stored.packed=stored.packed?.filter{known.contains($0.key)}
         if count() != before {write()}
     }
     private struct Finding:Sendable {
@@ -174,7 +186,7 @@ struct ImportQuestion:Identifiable {
         let picture=save.folder.appendingPathComponent("sce_sys/icon0.png")
         let bytes=(try? picture.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0
         return Finding(id:save.id,root:save.root,name:SaveInfo.name(at:save.folder),changes:changes,
-                       edited:changes?.isEmpty == false ? (newest ?? Date()) : nil,picture:(1...8_000_000).contains(bytes) ? picture : nil,
+                       edited:changes.flatMap{$0.isEmpty ? nil : SaveChanges.edited($0,in:save.folder,newest:newest ?? Date(),packed:save.packed)},picture:(1...8_000_000).contains(bytes) ? picture : nil,
                        files:save.listed ? try? SaveFiles.list(save.folder,changes:changes ?? [],dates:save.dates) : nil)
     }
     func refresh(_ saves:[Editable]) {
@@ -362,7 +374,7 @@ extension Model {
                 guard let archive = result(of: item), let folder = try? await shelves.folder(of: item.id) else { continue }
                 let source = download(item)
                 saves.append(.init(id: item.id, root: rootSave(item.id), archive: archive, folder: folder, extracted: await shelves.date(of: item.id), game: games[item.id] ?? "",
-                                   listed: library.files[item.id] != nil || library.opened.contains(item.id), saved: source.flatMap { PS5Record.saved($0.record) }, arrived: source?.arrived ?? item.added))
+                                   listed: library.files[item.id] != nil || library.opened.contains(item.id), saved: source.flatMap { PS5Record.saved($0.record) }, arrived: source?.arrived ?? item.added, packed: library.packed(item.id)))
             }
             library.refresh(saves)
             measureStorage()
