@@ -6,13 +6,13 @@
 // its players collected. They belong to Ubisoft, who have nothing to do with this file.
 //
 // A save is: a head of 16 bytes, then sections with an ID and two sizes, each made of blocks of 256 KB packed with Oodle Kraken, then
-// 4 bytes. A section is one tree of fields: u32 length, u32 CRC-32 of the name, type, content. Whoever changes the length of a field
+// a checksum of 4 bytes over everything before it. A section is one tree of fields: u32 length, u32 CRC-32 of the name, type, content. Whoever changes the length of a field
 // corrects every field around it. That is done in change, and sound checks the result before it is saved.
 
 export const editor = {
   format: 1,
   name: "Assassin's Creed Valhalla",
-  version: "1.1",
+  version: "1.2",
   status: "beta",
   files: [
     {
@@ -502,11 +502,15 @@ function kraken(src) {
   return Uint8Array.from(out);
 }
 
-// ---------- The file: a head of 16 bytes, sections of packed blocks, 4 bytes at the end ----------
+// ---------- The file: a head of 16 bytes, sections of packed blocks, a checksum of 4 bytes at the end ----------
 
 const MAGIC = [0x33, 0xaa, 0xfb, 0x57, 0x99, 0xfa, 0x04, 0x10], BLOCK = 0x40000;
 const SECTIONS = { P: 0x6f657837, M: 0x94d6f8f1, META: 0x43cc050b, Q: 0x84dcf6fd, HEAD: 0xaa011871, NG: 0xc6a39bd2, SETS: 0x176c9da3 };
 const CUT = "This save is incomplete or damaged.";
+
+/** The last 4 bytes of a save: CRC-32C over everything before them, with a start value of the game. */
+const CRC_C = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let r = i; for (let j = 0; j < 8; j++) r = r & 1 ? 0x82F63B78 ^ (r >>> 1) : r >>> 1; t[i] = r >>> 0; } return t; })();
+function checksum(parts) { let r = 188499805; for (const d of parts) for (let i = 0; i < d.length; i++) r = CRC_C[(r ^ d[i]) & 255] ^ (r >>> 8); return (r ^ 0xffffffff) >>> 0; }
 
 /** All sections. Their blocks are checked, but only unpacked when somebody asks for the data. */
 function readFile(d, first) {
@@ -526,7 +530,7 @@ function readFile(d, first) {
     if (first && first.every((k) => S.some((s) => s.lo === k))) return { S };
   }
   if (d.length - o !== 4) throw new Error(CUT);
-  return { S, version: u32(d, 8), head: d.slice(0, 16), tail: d.slice(o) };
+  return { S, version: u32(d, 8), head: d.slice(0, 16) };
 }
 function dataOf(file, i) {
   const s = file.S[i];
@@ -550,7 +554,7 @@ function writeFile(file, changed) {
     }
     const b = concat(body), h = new Uint8Array(16); p32(h, 0, s.lo); p32(h, 4, s.hi); p32(h, 8, b.length + 4); p32(h, 12, now ? now.length : s.plain); out.push(h, b);
   });
-  out.push(file.tail);
+  out.push(b32(checksum(out)));
   return concat(out);
 }
 
