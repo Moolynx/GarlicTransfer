@@ -5,13 +5,24 @@ final class CoverZoomTests: XCTestCase {
     private let screen = CGSize(width: 1194, height: 720)
     /// Three to eight columns, as on an iPad.
     private func grids(_ items: Int = 30) -> [CoverGrid] {
-        (3...8).map { CoverGrid(items: items, columns: $0, width: (1114 - CGFloat($0 - 1) * 24) / CGFloat($0), gap: 24, margin: 40, words: $0 > 6 ? 40 : 54, rowGap: $0 > 6 ? 24 : 28, top: 14, end: 28) }
+        (3...8).map { (columns: Int) -> CoverGrid in
+            // In small steps, because Swift on a Mac takes too long for it in one line.
+            let gaps = CGFloat(columns - 1) * 24, width: CGFloat = (1114 - gaps) / CGFloat(columns), small = columns > 6
+            let words: CGFloat = small ? 40 : 54, rowGap: CGFloat = small ? 24 : 28
+            return CoverGrid(items: items, columns: columns, width: width, gap: 24, margin: 40, words: words, rowGap: rowGap, top: 14, end: 28)
+        }
     }
     private func zoom(_ now: Int, _ offset: CGFloat, _ touch: CGPoint, items: Int = 30) -> CoverZoom { CoverZoom(grids: grids(items), now: now, offset: offset, screen: screen, touch: touch)! }
     /// Where a cover of a layer is on the screen.
     private func shown(_ layer: CoverZoom.Layer, _ zoom: CoverZoom, _ item: Int) -> CGRect {
         let cover = zoom.grids[layer.index].cover(item)
-        return CGRect(x: layer.origin.x + layer.scale * cover.minX, y: layer.origin.y + layer.scale * cover.minY, width: layer.scale * cover.width, height: layer.scale * cover.height)
+        let x: CGFloat = layer.origin.x + layer.scale * cover.minX, y: CGFloat = layer.origin.y + layer.scale * cover.minY
+        return CGRect(x: x, y: y, width: layer.scale * cover.width, height: layer.scale * cover.height)
+    }
+    /// From one width to another in even steps.
+    private func width(_ from: Double, _ times: Double, _ step: Int, of steps: Int) -> CGFloat {
+        let part = Double(step) / Double(steps), factor: Double = pow(times, part)
+        return CGFloat(from * factor)
     }
 
     func testEveryLayerRestsWhereThePageIs() {
@@ -32,7 +43,7 @@ final class CoverZoomTests: XCTestCase {
         let zoom = zoom(2, 400, CGPoint(x: 900, y: 400))
         var last: (CGRect, CGFloat)?
         for step in 0...600 {
-            let wanted = 420 * pow(0.22, CGFloat(step) / 600), width = zoom.reach(wanted), layers = zoom.layers(width)
+            let width = zoom.reach(self.width(420, 0.22, step, of: 600)), layers = zoom.layers(width)
             for layer in layers { XCTAssertEqual(layer.origin.x + layer.scale * 900, 900, accuracy: 1e-6) }
             // Both layers show the cover between the fingers at the same height, in the same size.
             let places = layers.map { shown($0, zoom, zoom.item) }
@@ -51,11 +62,12 @@ final class CoverZoomTests: XCTestCase {
     }
     func testEverythingOnTheScreenIsDrawn() {
         for (offset, touch) in [(0, CGPoint(x: 100, y: 60)), (600, CGPoint(x: 1000, y: 650))] as [(CGFloat, CGPoint)] {
-            let zoom = zoom(1, offset, touch, items: 80)
+            let zoom = zoom(1, offset, touch, items: 80), all = CGRect(origin: .zero, size: screen)
             for step in 0...80 {
-                for layer in zoom.layers(zoom.reach(500 * pow(0.12, CGFloat(step) / 80))) {
+                let wide = zoom.reach(width(500, 0.12, step, of: 80))
+                for layer in zoom.layers(wide) {
                     let drawn = zoom.items(layer.index)
-                    for item in 0..<80 where shown(layer, zoom, item).intersects(CGRect(origin: .zero, size: screen)) { XCTAssertTrue(drawn.contains(item), "\(item) in \(layer.index)") }
+                    for item in 0..<80 where shown(layer, zoom, item).intersects(all) { XCTAssertTrue(drawn.contains(item), "\(item) in \(layer.index)") }
                 }
             }
         }

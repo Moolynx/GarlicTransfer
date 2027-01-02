@@ -22,7 +22,7 @@ The app has its own version numbers. Each version says which [GarlicTransfer](ht
 - A save that is ready to upload no longer says "1 file changed" when nothing in it changed.
 
 **Smaller**
-- The app takes up less than half the space on your iPad.
+- The app needs about 17 MB less on your iPad, which is almost half.
 
 ## 1.7.0
 
