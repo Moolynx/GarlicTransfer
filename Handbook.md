@@ -22,7 +22,7 @@ These parts passed their tests on a simulated iPad with a pretend PS5 and a pret
 - **An upload or an import that waits** for the end of the one before it.
 - **Folders in Import from Files.** Whether the Files app of a real iPad hands over a whole folder.
 - **Region / Re-sign** with a save from the other region, and whether the game loads the copy.
-- **Two fingers on the covers** of a real iPad: whether it is as smooth as in Photos.
+- **Two fingers on the covers** of a real iPad: whether it is as smooth as in Photos. In 1.8.0 it was not, because two pages faded into each other and each cover was seen twice.
 - **The cover that glides** into the page of its game on a real iPad.
 - Two games in one upload. Start with small games, and keep the copies on the iPad until both load.
 - Signing saves of another account or region as part of the upload.
@@ -446,8 +446,8 @@ One set of times for everything, in `Motion` in [`App/Rules.swift`](App/Rules.sw
 
 - Windows, the page of the editor and menus of the system come in the way iPadOS does it. Changing between other whole pages has no movement.
 - **The cover of a game** only glides back when everything still stands where it was. After turning the iPad or another order of the games, the pages fade.
-- **Two fingers on the covers** change their size as in the Photos app. The covers follow the fingers evenly, from the smallest to the largest. Between two numbers of columns, both are there at the same size, and one fades into the other. The row below the fingers keeps its height, and nothing moves sideways. The words below the covers fade out first and come back last. On letting go, the covers go on to the nearest number of columns, and a quick flick goes one further.
-- While the fingers move, only finished pictures are moved and faded. The page below gets its new columns at the end, when nothing moves any more.
+- **Two fingers on the covers** change their size as in the Photos app. Every cover grows and shrinks in its place, evenly and from the left edge, so it is never seen twice and nothing jumps sideways. The row below the fingers keeps its height. The words keep their size. Further columns come in from the right as there is room for them.
+- On letting go, the covers go on to the nearest number of columns, and a quick flick goes one further. Only then do the rows get their new order, once, with the new covers fading in where the old ones are. Few games in one row never change places at all.
 - With **Reduce Motion** in the settings of the iPad, everything only fades.
 
 ### Long Jobs

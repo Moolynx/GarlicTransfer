@@ -2,6 +2,13 @@
 
 The app has its own version numbers. Each version says which [GarlicTransfer](https://github.com/earthonion/GarlicTransfer) it keeps up with.
 
+## 1.8.1
+
+2 January 2027, based on GarlicTransfer 0.4.38
+
+**Fixed**
+- **Two fingers on the covers:** every cover now grows and shrinks in its place. Before, it was seen twice at every size on the way and jumped sideways.
+
 ## 1.8.0
 
 2 January 2027, based on GarlicTransfer 0.4.38

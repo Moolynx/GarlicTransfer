@@ -103,9 +103,9 @@ struct GamesPage:View {
         let offset=pull.offset,grid=grids[now],line=max(0,((offset-grid.top)/grid.row+0.35).rounded(.down))
         // A row that is almost gone does not count.
         let place=touch ?? CGPoint(x:padding+1,y:grid.top+line*grid.row+1-offset)
-        guard let zoom=CoverZoom(grids:grids,now:now,offset:offset,screen:screen,touch:place,middle:touch==nil ? screen.width/2 : nil) else{return nil}
-        let work=model.entryWork(),sizes=(layout.fewest...layout.most).map(size)
-        return (CoverZooming.Stage(zoom:zoom,games:games,face:{face($0,work,$1)},size:{sizes[$0]}),now)
+        guard let zoom=CoverZoom(grids:grids,now:now,offset:offset,screen:screen,touch:place) else{return nil}
+        let work=model.entryWork(),narrow=narrow
+        return (CoverZooming.Stage(zoom:zoom,size:{CoverSize($0,narrow:narrow)},faces:.init {face(games[$0],work,$1)}),now)
     }
     /// One column more or less.
     private func resize(_ step:Int) {

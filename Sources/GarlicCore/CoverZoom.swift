@@ -34,45 +34,42 @@ public struct CoverGrid: Equatable, Sendable {
     }
 }
 
-/// Two fingers on the covers. Every number of columns is a layer, and both layers around the size between the fingers
-/// have covers of exactly that size. The row of the cover under the fingers is at the same height in both, and nothing
-/// moves sideways, so one layer can fade into the other one without a jump.
+/// Two fingers on the covers. There is one set of places, and it grows evenly from the left edge. With the width of a
+/// number of columns, every place is exactly where the page has it, so nothing slides at the end. Meanwhile each cover
+/// keeps its place. Another number of columns only changes which cover is in a place, once, when the fingers let go.
 public struct CoverZoom: Sendable {
-    /// Where a layer is right now: its page is this much larger and begins here.
-    public struct Layer: Sendable {
-        public let index: Int
-        public let scale: CGFloat
-        public let origin: CGPoint
-        public let opacity, words: CGFloat
+    /// One place on the screen, with the cover that is in it and the one that comes.
+    public struct Place: Identifiable, Equatable, Sendable {
+        /// The row, counted from the one under the fingers, and the column.
+        public let row, column: Int
+        public let old, new: Int?
+        /// Only the cover, without its words.
+        public let frame: CGRect
+        /// From 0 to 1, for a column that the page did not have. It comes in from the right as there is more room for it.
+        public let shown: CGFloat
+        public var id: [Int] { [row, column] }
     }
     /// From the largest covers to the smallest ones.
     public let grids: [CoverGrid]
     public let screen: CGSize
-    /// The cover under the fingers.
-    public let item: Int
-    /// How far each layer is scrolled when nobody touches it.
-    public let offsets: [CGFloat]
-    /// What grows away from it and shrinks towards it, from the left.
-    private let middle: CGFloat
-    /// The height under the fingers, on each page and then on the screen.
-    private let points, places: [CGFloat]
+    /// The layer that was on the screen when the fingers came, and the cover under them.
+    public let now, item: Int
+    /// How far down in that cover the fingers are, and where that is on the screen.
+    private let down, height: CGFloat
+    /// The page may go this far past its ends.
+    private let before, after: CGFloat
 
     /// - Parameters:
     ///   - now: the layer that is on the screen, scrolled this far.
     ///   - touch: where the fingers are on the screen.
-    ///   - middle: for another middle than the fingers.
-    public init?(grids: [CoverGrid], now: Int, offset: CGFloat, screen: CGSize, touch: CGPoint, middle: CGFloat? = nil) {
+    public init?(grids: [CoverGrid], now: Int, offset: CGFloat, screen: CGSize, touch: CGPoint) {
         guard grids.indices.contains(now), grids[now].items > 0, screen.width > 0, screen.height > 0 else { return nil }
-        let there = CGPoint(x: touch.x, y: touch.y + offset), item = grids[now].item(at: there), cover = grids[now].cover(item)
-        let down = max(0, min(1, (there.y - cover.minY) / cover.height))
-        let points = grids.map { grid -> CGFloat in
-            let cover = grid.cover(item)
-            return cover.minY + down * cover.height
-        }
-        let height = points[now] - offset
-        let offsets = grids.indices.map { $0 == now ? offset : max(0, min(points[$0] - height, grids[$0].length - screen.height)) }
-        (self.grids, self.screen, self.item, self.points, self.offsets, self.middle) = (grids, screen, item, points, offsets, middle ?? touch.x)
-        places = zip(points, offsets).map { $0 - $1 }
+        let grid = grids[now], there = CGPoint(x: touch.x, y: touch.y + offset), item = grid.item(at: there), cover = grid.cover(item)
+        (self.grids, self.now, self.screen, self.item) = (grids, now, screen, item)
+        down = max(0, min(1, (there.y - cover.minY) / cover.height))
+        height = cover.minY + down * cover.height - offset
+        before = min(0, offset)
+        after = max(0, offset - max(0, grid.length - screen.height))
     }
 
     /// How wide a cover is when the fingers want this width. At the ends it only gives a little.
@@ -85,47 +82,47 @@ public struct CoverZoom: Sendable {
     public func nearest(_ width: CGFloat) -> Int {
         grids.indices.min { abs(log(grids[$0].width / width)) < abs(log(grids[$1].width / width)) } ?? 0
     }
-    /// The layer before this width and the way to the next one, from 0 to 1. Nil for the way at the ends.
-    private func between(_ width: CGFloat) -> (index: Int, way: CGFloat?) {
-        if width >= grids[0].width { return (0, nil) }
-        for index in grids.indices.dropLast() where width > grids[index + 1].width { return (index, log(grids[index].width / width) / log(grids[index].width / grids[index + 1].width)) }
-        return (grids.count - 1, nil)
-    }
-    /// Slow at both ends, so nothing starts or stops with a jerk.
-    private static func ease(_ way: CGFloat, _ from: CGFloat = 0, _ to: CGFloat = 1) -> CGFloat {
-        let part = max(0, min(1, (way - from) / (to - from)))
-        return part * part * (3 - 2 * part)
-    }
-    /// The layers that are seen with covers this wide, one or two of them.
-    public func layers(_ width: CGFloat) -> [Layer] {
-        let (index, way) = between(width)
-        func layer(_ index: Int, _ place: CGFloat, _ opacity: CGFloat, _ words: CGFloat) -> Layer {
-            let scale = width / grids[index].width
-            return Layer(index: index, scale: scale, origin: CGPoint(x: middle - scale * middle, y: place - scale * points[index]), opacity: opacity, words: words)
+    /// From one row to the next one, with covers this wide.
+    private func row(_ width: CGFloat) -> CGFloat {
+        func below(_ grid: CoverGrid) -> CGFloat { grid.words + grid.rowGap }
+        var extra = below(grids[grids.count - 1])
+        if width >= grids[0].width { extra = below(grids[0]) }
+        else if let next = grids.indices.dropFirst().first(where: { width > grids[$0].width }) {
+            let large = grids[next - 1], little = grids[next], way = log(large.width / width) / log(large.width / little.width)
+            extra = below(large) + (below(little) - below(large)) * way
         }
-        guard let way else { return [layer(index, places[index], 1, 1)] }
-        let part = Self.ease(way), place = places[index] + (places[index + 1] - places[index]) * part
-        // The one with smaller covers lies above. It is there before the other one goes, so the page never gets darker.
-        // The words leave first and come last, because words over other covers cannot be read.
-        return [layer(index, place, 1 - Self.ease(way, 0.5, 0.7), 1 - Self.ease(way, 0.1, 0.35)), layer(index + 1, place, Self.ease(way, 0.3, 0.5), Self.ease(way, 0.65, 0.9))].filter { $0.opacity > 0 }
+        return width / CoverGrid.shape + extra
     }
-    /// How far the page is scrolled meanwhile, for what stands above the covers.
-    public func offset(_ width: CGFloat) -> CGFloat {
-        let (index, way) = between(width)
-        return way.map { offsets[index] + (offsets[index + 1] - offsets[index]) * Self.ease($0) } ?? offsets[index]
+    /// How far the page is scrolled with covers this wide and the columns of a layer. What is under the fingers keeps its height,
+    /// as long as the page is long enough.
+    public func offset(_ width: CGFloat, _ index: Int) -> CGFloat {
+        let grid = grids[index], row = row(width), wanted = grid.top + CGFloat(item / grid.columns) * row + down * width / CoverGrid.shape - height
+        let length = grid.top + CGFloat(grid.rows) * row - grid.rowGap + grid.end
+        return max(before, min(max(0, length - screen.height) + after, wanted))
     }
-    /// The layers that are seen now or may be seen soon.
-    public func near(_ width: CGFloat) -> ClosedRange<Int> {
-        let index = between(width).index
-        return max(0, index - 1)...min(grids.count - 1, index + 2)
-    }
-    /// The covers of a layer that can come onto the screen while it is seen.
-    public func items(_ index: Int) -> Range<Int> {
-        let grid = grids[index], smallest = index + 1 < grids.count ? grids[index + 1].width / grid.width : 0.6
-        let heights = (max(0, index - 1)...min(grids.count - 1, index + 1)).map { places[$0] }
-        let from = points[index] - (heights.max() ?? 0) / smallest, to = points[index] + (screen.height - (heights.min() ?? 0)) / smallest
-        let first = max(0, Int(((from - grid.top) / grid.row).rounded(.down))), last = min(grid.rows - 1, Int(((to - grid.top) / grid.row).rounded(.down)))
-        return first > last ? 0..<0 : first * grid.columns..<min(grid.items, (last + 1) * grid.columns)
+    /// What is on the screen with covers this wide. It has the columns of one layer, and with a part from 0 to 1 already those of the next one.
+    public func places(_ width: CGFloat, _ index: Int, next: Int, part: CGFloat) -> [Place] {
+        let old = grids[index], new = grids[next], row = row(width), step = width + old.gap
+        /// Where the row under the fingers begins.
+        func line(_ index: Int) -> CGFloat { grids[index].top + CGFloat(item / grids[index].columns) * row - offset(width, index) }
+        let top = line(index) + (line(next) - line(index)) * part, oldLine = item / old.columns, newLine = item / new.columns
+        let first = Int((-top / row).rounded(.down)), last = Int(((screen.height - top) / row).rounded(.down)), columns = Int(((screen.width - old.margin) / step).rounded(.up))
+        guard first <= last, columns > 0 else { return [] }
+        func there(_ item: Int, _ line: Int) -> Int? { line >= 0 && item < old.items ? item : nil }
+        let edge = screen.width - old.margin + old.gap
+        var places: [Place] = []
+        for line in first...last {
+            for column in 0..<columns {
+                let was = there((oldLine + line) * old.columns + column, oldLine + line)
+                var comes = was
+                if next != index { comes = column < new.columns ? there((newLine + line) * new.columns + column, newLine + line) : nil }
+                let left = old.margin + CGFloat(column) * step, shown = column < old.columns ? 1 : max(0, min(1, (edge - left) / step))
+                guard was != nil && shown > 0 || comes != nil && part > 0 else { continue }
+                let frame = CGRect(x: left, y: top + CGFloat(line) * row, width: width, height: width / CoverGrid.shape)
+                places.append(Place(row: line, column: column, old: was, new: comes, frame: frame, shown: shown))
+            }
+        }
+        return places
     }
 }
 

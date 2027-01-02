@@ -2,33 +2,48 @@ import SwiftUI
 import UIKit
 import GarlicCore
 
-/// How wide the covers are right now. Apart from everything else, so that a moving finger only moves layers and draws nothing again.
-@MainActor final class CoverWidth: ObservableObject {
-    @Published fileprivate(set) var now: CGFloat = 0
+/// How the covers look right now. Apart from everything else, so that a moving finger draws only them.
+@MainActor final class CoverNow: ObservableObject {
+    struct State {
+        var width: CGFloat = 0
+        /// The layer whose columns are seen, and the one that comes, from 0 to 1.
+        var index = 0, next = 0, part: CGFloat = 0
+        /// What belongs to a cover of this width, such as its words, and what it had before, from 0 to 1.
+        var size = CoverSize.medium, last = CoverSize.medium, fresh: CGFloat = 1
+    }
+    @Published fileprivate(set) var state = State()
 }
 
-/// Two fingers on the covers of the page with all games. While they move, a stage lies over the page and shows its covers
-/// in two sizes that fade into each other. The page below gets its new columns at the end, when nothing moves any more.
+/// Two fingers on the covers of the page with all games. While they move, a stage lies over the page, and every cover grows
+/// or shrinks in its place. The page below gets its new columns at the end, when nothing moves any more.
 @MainActor final class CoverZooming: NSObject, ObservableObject {
     /// What the page looked like when the fingers came.
     struct Stage {
         let id = UUID()
         let zoom: CoverZoom
-        let games: [GameEntries]
-        /// How one game looks with covers of a size. Made once for each layer.
-        let face: @MainActor (GameEntries, CoverSize) -> GameFace
-        let size: @MainActor (Int) -> CoverSize
+        let size: @MainActor (CGFloat) -> CoverSize
+        let faces: Faces
+    }
+    /// How a game looks with covers of a size, made once.
+    @MainActor final class Faces {
+        private let make: @MainActor (Int, CoverSize) -> GameFace
+        private var made: [CoverSize: [Int: GameFace]] = [:]
+        init(_ make: @escaping @MainActor (Int, CoverSize) -> GameFace) { self.make = make }
+        func face(_ item: Int, _ size: CoverSize) -> GameFace {
+            if let face = made[size]?[item] { return face }
+            let face = make(item, size)
+            made[size, default: [:]][item] = face
+            return face
+        }
     }
     @Published private(set) var stage: Stage?
-    /// The layers that are ready. The next ones are made before they are needed.
-    @Published private(set) var ready: [Int] = []
-    /// The size the covers would get now.
-    @Published private(set) var nearest = 0
-    let width = CoverWidth()
+    let live = CoverNow()
 
     private weak var pull: PullStore?
     private var keep: (@MainActor (CGFloat) -> Void)?
     private var spring: SoftSpring?
+    /// For how long the new columns have been coming.
+    private var turning: Double?
     private var link: CADisplayLink?
     private var ending: Task<Void, Never>?
     private var lastMove = Date.distantPast
@@ -46,10 +61,8 @@ import GarlicCore
         self.keep = keep
         // A page that still rolls stands still from now on.
         if let scroll = pull.scroll { scroll.setContentOffset(scroll.contentOffset, animated: false) }
-        width.now = next.zoom.grids[now].width
-        nearest = now
-        // The layers beside it come with the next pictures, so the first one is not late.
-        ready = [now]
+        let width = next.zoom.grids[now].width, size = next.size(width)
+        live.state = .init(width: width, index: now, next: now, size: size, last: size)
         stage = next
         run()
     }
@@ -67,7 +80,7 @@ import GarlicCore
             spring = nil
             trail = []
             // The fingers have moved a little before anybody knows that they zoom.
-            start = (width.now, change)
+            start = (live.state.width, change)
         }
         guard let stage, let start else { return }
         let wanted = start.width * change / start.change, time = CACurrentMediaTime()
@@ -82,7 +95,7 @@ import GarlicCore
         if let first = trail.first, let last = trail.last, last.time - first.time > 0.01, CACurrentMediaTime() - last.time < 0.08 { speed = (last.place - first.place) / (last.time - first.time) }
         speed = max(-6, min(6, speed))
         // A quick flick goes on to the next size.
-        let goal = stage.zoom.nearest(CGFloat(exp(log(Double(width.now)) + speed * 0.12)))
+        let goal = stage.zoom.nearest(CGFloat(exp(log(Double(live.state.width)) + speed * 0.12)))
         settle(goal, speed)
     }
     /// One size more or less, from a menu or a key.
@@ -94,33 +107,41 @@ import GarlicCore
             open(next, now, pull, keep)
         }
         guard let stage else { return }
-        let now = spring.map { stage.zoom.nearest(CGFloat(exp($0.goal))) } ?? stage.zoom.nearest(width.now)
+        let now = spring.map { stage.zoom.nearest(CGFloat(exp($0.goal))) } ?? stage.zoom.nearest(live.state.width)
         settle(max(0, min(stage.zoom.grids.count - 1, now + step)), spring?.speed ?? 0)
     }
     /// The page changed its size or went away.
     func drop() {
         ending?.cancel()
         link?.invalidate()
-        (link, spring, start, stage, ready) = (nil, nil, nil, nil, [])
+        (link, spring, turning, start, stage) = (nil, nil, nil, nil, nil)
     }
 
     // MARK: Moving
 
-    private func show(_ now: CGFloat) {
+    private func show(_ width: CGFloat) {
         guard let stage else { return }
-        let next = stage.zoom.nearest(now)
+        var state = live.state
+        state.width = width
         // With Reduce Motion, there is nothing between two sizes.
-        let goal = Motion.isReduced ? stage.zoom.grids[next].width : now
-        // Fast fingers can be ahead of the layers. What is to be seen now cannot wait for the next picture.
-        let late = stage.zoom.layers(goal).map(\.index).filter { !ready.contains($0) }
-        if !late.isEmpty { ready = (ready + late).sorted() }
-        width.now = goal
-        if next != nearest { nearest = next }
+        if Motion.isReduced {
+            let index = stage.zoom.nearest(width)
+            (state.width, state.index, state.next, state.part) = (stage.zoom.grids[index].width, index, index, 0)
+        }
+        let size = stage.size(state.width)
+        if size != state.size { (state.last, state.size, state.fresh) = (state.size, size, Motion.isReduced ? 1 : 0) }
+        live.state = state
     }
     private func settle(_ index: Int, _ speed: Double) {
         guard let stage else { return }
         if Motion.isReduced { show(stage.zoom.grids[index].width); return finish(index) }
-        spring = SoftSpring(place: log(Double(width.now)), speed: speed, goal: log(Double(stage.zoom.grids[index].width)), pull: 18)
+        if live.state.next != index {
+            // What was on its way to other columns is there, or never left.
+            if live.state.part >= 0.5 { live.state.index = live.state.next }
+            (live.state.next, live.state.part) = (index, 0)
+            turning = live.state.index == index ? nil : 0
+        }
+        spring = SoftSpring(place: log(Double(live.state.width)), speed: speed, goal: log(Double(stage.zoom.grids[index].width)), pull: 18)
         run()
     }
     private func run() {
@@ -131,24 +152,28 @@ import GarlicCore
     }
     @objc private func tick(_ link: CADisplayLink) {
         guard let stage else { return drop() }
-        let near = Array(stage.zoom.near(width.now))
-        // One layer for each picture. The closest ones come first.
-        if let missing = near.filter({ !ready.contains($0) }).min(by: { abs($0 - nearest) < abs($1 - nearest) }) { ready = (ready.filter(near.contains) + [missing]).sorted() }
-        if var moving = spring {
-            moving.move(min(1 / 30, max(1 / 240, link.targetTimestamp - link.timestamp)))
-            guard moving.rests else { spring = moving; return show(CGFloat(exp(moving.place))) }
-            let goal = stage.zoom.nearest(CGFloat(exp(moving.goal)))
-            spring = nil
-            show(stage.zoom.grids[goal].width)
-            finish(goal)
+        let seconds = min(1 / 30, max(1 / 240, link.targetTimestamp - link.timestamp))
+        if live.state.fresh < 1 { live.state.fresh = min(1, live.state.fresh + CGFloat(seconds / 0.15)) }
+        if let time = turning {
+            let way = CGFloat(min(1, (time + seconds) / 0.28))
+            turning = way < 1 ? time + seconds : nil
+            if way < 1 { live.state.part = way * way * (3 - 2 * way) } else { (live.state.index, live.state.part) = (live.state.next, 0) }
         }
+        guard var moving = spring else { return }
+        moving.move(seconds)
+        spring = moving
+        guard moving.rests, turning == nil, live.state.fresh == 1 else { return show(CGFloat(exp(moving.place))) }
+        let goal = stage.zoom.nearest(CGFloat(exp(moving.goal)))
+        spring = nil
+        show(stage.zoom.grids[goal].width)
+        finish(goal)
     }
     /// The page below takes over. It is covered until it has its new columns and stands at the same place.
     private func finish(_ index: Int) {
         guard let stage else { return }
         link?.invalidate()
         link = nil
-        let grid = stage.zoom.grids[index], offset = stage.zoom.offsets[index]
+        let grid = stage.zoom.grids[index], offset = stage.zoom.offset(grid.width, index)
         keep?(grid.width)
         ending = Task {
             func wait(_ pictures: UInt64) async { try? await Task.sleep(nanoseconds: pictures * 16_000_000) }
@@ -164,7 +189,6 @@ import GarlicCore
             }
             guard !Task.isCancelled else { return }
             self.stage = nil
-            ready = []
         }
     }
 }
@@ -181,62 +205,69 @@ struct CoverStage<Above: View>: View {
         ZStack(alignment: .topLeading) {
             if let stage = zooming.stage {
                 ground
-                CoverLayers(width: zooming.width, stage: stage, ready: zooming.ready)
-                CoverSlide(width: zooming.width, zoom: stage.zoom, top: aboveTop, content: above())
+                CoverPlaces(live: zooming.live, stage: stage)
+                CoverSlide(live: zooming.live, zoom: stage.zoom, top: aboveTop, content: above())
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
         .allowsHitTesting(false).accessibilityHidden(true)
-        .sensoryFeedback(trigger: zooming.nearest) { _, _ in zooming.hasStage ? .selection : nil }
     }
 }
 /// What stands above the covers only goes up and down with the page.
 private struct CoverSlide<Content: View>: View {
-    @ObservedObject var width: CoverWidth
+    @ObservedObject var live: CoverNow
     let zoom: CoverZoom
     let top: CGFloat
     let content: Content
-    var body: some View { content.offset(y: top - zoom.offset(width.now)) }
-}
-/// Moves and fades the layers. What is on them stays as it was drawn.
-private struct CoverLayers: View {
-    @ObservedObject var width: CoverWidth
-    let stage: CoverZooming.Stage
-    let ready: [Int]
     var body: some View {
-        let shown = Dictionary(stage.zoom.layers(width.now).map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
+        let state = live.state, old = zoom.offset(state.width, state.index), new = zoom.offset(state.width, state.next)
+        content.offset(y: top - old - (new - old) * state.part)
+    }
+}
+/// Every cover in its place.
+private struct CoverPlaces: View {
+    @ObservedObject var live: CoverNow
+    let stage: CoverZooming.Stage
+    var body: some View {
+        let state = live.state, room = stage.zoom.grids.map(\.words).max() ?? 0
         ZStack(alignment: .topLeading) {
-            ForEach(ready, id: \.self) { index in
-                let layer = shown[index]
+            ForEach(stage.zoom.places(state.width, state.index, next: state.next, part: state.part)) { place in
+                let stays = place.old == place.new
                 ZStack(alignment: .topLeading) {
-                    CoverSheet(stage: stage, id: stage.id, index: index, words: false).equatable()
-                    CoverSheet(stage: stage, id: stage.id, index: index, words: true).equatable().opacity(Double(layer?.words ?? 0))
+                    // The old one stays below until the new one covers it, so nothing gets darker on the way.
+                    if let old = place.old { game(old, place.frame.size, cover: place.shown * (place.new == nil ? 1 - state.part : 1), words: place.shown * (stays ? 1 : max(0, 1 - 2 * state.part))) }
+                    if !stays, let new = place.new { game(new, place.frame.size, cover: state.part, words: max(0, 2 * state.part - 1)) }
                 }
-                .scaleEffect(layer?.scale ?? 1, anchor: .topLeading).offset(x: layer?.origin.x ?? 0, y: layer?.origin.y ?? 0)
-                .opacity(Double(layer?.opacity ?? 0)).zIndex(Double(index))
+                .frame(width: place.frame.width, height: place.frame.height + room, alignment: .topLeading)
+                .offset(x: place.frame.minX, y: place.frame.minY)
             }
         }
     }
-}
-/// The covers of one layer, or the words below them, each at its place.
-private struct CoverSheet: View, Equatable {
-    let stage: CoverZooming.Stage
-    let id: UUID
-    let index: Int
-    let words: Bool
-    nonisolated static func == (one: Self, other: Self) -> Bool { one.id == other.id && one.index == other.index && one.words == other.words }
-
-    var body: some View {
-        let grid = stage.zoom.grids[index], size = stage.size(index)
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(stage.zoom.items(index)), id: \.self) { item in
-                let place = grid.cover(item), face = stage.face(stage.games[item], size)
-                Group {
-                    if words { GameWords(face: face).frame(width: place.width, height: grid.words, alignment: .top).offset(x: place.minX, y: place.maxY) }
-                    else { GameCoverFace(face: face, still: true).frame(width: place.width, height: place.height).offset(x: place.minX, y: place.minY) }
-                }
-            }
+    private func game(_ item: Int, _ size: CGSize, cover: CGFloat, words: CGFloat) -> some View {
+        let state = live.state
+        return ZStack(alignment: .topLeading) {
+            if state.fresh < 1 { face(item, state.last, size, cover, words * (1 - state.fresh)) }
+            face(item, state.size, size, cover * state.fresh, words * state.fresh)
         }
+    }
+    private func face(_ item: Int, _ kind: CoverSize, _ size: CGSize, _ cover: CGFloat, _ words: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CoverPart(stage: stage, item: item, kind: kind, words: false).equatable().frame(width: size.width, height: size.height).opacity(Double(cover))
+            CoverPart(stage: stage, item: item, kind: kind, words: true).equatable().frame(width: size.width).opacity(Double(words))
+        }
+    }
+}
+/// The cover of a game, or the words below it. Only its width changes while the fingers move.
+private struct CoverPart: View, Equatable {
+    let stage: CoverZooming.Stage
+    let item: Int
+    let kind: CoverSize
+    let words: Bool
+    nonisolated static func == (one: Self, other: Self) -> Bool { one.stage.id == other.stage.id && one.item == other.item && one.kind == other.kind && one.words == other.words }
+
+    @ViewBuilder var body: some View {
+        let face = stage.faces.face(item, kind)
+        if words { GameWords(face: face) } else { GameCoverFace(face: face, still: true) }
     }
 }
 /// Fingers that zoom do not scroll.
